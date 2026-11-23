@@ -46,6 +46,8 @@ export const PLAYGROUND_RULES = [
     (rule) => !DROPPED_RULE_PATTERNS.some((pattern) => pattern.test(rule))
   ),
   'Never invent facts or numbers. Use only information from the conversation, the system prompt and tool results; say so when something is unknown.',
+  'Every component you define must be placed: list it in root or inside another component, or it is not shown. InlineHeader is only a heading, not a container: put each section\'s content (chart, table, list, text) in root right after its heading.',
+  'The reply starts with "root =" on its first line, even after using tools. Never write a sentence before the program.',
   'Images are not displayed in this interface: do not use image URLs or the ListBlock "image" variant.',
   'Only @OpenUrl links that came from the user or a tool result.',
 ]
