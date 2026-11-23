@@ -30,6 +30,10 @@ Built and verified in a browser against a scratch database with a stub OpenAI-co
 
 Not verified against real providers yet: how reliably each model writes valid OpenUI.
 
+Repairs of model output, done in the renderer: a short lead-in sentence before `root =` is split off and shown above the UI; components a reply defines but never places (OpenUI calls them orphans and does not render them) are inserted into `root` after the heading they follow. Every repair is listed under the reply, and Raw shows the reply as written. The OpenUI rules also tell the model to place every component and start with `root =`.
+
+Deferred (do not build unprompted): a repair loop that sends an invalid or orphan-heavy program back to the model with the list of problems for a corrected attempt, as A2UI and json-render do. It needs a backend change and costs an extra model call per repaired reply.
+
 ## Fail-safe runs
 
 A failing tool or component does not end a run: transient tool errors are retried, other tool errors go back to the model, and components that cannot load are skipped and reported to the model and the activity stream. Sandbox contention queues per workspace (2 minutes, 20 waiting) and then fails with `sandbox_busy` (429 on buffered `/v1/chat`). A connector tool call that exceeds the 60 s ceiling is reported to the model and is not retried. A run refused as busy stores nothing: its user message, and the chat session when that turn created it, are removed. Fail-safe runs added no migration. Verified in a browser against a scratch database with a stub model (retry attempts, failed tool, missing file, queued run). Details are in conventions and product.
