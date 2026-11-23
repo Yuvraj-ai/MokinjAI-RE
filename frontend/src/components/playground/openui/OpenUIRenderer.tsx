@@ -5,7 +5,7 @@ import { ThemeProvider } from '@openuidev/react-ui'
 import '@openuidev/react-ui/components.css'
 import { useThemeStore } from '../../../store/themeStore'
 import { playgroundLibrary } from './library'
-import { inspectOpenUI, splitLeadIn } from './inspect'
+import { inspectOpenUI, placeOrphans, splitLeadIn } from './inspect'
 
 export interface OpenUIRendererProps {
   content: string
@@ -54,7 +54,11 @@ function flattenFormState(state: Record<string, unknown> | undefined): Record<st
  */
 export default function OpenUIRenderer({ content, streaming, onFollowUp, onInvalid }: OpenUIRendererProps) {
   const dark = useThemeStore((state) => state.dark)
-  const { leadIn, program } = useMemo(() => splitLeadIn(content), [content])
+  const { leadIn, program: written } = useMemo(() => splitLeadIn(content), [content])
+  const { program, placed } = useMemo(
+    () => (streaming ? { program: written, placed: [] as string[] } : placeOrphans(written)),
+    [written, streaming]
+  )
   const inspection = useMemo(() => inspectOpenUI(program, streaming), [program, streaming])
 
   if (inspection.status === 'invalid') return <>{onInvalid(inspection.reason ?? 'Invalid OpenUI.')}</>
@@ -94,6 +98,19 @@ export default function OpenUIRenderer({ content, streaming, onFollowUp, onInval
           onError={() => {}}
         />
       </ThemeProvider>
+      {placed.length > 0 && (
+        <details className="mt-1 text-[11px] text-ink-subtle" data-testid="openui-placed">
+          <summary className="cursor-pointer">
+            {placed.length === 1
+              ? '1 part was placed under its heading by Mokinjay'
+              : `${placed.length} parts were placed under their headings by Mokinjay`}
+          </summary>
+          <p className="mt-1 text-ink-muted">
+            The reply defined these but did not include them in the layout: {placed.join(', ')}. The Raw view shows
+            the reply as written.
+          </p>
+        </details>
+      )}
       {inspection.issues.length > 0 && (
         <details className="mt-1 text-[11px] text-status-warning">
           <summary className="cursor-pointer">

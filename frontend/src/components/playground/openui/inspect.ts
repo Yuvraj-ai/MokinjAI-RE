@@ -40,6 +40,124 @@ export interface OpenUIInspection {
 
 const parser = createParser(playgroundLibrary.toJSONSchema(), playgroundLibrary.root)
 
+const STATEMENT_START = /^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*=(?!=)/
+const STRING_LITERAL = /"(?:[^"\\\n]|\\.)*"/g
+const IDENTIFIER = /[A-Za-z_][A-Za-z0-9_]*/g
+const COMPONENT_CALL = /^[A-Z][A-Za-z0-9_]*\s*\(/
+
+interface Statement {
+  name: string
+  /** Index of the statement's first line in the program's lines. */
+  line: number
+  text: string
+}
+
+function statementsOf(program: string): Statement[] {
+  const statements: Statement[] = []
+  program.split('\n').forEach((text, line) => {
+    const match = STATEMENT_START.exec(text)
+    if (match) statements.push({ name: match[1], line, text })
+    else if (statements.length > 0) statements[statements.length - 1].text += '\n' + text
+  })
+  return statements
+}
+
+function namesUsedIn(text: string): Set<string> {
+  return new Set(text.replace(STRING_LITERAL, '""').match(IDENTIFIER) ?? [])
+}
+
+/** The first `[...]` argument of the root call: its bounds and bare names. */
+function rootChildren(rootText: string): { start: number; end: number; names: string[] } | null {
+  const open = rootText.indexOf('(', rootText.indexOf('='))
+  if (open < 0) return null
+  let start = open + 1
+  while (/\s/.test(rootText[start] ?? '')) start++
+  if (rootText[start] !== '[') return null
+  let depth = 0
+  for (let i = start; i < rootText.length; i++) {
+    const ch = rootText[i]
+    if (ch === '"') {
+      i++
+      while (i < rootText.length && rootText[i] !== '"') i += rootText[i] === '\\' ? 2 : 1
+      continue
+    }
+    if (ch === '[' || ch === '(' || ch === '{') depth++
+    if (ch === ']' || ch === ')' || ch === '}') depth--
+    if (depth === 0) {
+      const inner = rootText.slice(start + 1, i).trim()
+      const names = inner ? inner.split(',').map((part) => part.trim()) : []
+      if (!names.every((name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name))) return null
+      return { start, end: i, names }
+    }
+  }
+  return null
+}
+
+/**
+ * Models often write each section as a heading in `root` and define the
+ * section's content (chart, table, list) on the lines after it without
+ * placing it anywhere. OpenUI does not render such unreachable ("orphaned")
+ * statements, so the content silently disappears. This places each orphaned
+ * component that no other orphan uses into root's list, right after the
+ * statement it follows in the program, and reports what it placed. The rest
+ * of the program text is untouched, and the repair is dropped unless the
+ * result still parses with fewer orphans.
+ */
+export function placeOrphans(program: string): { program: string; placed: string[] } {
+  const unchanged = { program, placed: [] as string[] }
+  try {
+    const before = parser.parse(program)
+    const orphaned = new Set(before.meta.orphaned)
+    if (!before.root || orphaned.size === 0) return unchanged
+
+    const statements = statementsOf(program)
+    const rootStatement = statements.find((statement) => statement.name === 'root')
+    if (!rootStatement) return unchanged
+    const children = rootChildren(rootStatement.text)
+    if (!children) return unchanged
+
+    const usedByOrphans = new Set<string>()
+    for (const statement of statements) {
+      if (!orphaned.has(statement.name)) continue
+      for (const name of namesUsedIn(statement.text.slice(statement.text.indexOf('=') + 1))) {
+        if (name !== statement.name) usedByOrphans.add(name)
+      }
+    }
+
+    const list = [...children.names]
+    const placed: string[] = []
+    statements.forEach((statement, index) => {
+      if (!orphaned.has(statement.name) || usedByOrphans.has(statement.name)) return
+      const value = statement.text.slice(statement.text.indexOf('=') + 1).trim()
+      if (!COMPONENT_CALL.test(value)) return
+      let at = list.length
+      for (let back = index - 1; back >= 0; back--) {
+        const position = list.indexOf(statements[back].name)
+        if (position >= 0) {
+          at = position + 1
+          break
+        }
+      }
+      list.splice(at, 0, statement.name)
+      placed.push(statement.name)
+    })
+    if (placed.length === 0) return unchanged
+
+    const rootText =
+      rootStatement.text.slice(0, children.start) + `[${list.join(', ')}]` + rootStatement.text.slice(children.end + 1)
+    const lines = program.split('\n')
+    const rootLineCount = rootStatement.text.split('\n').length
+    lines.splice(rootStatement.line, rootLineCount, ...rootText.split('\n'))
+    const repaired = lines.join('\n')
+
+    const after = parser.parse(repaired)
+    if (!after.root || after.meta.orphaned.length >= before.meta.orphaned.length) return unchanged
+    return { program: repaired, placed }
+  } catch {
+    return unchanged
+  }
+}
+
 /**
  * Judge a reply the way the renderer will see it. The OpenUI Renderer quietly
  * renders nothing for prose and drops unknown components, so this is what

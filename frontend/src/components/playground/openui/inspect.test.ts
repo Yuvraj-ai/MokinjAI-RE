@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inspectOpenUI, MAX_OPENUI_CHARS, splitLeadIn } from './inspect'
+import { inspectOpenUI, MAX_OPENUI_CHARS, placeOrphans, splitLeadIn } from './inspect'
 
 const VALID = 'root = Card([t])\nt = TextContent("Hello")'
 
@@ -49,6 +49,68 @@ describe('inspectOpenUI', () => {
   it('never throws on garbage', () => {
     for (const junk of ['root = ', '((((', 'root = Card([', '"unterminated', '}{][', 'root = Card([t])\nt = ']) {
       expect(() => inspectOpenUI(junk, false)).not.toThrow()
+    }
+  })
+})
+
+describe('placeOrphans', () => {
+  const SECTIONS = [
+    'root = Card([header, trendHead, tableHead, followUps], [{ title: "Src", url: "https://x.example" }])',
+    'header = CardHeader("Title", "Sub")',
+    'trendHead = InlineHeader("Trend", "Yearly")',
+    'chart = BarChart(["2024", "2025"], [s1], "grouped", "Year", "USD")',
+    's1 = Series("A", [1, 2])',
+    'note = TextContent("Losses grow (see [1]).", "default")',
+    'tableHead = InlineHeader("Head-to-head", "Q3")',
+    'tbl = Table([c1])',
+    'c1 = Col("Metric", ["Revenue"], "string")',
+    'followUps = FollowUpBlock([fu1])',
+    'fu1 = FollowUpItem("More?")',
+  ].join('\n')
+
+  it('places unreachable sections right after the heading they follow', () => {
+    const { program, placed } = placeOrphans(SECTIONS)
+    expect(placed).toEqual(['chart', 'note', 'tbl'])
+    expect(program.split('\n')[0]).toBe(
+      'root = Card([header, trendHead, chart, note, tableHead, tbl, followUps], [{ title: "Src", url: "https://x.example" }])'
+    )
+    const after = inspectOpenUI(program, false)
+    expect(after.status).toBe('ok')
+  })
+
+  it('leaves the rest of the program text unchanged', () => {
+    const { program } = placeOrphans(SECTIONS)
+    expect(program.split('\n').slice(1)).toEqual(SECTIONS.split('\n').slice(1))
+  })
+
+  it('does nothing when every part is reachable', () => {
+    expect(placeOrphans(VALID)).toEqual({ program: VALID, placed: [] })
+  })
+
+  it('does not move parts that another unplaced part uses', () => {
+    const { placed } = placeOrphans(SECTIONS)
+    expect(placed).not.toContain('s1')
+    expect(placed).not.toContain('c1')
+  })
+
+  it('ignores names that only appear inside strings', () => {
+    const text = 'root = Card([h])\nh = CardHeader("chart is below")\nchart = TextContent("x", "default")'
+    expect(placeOrphans(text).placed).toEqual(['chart'])
+  })
+
+  it('leaves non-component orphans alone', () => {
+    const text = 'root = Card([h])\nh = CardHeader("Hi")\nlabels = ["a", "b"]'
+    expect(placeOrphans(text)).toEqual({ program: text, placed: [] })
+  })
+
+  it('gives up when root is not a list of names', () => {
+    const text = 'root = Card([CardHeader("Hi")])\nnote = TextContent("x", "default")'
+    expect(placeOrphans(text)).toEqual({ program: text, placed: [] })
+  })
+
+  it('never throws on garbage', () => {
+    for (const junk of ['', 'root = ', 'root = Card([', 'x = Foo(', '"unterminated']) {
+      expect(() => placeOrphans(junk)).not.toThrow()
     }
   })
 })
