@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inspectOpenUI, MAX_OPENUI_CHARS } from './inspect'
+import { inspectOpenUI, MAX_OPENUI_CHARS, splitLeadIn } from './inspect'
 
 const VALID = 'root = Card([t])\nt = TextContent("Hello")'
 
@@ -50,5 +50,43 @@ describe('inspectOpenUI', () => {
     for (const junk of ['root = ', '((((', 'root = Card([', '"unterminated', '}{][', 'root = Card([t])\nt = ']) {
       expect(() => inspectOpenUI(junk, false)).not.toThrow()
     }
+  })
+})
+
+describe('splitLeadIn', () => {
+  it('leaves a program that starts with root untouched', () => {
+    expect(splitLeadIn(VALID)).toEqual({ leadIn: '', program: VALID })
+  })
+
+  it('separates a short sentence written before the program', () => {
+    const text = "I'll compile the latest news. Let me put it together.\n\n" + VALID
+    expect(splitLeadIn(text)).toEqual({
+      leadIn: "I'll compile the latest news. Let me put it together.",
+      program: VALID,
+    })
+    expect(inspectOpenUI(splitLeadIn(text).program, false).status).toBe('ok')
+  })
+
+  it('finds root after leading whitespace on its line', () => {
+    expect(splitLeadIn('Here you go:\n  ' + VALID).program).toBe(VALID)
+  })
+
+  it('keeps prose with no program as it is', () => {
+    expect(splitLeadIn('Sure! Here is the summary.')).toEqual({ leadIn: '', program: 'Sure! Here is the summary.' })
+  })
+
+  it('does not treat statements before root as a lead-in', () => {
+    const text = 't = TextContent("Hello")\nroot = Card([t])'
+    expect(splitLeadIn(text)).toEqual({ leadIn: '', program: text })
+  })
+
+  it('does not split off a long passage', () => {
+    const text = 'word '.repeat(200) + '\n' + VALID
+    expect(splitLeadIn(text)).toEqual({ leadIn: '', program: text })
+  })
+
+  it('ignores "root =" that is not at the start of a line', () => {
+    const text = 'We set root = the base case here.'
+    expect(splitLeadIn(text)).toEqual({ leadIn: '', program: text })
   })
 })

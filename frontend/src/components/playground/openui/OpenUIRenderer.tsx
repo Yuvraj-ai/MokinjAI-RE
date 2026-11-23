@@ -5,7 +5,7 @@ import { ThemeProvider } from '@openuidev/react-ui'
 import '@openuidev/react-ui/components.css'
 import { useThemeStore } from '../../../store/themeStore'
 import { playgroundLibrary } from './library'
-import { inspectOpenUI } from './inspect'
+import { inspectOpenUI, splitLeadIn } from './inspect'
 
 export interface OpenUIRendererProps {
   content: string
@@ -54,7 +54,8 @@ function flattenFormState(state: Record<string, unknown> | undefined): Record<st
  */
 export default function OpenUIRenderer({ content, streaming, onFollowUp, onInvalid }: OpenUIRendererProps) {
   const dark = useThemeStore((state) => state.dark)
-  const inspection = useMemo(() => inspectOpenUI(content, streaming), [content, streaming])
+  const { leadIn, program } = useMemo(() => splitLeadIn(content), [content])
+  const inspection = useMemo(() => inspectOpenUI(program, streaming), [program, streaming])
 
   if (inspection.status === 'invalid') return <>{onInvalid(inspection.reason ?? 'Invalid OpenUI.')}</>
 
@@ -79,10 +80,15 @@ export default function OpenUIRenderer({ content, streaming, onFollowUp, onInval
 
   return (
     <div className={SCOPE}>
+      {leadIn && (
+        <p className="mb-1.5 whitespace-pre-wrap px-1 text-[13px] text-ink-muted" data-testid="openui-lead-in">
+          {leadIn}
+        </p>
+      )}
       <ThemeProvider mode={dark ? 'dark' : 'light'} cssSelector={`.${SCOPE}`}>
         <Renderer
           library={playgroundLibrary}
-          response={content}
+          response={program}
           isStreaming={streaming}
           onAction={handleAction}
           onError={() => {}}
