@@ -16,6 +16,7 @@ import { Input, Label, Select } from '../components/ui/Field'
 import { Spinner, EmptyState } from '../components/ui/Feedback'
 import Badge, { StatusBadge } from '../components/ui/Badge'
 import { cn } from '../lib/utils'
+import WebSearchKeys from '../components/agents/WebSearchKeys'
 
 function axiosDetail(error: unknown): string | null {
   if (!error || typeof error !== 'object' || !('response' in error)) return null
@@ -342,6 +343,8 @@ export default function ConnectorsPage() {
           ))}
         </div>
       )}
+
+      <WebSearchKeys workspaceId={workspaceId} />
 
       <div className="mt-10">
         <h2 className="text-[13px] font-semibold text-ink mb-3">Catalog</h2>

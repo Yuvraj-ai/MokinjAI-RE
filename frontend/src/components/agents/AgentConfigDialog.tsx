@@ -20,9 +20,9 @@ import { listDocuments, listFolders } from '../../api/files'
 import {
   SEARCH_KEY_PROVIDERS,
   listSearchCredentials,
-  saveSearchCredential,
   type SearchCredential,
 } from '../../api/searchCredentials'
+import SearchKeyControl from './SearchKeyControl'
 import LlmPicker from './LlmPicker'
 import MultiSelect from './MultiSelect'
 import NumberSlider from './NumberSlider'
@@ -135,8 +135,6 @@ export default function AgentConfigDialog({
   const [saving, setSaving] = useState(false)
   const [prompts, setPrompts] = useState<PromptTemplate[]>([])
   const [credentials, setCredentials] = useState<SearchCredential[]>([])
-  const [keyDraft, setKeyDraft] = useState('')
-  const [savingKey, setSavingKey] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [stopText, setStopText] = useState((agent?.params.stop ?? []).join(', '))
   const [filesLoading, setFilesLoading] = useState(agent !== null)
@@ -248,18 +246,12 @@ export default function AgentConfigDialog({
   const hasKey = (provider: WebSearchMethod) =>
     credentials.some((credential) => credential.provider === provider && credential.has_key)
 
-  const saveKey = async (provider: WebSearchMethod) => {
-    if (!keyDraft.trim()) return
-    setSavingKey(true)
+  const refreshCredentials = async () => {
     try {
-      await saveSearchCredential(workspaceId, provider, keyDraft.trim())
       setCredentials(await listSearchCredentials(workspaceId))
-      setKeyDraft('')
       setErrors((previous) => ({ ...previous, web_search: '' }))
-    } catch (caught) {
-      setMessage(fieldErrors(caught).message ?? 'Could not save that key.')
-    } finally {
-      setSavingKey(false)
+    } catch {
+      // The control already reported its own result; a stale list only affects the badge.
     }
   }
 
@@ -610,29 +602,14 @@ export default function AgentConfigDialog({
                     )}
                   </select>
 
-                  {form.web_search.method !== 'native' &&
-                    (hasKey(form.web_search.method) ? (
-                      <p className="text-xs text-status-success">
-                        A {form.web_search.method} API key is stored.
-                      </p>
-                    ) : (
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="password"
-                          value={keyDraft}
-                          onChange={(event) => setKeyDraft(event.target.value)}
-                          placeholder={`${form.web_search.method} API key`}
-                          className="flex-1 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-ink-subtle focus:outline-none focus:ring-2 focus:ring-ring"
-                        />
-                        <Button
-                          size="sm"
-                          disabled={savingKey || !keyDraft.trim()}
-                          onClick={() => void saveKey(form.web_search?.method as WebSearchMethod)}
-                        >
-                          {savingKey ? 'Saving…' : 'Save key'}
-                        </Button>
-                      </div>
-                    ))}
+                  {form.web_search.method !== 'native' && (
+                    <SearchKeyControl
+                      workspaceId={workspaceId}
+                      provider={form.web_search.method}
+                      hasKey={hasKey(form.web_search.method)}
+                      onChanged={() => void refreshCredentials()}
+                    />
+                  )}
                 </div>
               )}
               {fieldError('web_search') && (
