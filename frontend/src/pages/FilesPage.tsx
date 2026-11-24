@@ -34,6 +34,7 @@ import Button from '../components/ui/Button'
 import OneDriveBrowser from '../components/files/OneDriveBrowser'
 import { Spinner } from '../components/ui/Feedback'
 import { cn } from '../lib/utils'
+import { toast } from '../lib/toast'
 
 function formatBytes(size: number | null): string {
   if (size === null) return '—'
@@ -152,15 +153,19 @@ export default function FilesPage() {
     if (!workspaceId || !newFolder.trim()) return
     setBusy(true)
     setError(null)
+    let created: Folder
     try {
-      const created = await createFolder(workspaceId, newFolder.trim())
-      setFolders((current) => [...current, created])
-      setNewFolder('')
+      created = await createFolder(workspaceId, newFolder.trim())
     } catch (caught) {
       report(caught, 'Could not create the folder')
-    } finally {
+      toast.error('Could not create the folder', axiosDetail(caught) ?? undefined)
       setBusy(false)
+      return
     }
+    setFolders((current) => [...current, created])
+    setNewFolder('')
+    toast.success('Folder created', created.name)
+    setBusy(false)
   }
 
   const saveRename = async () => {
@@ -174,8 +179,10 @@ export default function FilesPage() {
       const updated = await renameFolder(workspaceId, target, name)
       setFolders((current) => current.map((row) => (row.id === updated.id ? updated : row)))
       setRenaming(null)
+      toast.success('Folder renamed', updated.name)
     } catch (caught) {
       report(caught, 'Could not rename the folder')
+      toast.error('Could not rename the folder', axiosDetail(caught) ?? undefined)
     } finally {
       setBusy(false)
     }
@@ -185,26 +192,50 @@ export default function FilesPage() {
     if (!workspaceId || !list.length) return
     setBusy(true)
     setError(null)
-    try {
-      for (const file of list) {
-        if (file.size > MAX_UPLOAD_BYTES) {
-          setError(`“${file.name}” is larger than the 95 MB limit.`)
-          continue
-        }
-        if (!ACCEPTED_MIME_TYPES.includes(file.type) && !ACCEPTED_EXTENSIONS.test(file.name)) {
-          setError(
-            `“${file.name}” is not a supported type: text, markdown, CSV, JSON, PDF, DOCX, or XLSX.`
-          )
-          continue
-        }
-        await uploadDocument(workspaceId, file, folderId)
+    let uploaded = 0
+    let failed = 0
+    let firstError: string | null = null
+    let firstName = ''
+    for (const file of list) {
+      if (file.size > MAX_UPLOAD_BYTES) {
+        firstError = firstError ?? `“${file.name}” is larger than the 95 MB limit.`
+        setError(`“${file.name}” is larger than the 95 MB limit.`)
+        failed += 1
+        continue
       }
-      await refresh(workspaceId)
-    } catch (caught) {
-      report(caught, 'Could not upload the file')
-    } finally {
-      setBusy(false)
-      if (fileInput.current) fileInput.current.value = ''
+      if (!ACCEPTED_MIME_TYPES.includes(file.type) && !ACCEPTED_EXTENSIONS.test(file.name)) {
+        const message = `“${file.name}” is not a supported type: text, markdown, CSV, JSON, PDF, DOCX, or XLSX.`
+        firstError = firstError ?? message
+        setError(message)
+        failed += 1
+        continue
+      }
+      try {
+        await uploadDocument(workspaceId, file, folderId)
+        if (uploaded === 0) firstName = file.name
+        uploaded += 1
+      } catch (caught) {
+        const message = axiosDetail(caught) ?? 'Could not upload the file'
+        firstError = firstError ?? message
+        report(caught, 'Could not upload the file')
+        failed += 1
+        break
+      }
+    }
+    setBusy(false)
+    if (fileInput.current) fileInput.current.value = ''
+    if (uploaded > 0) {
+      toast.success(uploaded === 1 ? 'File uploaded' : `${uploaded} files uploaded`, uploaded === 1 ? firstName : undefined)
+    }
+    if (failed > 0) {
+      toast.error(uploaded > 0 ? 'Some files were not uploaded' : 'Could not upload the file', firstError ?? undefined)
+    }
+    if (uploaded > 0) {
+      try {
+        await refresh(workspaceId)
+      } catch (caught) {
+        report(caught, 'Could not reload the files')
+      }
     }
   }
 
@@ -218,20 +249,34 @@ export default function FilesPage() {
     try {
       const { files, accessToken } = await pickGoogleFiles()
       const failures: string[] = []
+      let imported = 0
       for (const file of files) {
         try {
           await importGoogleFile(workspaceId, file.id, accessToken)
+          imported += 1
         } catch (caught) {
           failures.push(`${file.name}: ${axiosDetail(caught) ?? 'import failed'}`)
         }
       }
-      if (failures.length > 0) setError(failures.join(' · '))
-      else await refresh(workspaceId)
+      if (imported > 0) {
+        toast.success(imported === 1 ? 'File imported' : `${imported} files imported`, 'From Google Drive')
+      }
+      if (failures.length > 0) {
+        setError(failures.join(' · '))
+        toast.error(imported > 0 ? 'Some files were not imported' : 'Could not import from Google Drive', failures[0])
+      } else if (imported > 0) {
+        try {
+          await refresh(workspaceId)
+        } catch (caught) {
+          report(caught, 'Could not reload the files')
+        }
+      }
     } catch (caught) {
-      setError(
+      const message =
         axiosDetail(caught) ??
-          (caught instanceof Error ? caught.message : 'Could not import from Google Drive')
-      )
+        (caught instanceof Error ? caught.message : 'Could not import from Google Drive')
+      setError(message)
+      toast.error('Could not import from Google Drive', message)
     } finally {
       setGoogleBusy(false)
     }
@@ -268,15 +313,25 @@ export default function FilesPage() {
     if (!workspaceId || selectedIds.size === 0) return
     setBusy(true)
     setError(null)
+    let moved = false
     try {
       const ids = [...selectedIds]
       await moveDocuments(workspaceId, ids, moveTarget || null)
       setSelectedIds(new Set())
-      await refresh(workspaceId)
+      moved = true
+      toast.success(ids.length === 1 ? 'File moved' : `${ids.length} files moved`)
     } catch (caught) {
       report(caught, 'Could not move the files')
+      toast.error('Could not move the files', axiosDetail(caught) ?? undefined)
     } finally {
       setBusy(false)
+    }
+    if (moved) {
+      try {
+        await refresh(workspaceId)
+      } catch (caught) {
+        report(caught, 'Could not reload the files')
+      }
     }
   }
 
@@ -291,15 +346,22 @@ export default function FilesPage() {
     setError(null)
     try {
       await deleteDocument(workspaceId, doc.id)
-      setFiles((current) => current.filter((row) => row.id !== doc.id))
-      setSelectedIds((current) => {
-        const next = new Set(current)
-        next.delete(doc.id)
-        return next
-      })
-      setFolders(await listFolders(workspaceId))
     } catch (caught) {
       report(caught, 'Could not delete the file')
+      toast.error('Could not delete the file', axiosDetail(caught) ?? undefined)
+      return
+    }
+    toast.success('File deleted', doc.filename ?? undefined)
+    setFiles((current) => current.filter((row) => row.id !== doc.id))
+    setSelectedIds((current) => {
+      const next = new Set(current)
+      next.delete(doc.id)
+      return next
+    })
+    try {
+      setFolders(await listFolders(workspaceId))
+    } catch (caught) {
+      report(caught, 'Could not reload the folders')
     }
   }
 
@@ -311,8 +373,10 @@ export default function FilesPage() {
       await deleteFolder(workspaceId, folder.id)
       if (view === folder.id) setView('all')
       setFolders((current) => current.filter((row) => row.id !== folder.id))
+      toast.success('Folder deleted', folder.name)
     } catch (caught) {
       report(caught, 'Could not delete the folder')
+      toast.error('Could not delete the folder', axiosDetail(caught) ?? undefined)
     }
   }
 
@@ -332,6 +396,7 @@ export default function FilesPage() {
     if (!workspaceId || !folderDialog) return
     setBusy(true)
     setError(null)
+    let done = false
     try {
       const inFolder = await listDocuments(workspaceId, { folder_id: folderDialog.id })
       if (inFolder.documents.length) {
@@ -342,12 +407,21 @@ export default function FilesPage() {
         )
       }
       await deleteFolder(workspaceId, folderDialog.id)
+      toast.success('Folder deleted', folderDialog.name)
       closeFolderDialog()
-      await refresh(workspaceId)
+      done = true
     } catch (caught) {
       report(caught, 'Could not move the files and delete the folder')
+      toast.error('Could not delete the folder', axiosDetail(caught) ?? undefined)
     } finally {
       setBusy(false)
+    }
+    if (done) {
+      try {
+        await refresh(workspaceId)
+      } catch (caught) {
+        report(caught, 'Could not reload the files')
+      }
     }
   }
 
@@ -355,17 +429,27 @@ export default function FilesPage() {
     if (!workspaceId || !folderDialog || typedName !== folderDialog.name) return
     setBusy(true)
     setError(null)
+    let done = false
     try {
       const target = folderDialog
       await deleteFolder(workspaceId, target.id, { force: true, confirm_name: typedName })
+      toast.success('Folder deleted', target.name)
       closeFolderDialog()
       if (view === target.id) setView('all')
-      await refresh(workspaceId)
+      done = true
     } catch (caught) {
       // The backend detail names what blocked the deletion (attached files, name mismatch).
       report(caught, 'Could not delete the folder')
+      toast.error('Could not delete the folder', axiosDetail(caught) ?? undefined)
     } finally {
       setBusy(false)
+    }
+    if (done) {
+      try {
+        await refresh(workspaceId)
+      } catch (caught) {
+        report(caught, 'Could not reload the files')
+      }
     }
   }
 
@@ -683,6 +767,7 @@ export default function FilesPage() {
           workspaceId={workspaceId}
           onClose={() => setOnedriveOpen(false)}
           onImported={() => {
+            toast.success('Files imported', 'From OneDrive')
             void refresh(workspaceId)
           }}
         />

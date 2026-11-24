@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ArrowLeft, BarChart3, ListChecks } from 'lucide-react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { listAgents, type AgentListItem } from '../api/agents'
 import AgentAccessPicker from '../components/apikeys/AgentAccessPicker'
 import { accessIsValid } from '../lib/agentAccess'
@@ -22,6 +22,8 @@ import {
 import { PlaintextModal, StatusChip } from './ApiKeysPage'
 import { StatusBadge } from '../components/ui/Badge'
 import { cn } from '../lib/utils'
+import { toast } from '../lib/toast'
+import { axiosDetail } from '../api/client'
 
 function BudgetRing({ spend, limit }: { spend: number; limit: number | null }) {
   if (limit == null) {
@@ -85,6 +87,7 @@ function SpendChart({ daily }: { daily: { date: string; cost: number }[] }) {
 
 export default function ApiKeysDetailPage() {
   const { keyId } = useParams()
+  const navigate = useNavigate()
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const [key, setKey] = useState<ApiKeyRow | null>(null)
   const [usage, setUsage] = useState<ApiKeyUsage | null>(null)
@@ -98,7 +101,6 @@ export default function ApiKeysDetailPage() {
   // Draft of the agent access section; saved explicitly, any time.
   const [accessDraft, setAccessDraft] = useState<AgentAccess | null>(null)
   const [savingAccess, setSavingAccess] = useState(false)
-  const [accessSaved, setAccessSaved] = useState(false)
 
   useEffect(() => {
     import('../api/workspaces').then(({ listWorkspaces }) =>
@@ -126,14 +128,19 @@ export default function ApiKeysDetailPage() {
 
   useEffect(refresh, [refresh])
 
-  const act = async (action: () => Promise<unknown>) => {
-    if (!workspaceId || !keyId) return
+  const act = async (action: () => Promise<unknown>, success?: string): Promise<boolean> => {
+    if (!workspaceId || !keyId) return false
     try {
       await action()
-      refresh()
-    } catch {
+    } catch (caught: unknown) {
+      const detail = axiosDetail(caught) ?? undefined
       setError('The action failed.')
+      toast.error('Could not update the API key', detail)
+      return false
     }
+    if (success) toast.success(success, key?.name)
+    refresh()
+    return true
   }
 
   if (!key) {
@@ -179,7 +186,7 @@ export default function ApiKeysDetailPage() {
               defaultValue={key.name}
               onBlur={(event) => {
                 if (event.target.value.trim() && event.target.value !== key.name) {
-                  void act(() => updateApiKey(workspaceId!, keyId!, { name: event.target.value.trim() }))
+                  void act(() => updateApiKey(workspaceId!, keyId!, { name: event.target.value.trim() }), 'API key saved')
                 }
               }}
               className="w-full rounded-lg border border-line bg-surface-muted px-3 py-2 text-[13px] text-ink focus:outline-none focus:ring-2 focus:ring-ring"
@@ -207,7 +214,7 @@ export default function ApiKeysDetailPage() {
                 onBlur={(event) => {
                   const value = event.target.value.trim() || null
                   if (value !== (key.credit_limit_usd ?? null)) {
-                    void act(() => updateApiKey(workspaceId!, keyId!, { credit_limit_usd: value }))
+                    void act(() => updateApiKey(workspaceId!, keyId!, { credit_limit_usd: value }), 'API key saved')
                   }
                 }}
                 className="w-full rounded-lg border border-line bg-surface-muted px-3 py-2 text-[13px] text-ink placeholder:text-ink-subtle focus:outline-none focus:ring-2 focus:ring-ring"
@@ -224,7 +231,8 @@ export default function ApiKeysDetailPage() {
                   void act(() =>
                     updateApiKey(workspaceId!, keyId!, {
                       credit_reset_period: (event.target.value || null) as never,
-                    })
+                    }),
+                    'API key saved'
                   )
                 }
                 className="w-full rounded-lg border border-line bg-surface-muted px-3 py-2 text-[13px] text-ink focus:outline-none focus:ring-2 focus:ring-ring"
@@ -252,13 +260,11 @@ export default function ApiKeysDetailPage() {
             value={accessDraft}
             onChange={(next) => {
               setAccessDraft(next)
-              setAccessSaved(false)
             }}
             agents={agents}
             loading={agentsLoading}
           />
           <div className="mt-3 flex items-center justify-end gap-3">
-            {accessSaved && <span className="text-[12px] text-status-success">Saved</span>}
             <button
               disabled={
                 savingAccess ||
@@ -272,10 +278,11 @@ export default function ApiKeysDetailPage() {
                   const updated = await updateApiKey(workspaceId, keyId, { agent_access: accessDraft })
                   setKey(updated)
                   setAccessDraft(updated.agent_access)
-                  setAccessSaved(true)
                   setError(null)
-                } catch {
+                  toast.success('Agent access saved', updated.name)
+                } catch (caught: unknown) {
                   setError('Could not save agent access.')
+                  toast.error('Could not save agent access', axiosDetail(caught) ?? undefined)
                 } finally {
                   setSavingAccess(false)
                 }
@@ -360,7 +367,7 @@ export default function ApiKeysDetailPage() {
               </p>
             </div>
             <button
-              onClick={() => void act(() => (key.status === 'disabled' ? enableApiKey(workspaceId!, keyId!) : disableApiKey(workspaceId!, keyId!)))}
+              onClick={() => void act(() => (key.status === 'disabled' ? enableApiKey(workspaceId!, keyId!) : disableApiKey(workspaceId!, keyId!)), key.status === 'disabled' ? 'API key enabled' : 'API key disabled')}
               className="rounded-lg border border-status-error px-4 py-2 text-[12.5px] font-medium text-status-error hover:bg-status-error-soft"
             >
               {key.status === 'disabled' ? 'Enable' : 'Disable'}
@@ -390,8 +397,8 @@ export default function ApiKeysDetailPage() {
             <button
               onClick={() => {
                 if (confirmDelete) {
-                  void act(() => revokeApiKey(workspaceId!, keyId!)).then(() => {
-                    window.location.href = '/keys'
+                  void act(() => revokeApiKey(workspaceId!, keyId!), 'API key deleted').then((ok) => {
+                    if (ok) navigate('/keys')
                   })
                 } else {
                   setConfirmDelete(true)
@@ -435,9 +442,11 @@ export default function ApiKeysDetailPage() {
                   try {
                     const rotated = await rotateApiKey(workspaceId, keyId)
                     setPlaintext(rotated.key)
+                    toast.success('API key rotated', key.name)
                     refresh()
-                  } catch {
+                  } catch (caught: unknown) {
                     setError('Rotation failed.')
+                    toast.error('Could not rotate the API key', axiosDetail(caught) ?? undefined)
                   }
                 }}
                 className="rounded-lg bg-primary px-3 py-2 text-[12.5px] font-medium text-primary-fg"

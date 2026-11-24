@@ -16,6 +16,7 @@ import Button from '../components/ui/Button'
 import { Input, Label, Select } from '../components/ui/Field'
 import { Callout, Spinner } from '../components/ui/Feedback'
 import { StatusBadge } from '../components/ui/Badge'
+import { toast } from '../lib/toast'
 
 type CheckState = { status: 'checking' } | { status: 'ok'; tables: number } | { status: 'failed'; message: string }
 
@@ -83,8 +84,10 @@ export default function DataSourcesPage() {
       })
       setConnections((current) => [created, ...current])
       setConnection(emptyConnection)
+      toast.success('Data source created', created.name)
     } catch (caught) {
       report(caught, 'Could not save the connection record')
+      toast.error('Could not save the data source', axiosDetail(caught) ?? 'Could not save the connection record')
     } finally {
       setBusy(false)
     }
@@ -94,31 +97,36 @@ export default function DataSourcesPage() {
     if (!workspaceId) return
     setError(null)
     setChecks((current) => ({ ...current, [connectionId]: { status: 'checking' } }))
+    const name = connections.find((row) => row.id === connectionId)?.name
     try {
       const schema = await getConnectionSchema(workspaceId, connectionId)
       setChecks((current) => ({
         ...current,
         [connectionId]: { status: 'ok', tables: schema.tables.length },
       }))
+      const count = schema.tables.length
+      toast.success(`${name ?? 'Data source'} tested`, `Connected, ${count} table${count === 1 ? '' : 's'}`)
     } catch (caught) {
+      const message = axiosDetail(caught) ?? 'Connection failed'
       setChecks((current) => ({
         ...current,
-        [connectionId]: {
-          status: 'failed',
-          message: axiosDetail(caught) ?? 'Connection failed',
-        },
+        [connectionId]: { status: 'failed', message },
       }))
+      toast.error(`${name ?? 'Data source'} test failed`, message)
     }
   }
 
   const removeConnection = async (connectionId: string) => {
     if (!workspaceId) return
     setError(null)
+    const name = connections.find((row) => row.id === connectionId)?.name
     try {
       await deleteExternalDatabase(workspaceId, connectionId)
       setConnections((current) => current.filter((row) => row.id !== connectionId))
+      toast.success('Data source deleted', name)
     } catch (caught) {
       report(caught, 'Could not delete the connection record')
+      toast.error('Could not delete the data source', axiosDetail(caught) ?? 'Could not delete the connection record')
     }
   }
 

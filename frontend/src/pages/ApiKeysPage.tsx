@@ -15,6 +15,7 @@ import { Spinner } from '../components/ui/Feedback'
 import { StatusBadge } from '../components/ui/Badge'
 import { accessIsValid, accessLabel } from '../lib/agentAccess'
 import { cn } from '../lib/utils'
+import { toast } from '../lib/toast'
 
 const EXPIRATION_OPTIONS = [
   { label: '30 days', days: 30 },
@@ -89,8 +90,10 @@ export function NewKeyDialog({
         agent_access: access,
       })
       onCreated(created)
+      toast.success('API key created', created.name)
     } catch {
       setError('Could not create the key.')
+      toast.error('Could not create the API key')
     } finally {
       setBusy(false)
     }

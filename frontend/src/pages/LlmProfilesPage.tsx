@@ -13,6 +13,8 @@ import {
 import Button from '../components/ui/Button'
 import { Spinner, EmptyState } from '../components/ui/Feedback'
 import Badge, { StatusBadge } from '../components/ui/Badge'
+import { axiosDetail } from '../api/client'
+import { toast } from '../lib/toast'
 
 const PROVIDERS: { value: LlmProvider; label: string }[] = [
   { value: 'openai', label: 'OpenAI' },
@@ -138,20 +140,18 @@ export default function LlmProfilesPage() {
         return [saved, ...current]
       })
       setForm((current) => ({ ...current, profile_id: saved.id, api_key: '' }))
-      setFormError(saved.status === 'failed' ? saved.last_error : null)
+      if (saved.status === 'failed') {
+        setFormError(saved.last_error)
+        toast.error('Connection failed', saved.last_error || saved.name)
+      } else {
+        setFormError(null)
+        setShowForm(false)
+        toast.success('Model saved', saved.name)
+      }
     } catch (error: unknown) {
-      const detail = error &&
-        typeof error === 'object' &&
-        'response' in error &&
-        error.response &&
-        typeof error.response === 'object' &&
-        'data' in error.response &&
-        error.response.data &&
-        typeof error.response.data === 'object' &&
-        'detail' in error.response.data
-        ? String(error.response.data.detail)
-        : null
-      setFormError(detail || 'Test failed before a profile could be saved')
+      const detail = axiosDetail(error) || 'Test failed before a profile could be saved'
+      setFormError(detail)
+      toast.error('Could not save the model', detail)
     } finally {
       setTesting(false)
     }
@@ -159,7 +159,14 @@ export default function LlmProfilesPage() {
 
   const handleDelete = async (profileId: string) => {
     if (!workspaceId) return
-    await deleteLlmProfile(workspaceId, profileId)
+    const name = profiles.find((profile) => profile.id === profileId)?.name
+    try {
+      await deleteLlmProfile(workspaceId, profileId)
+    } catch (error: unknown) {
+      toast.error('Could not delete the model', axiosDetail(error) || name)
+      return
+    }
+    toast.success('Model deleted', name)
     setProfiles((current) => current.filter((profile) => profile.id !== profileId))
     if (form.profile_id === profileId) setShowForm(false)
   }

@@ -16,6 +16,7 @@ import { Input, Label, Select } from '../components/ui/Field'
 import { Spinner, EmptyState } from '../components/ui/Feedback'
 import Badge, { StatusBadge } from '../components/ui/Badge'
 import { cn } from '../lib/utils'
+import { toast } from '../lib/toast'
 import WebSearchKeys from '../components/agents/WebSearchKeys'
 
 function axiosDetail(error: unknown): string | null {
@@ -116,28 +117,26 @@ export default function ConnectorsPage() {
     setSaving(true)
     setFormError(null)
     try {
-      if (editingId) {
-        replace(
-          await updateConnector(workspaceId, editingId, {
+      const saved = editingId
+        ? await updateConnector(workspaceId, editingId, {
             name: name.trim(),
             auth_secret: secret,
             config,
           })
-        )
-      } else {
-        replace(
-          await createConnector(workspaceId, {
+        : await createConnector(workspaceId, {
             connector_type: entry.id,
             name: name.trim(),
             auth_secret: secret,
             config,
           })
-        )
-      }
+      replace(saved)
       setSecret('')
       setShowForm(false)
+      toast.success(editingId ? 'Connector saved' : 'Connector created', saved.name)
     } catch (error: unknown) {
-      setFormError(axiosDetail(error) || 'The connector could not be saved')
+      const detail = axiosDetail(error) || 'The connector could not be saved'
+      setFormError(detail)
+      toast.error('Could not save the connector', detail)
     } finally {
       setSaving(false)
     }
@@ -147,15 +146,22 @@ export default function ConnectorsPage() {
     if (!workspaceId) return
     setBusyId(connector.id)
     try {
-      replace(await testConnector(workspaceId, connector.id))
+      const tested = await testConnector(workspaceId, connector.id)
+      replace(tested)
+      if (tested.status === 'error') {
+        toast.error(`${tested.name} test failed`, tested.last_error || undefined)
+      } else {
+        const count = tested.tools.length
+        toast.success(`${tested.name} tested`, `${count} ${count === 1 ? 'tool' : 'tools'} found`)
+      }
     } catch (error: unknown) {
+      const detail = axiosDetail(error) || 'The test could not run'
       setConnectors((current) =>
         current.map((item) =>
-          item.id === connector.id
-            ? { ...item, status: 'error', last_error: axiosDetail(error) || 'The test could not run' }
-            : item
+          item.id === connector.id ? { ...item, status: 'error', last_error: detail } : item
         )
       )
+      toast.error(`${connector.name} test failed`, detail)
     } finally {
       setBusyId(null)
     }
@@ -167,14 +173,15 @@ export default function ConnectorsPage() {
       await deleteConnector(workspaceId, connector.id)
       setConnectors((current) => current.filter((item) => item.id !== connector.id))
       if (editingId === connector.id) setShowForm(false)
+      toast.success('Connector deleted', connector.name)
     } catch (error: unknown) {
+      const detail = axiosDetail(error) || 'Could not delete connector'
       setConnectors((current) =>
         current.map((item) =>
-          item.id === connector.id
-            ? { ...item, status: 'error', last_error: axiosDetail(error) || 'Could not delete connector' }
-            : item
+          item.id === connector.id ? { ...item, status: 'error', last_error: detail } : item
         )
       )
+      toast.error('Could not delete the connector', detail)
     }
   }
 
