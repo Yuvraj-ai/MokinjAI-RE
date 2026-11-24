@@ -22,6 +22,7 @@ class Workspace(Base):
     audit_logs = relationship("AuditLog", back_populates="workspace", cascade="all, delete-orphan")
     prompt_templates = relationship("PromptTemplate", back_populates="workspace", cascade="all, delete-orphan")
     llm_profiles = relationship("LlmProfile", back_populates="workspace", cascade="all, delete-orphan")
+    llm_providers = relationship("LlmProviderConnection", back_populates="workspace", cascade="all, delete-orphan")
     structured_outputs = relationship(
         "StructuredOutput", back_populates="workspace", cascade="all, delete-orphan"
     )
