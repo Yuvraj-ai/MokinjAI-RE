@@ -102,6 +102,12 @@ export function ToastStack({
     window.setTimeout(() => {
       onDismiss(id)
       setLeaving(null)
+      /* a focused dismiss button unmounts without a blur, so close once the
+         removal has rendered, unless focus or the pointer is still inside */
+      window.setTimeout(() => {
+        const el = root.current
+        if (el && !el.contains(document.activeElement) && !el.matches(':hover')) setOpen(false)
+      }, 0)
     }, 220)
   }
 
@@ -122,7 +128,6 @@ export function ToastStack({
       onFocus={() => setOpen(true)}
       onBlur={(e) => { if (!root.current?.contains(e.relatedTarget as Node | null)) setOpen(false) }}
     >
-      <div className="sr-only" aria-live="polite" aria-atomic="true">{stack[0]?.title}</div>
       {stack.map((t, k) => {
         const Icon = ICON[t.kind]
         const out = leaving === t.id
@@ -168,13 +173,26 @@ export function ToastStack({
    wrapper lets clicks through; only the stack itself takes them. */
 export function ToastViewport() {
   const toasts = useToasts()
-  if (toasts.length === 0) return null
+  const newest = toasts[0]
+  const text = newest ? `${newest.kind}: ${newest.title}` : ''
+  /* The live regions stay mounted so the first toast is announced; a region
+     inserted already holding text is often silent. */
   return (
-    <div style={{ position: 'fixed', top: 56, right: 16, zIndex: 70, pointerEvents: 'none' }}>
-      <div style={{ pointerEvents: 'auto' }}>
-        <ToastStack toasts={toasts} onDismiss={toast.dismiss} />
+    <>
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {newest && newest.kind !== 'error' ? text : ''}
       </div>
-    </div>
+      <div className="sr-only" role="alert" aria-atomic="true">
+        {newest && newest.kind === 'error' ? text : ''}
+      </div>
+      {toasts.length > 0 && (
+        <div style={{ position: 'fixed', top: 56, right: 16, zIndex: 70, pointerEvents: 'none' }}>
+          <div style={{ pointerEvents: 'auto' }}>
+            <ToastStack toasts={toasts} onDismiss={toast.dismiss} />
+          </div>
+        </div>
+      )}
+    </>
   )
 }
 

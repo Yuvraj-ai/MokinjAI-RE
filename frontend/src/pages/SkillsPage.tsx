@@ -126,7 +126,12 @@ export default function SkillsPage() {
         : await createSkill(workspaceId, payload)
       toast.success(wasUpdate ? 'Skill saved' : 'Skill created', saved.name)
       setEditor(null)
-      await refresh(workspaceId)
+      try {
+        await refresh(workspaceId)
+      } catch {
+        // The save succeeded; a failed list refresh must not report it as failed.
+        setBanner('Saved, but the skill list could not be refreshed. Reload to see it.')
+      }
       if (wasUpdate && previousName !== saved.name) {
         setBanner(
           `Renamed. References to @${previousName} were updated. Agents already built keep their old content until rebuilt.`

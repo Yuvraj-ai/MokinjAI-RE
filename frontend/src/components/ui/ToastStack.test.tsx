@@ -53,13 +53,36 @@ describe('ToastViewport', () => {
     expect(screen.getByLabelText('Dismiss one')).toBeTruthy()
   })
 
-  it('announces the newest title in a polite live region', () => {
+  it('announces through live regions that are mounted before the first toast', () => {
     render(<ToastViewport />)
+    const status = document.querySelector('[role="status"]')
+    const alert = document.querySelector('[role="alert"]')
+    expect(status).toBeTruthy()
+    expect(alert).toBeTruthy()
     act(() => {
-      toast.success('older')
       toast.success('Saved agent')
     })
-    const live = document.querySelector('[aria-live="polite"]')
-    expect(live?.textContent).toBe('Saved agent')
+    expect(document.querySelector('[role="status"]')).toBe(status)
+    expect(status?.textContent).toBe('success: Saved agent')
+    act(() => {
+      toast.error('Could not save')
+    })
+    expect(alert?.textContent).toBe('error: Could not save')
+  })
+
+  it('closes the stack after a focused toast is dismissed with the keyboard', async () => {
+    render(<ToastViewport />)
+    act(() => {
+      toast.info('one')
+      toast.info('two')
+    })
+    const btn = screen.getByLabelText('Dismiss two')
+    act(() => btn.focus())
+    expect(screen.getByRole('region', { name: 'Notifications' }).hasAttribute('data-open')).toBe(true)
+    fireEvent.click(btn)
+    await waitFor(() => expect(getToasts().map((t) => t.title)).toEqual(['one']))
+    await waitFor(() =>
+      expect(screen.getByRole('region', { name: 'Notifications' }).hasAttribute('data-open')).toBe(false),
+    )
   })
 })
