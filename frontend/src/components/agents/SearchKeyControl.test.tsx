@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import SearchKeyControl from './SearchKeyControl'
+import { clearToasts, getToasts } from '../../lib/toast'
 
 const save = vi.fn()
 const remove = vi.fn()
@@ -11,6 +12,7 @@ vi.mock('../../api/searchCredentials', () => ({
 }))
 
 beforeEach(() => {
+  clearToasts()
   save.mockReset().mockResolvedValue({ provider: 'tavily', has_key: true })
   remove.mockReset().mockResolvedValue(undefined)
 })
@@ -27,6 +29,7 @@ describe('SearchKeyControl', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save key' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     expect(save).toHaveBeenCalledWith('w', 'tavily', 'tvly-1')
+    expect(getToasts().map((t) => [t.kind, t.title])).toEqual([['success', 'Tavily key saved']])
   })
 
   it('offers Replace and Remove when a key is stored', () => {
@@ -63,6 +66,7 @@ describe('SearchKeyControl', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     expect(remove).toHaveBeenCalledWith('w', 'tavily')
+    expect(getToasts().map((t) => [t.kind, t.title])).toEqual([['success', 'Tavily key removed']])
   })
 
   it('shows the error when saving fails and keeps the draft', async () => {
@@ -72,5 +76,6 @@ describe('SearchKeyControl', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save key' }))
     await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/could not save/i))
     expect((screen.getByPlaceholderText('tavily API key') as HTMLInputElement).value).toBe('k')
+    expect(getToasts().map((t) => [t.kind, t.title])).toEqual([['error', 'Could not save the Tavily key']])
   })
 })

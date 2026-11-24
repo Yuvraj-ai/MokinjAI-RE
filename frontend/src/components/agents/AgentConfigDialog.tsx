@@ -15,6 +15,7 @@ import {
   type AgentParams,
   type WebSearchMethod,
 } from '../../api/agents'
+import { toast } from '../../lib/toast'
 import { listPrompts, type PromptTemplate } from '../../api/prompts'
 import { listDocuments, listFolders } from '../../api/files'
 import {
@@ -281,16 +282,24 @@ export default function AgentConfigDialog({
 
     setSaving(true)
     try {
+      const created = !agent
       const saved = agent
         ? await updateAgent(workspaceId, agent.id, payload)
         : await createAgent(workspaceId, payload)
       setIssues(saved.issues)
       setForm(toInput(saved))
+      const count = saved.issues.length
+      if (count > 0) {
+        toast.warning(`Agent saved with ${count} ${count === 1 ? 'issue' : 'issues'}`, saved.name)
+      } else {
+        toast.success(created ? 'Agent created' : 'Agent saved', saved.name)
+      }
       onSaved(saved)
     } catch (caught) {
       const parsed = fieldErrors(caught)
       setErrors(parsed.fields)
       setMessage(parsed.message)
+      toast.error('Could not save the agent', parsed.message ?? undefined)
     } finally {
       setSaving(false)
     }
@@ -301,9 +310,12 @@ export default function AgentConfigDialog({
     if (!window.confirm(`Delete “${agent.name}”? This cannot be undone.`)) return
     try {
       await deleteAgent(workspaceId, agent.id)
+      toast.success('Agent deleted', agent.name)
       onDeleted(agent.id)
     } catch (caught) {
-      setMessage(fieldErrors(caught).message ?? 'Could not delete this agent.')
+      const detail = fieldErrors(caught).message ?? 'Could not delete this agent.'
+      setMessage(detail)
+      toast.error('Could not delete the agent', detail)
     }
   }
 

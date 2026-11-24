@@ -20,6 +20,7 @@ import PasteSchema from '../components/structured-output/PasteSchema'
 import Button from '../components/ui/Button'
 import { Spinner, EmptyState } from '../components/ui/Feedback'
 import { cn } from '../lib/utils'
+import { toast } from '../lib/toast'
 
 const newField = (): OutputField => ({
   name: '',
@@ -130,13 +131,12 @@ export default function StructuredOutputsPage() {
         : await createStructuredOutput(workspaceId, payload)
       setOutputs(await listStructuredOutputs(workspaceId))
       setCompiled(saved.compiled_schema)
-      setEditor((current) =>
-        current
-          ? { ...current, id: saved.id, originalName: saved.name, referencedBy: saved.referenced_by }
-          : current
-      )
+      toast.success(editor.id ? 'Structured output saved' : 'Structured output created', saved.name)
+      setEditor(null)
     } catch (caught: unknown) {
-      setError((caught as { message?: string })?.message || 'Could not save this output')
+      const message = (caught as { message?: string })?.message || 'Could not save this output'
+      setError(message)
+      toast.error('Could not save the structured output', message)
     } finally {
       setSaving(false)
     }
@@ -148,10 +148,13 @@ export default function StructuredOutputsPage() {
     setError(null)
     try {
       await deleteStructuredOutput(workspaceId, output.id)
+      toast.success('Structured output deleted', output.name)
       setOutputs((current) => current.filter((item) => item.id !== output.id))
       if (editor?.id === output.id) setEditor(null)
     } catch (caught: unknown) {
-      setBanner((caught as { message?: string })?.message || 'Could not delete this output')
+      const message = (caught as { message?: string })?.message || 'Could not delete this output'
+      setBanner(message)
+      toast.error('Could not delete the structured output', message)
     }
   }
 

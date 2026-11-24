@@ -16,6 +16,7 @@ import AgentConfigDialog from '../components/agents/AgentConfigDialog'
 import AgentCreateDialog from '../components/agents/AgentCreateDialog'
 import Button from '../components/ui/Button'
 import { Spinner, EmptyState, Callout } from '../components/ui/Feedback'
+import { toast } from '../lib/toast'
 
 interface Draft {
   agent: Agent | null
@@ -115,9 +116,12 @@ export default function AgentsPage() {
     setBanner(null)
     try {
       await deleteAgent(workspaceId, item.id)
+      toast.success('Agent deleted', item.name)
       await refresh(workspaceId)
     } catch (caught) {
-      setBanner(fieldErrors(caught).message ?? 'Could not delete that agent.')
+      const detail = fieldErrors(caught).message ?? 'Could not delete that agent.'
+      setBanner(detail)
+      toast.error('Could not delete the agent', detail)
     }
   }
 
@@ -203,7 +207,7 @@ export default function AgentsPage() {
             initialDescription={draft.description}
             onClose={closeDraft}
             onSaved={(saved) => {
-              setDraft({ agent: saved, name: saved.name, description: saved.description ?? '' })
+              setDraft(null)
               void refresh(workspaceId)
               void getAgentOptions(workspaceId, saved.id).then(setOptions).catch(() => {})
             }}

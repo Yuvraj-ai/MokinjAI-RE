@@ -4,6 +4,7 @@ import type { EditorView } from '@codemirror/view'
 import { openSearchPanel } from '@codemirror/search'
 import { redo, undo } from '@codemirror/commands'
 import { createPrompt, updatePrompt, type PromptTemplate } from '../../../api/prompts'
+import { toast } from '../../../lib/toast'
 import Button from '../../ui/Button'
 import PromptTextEditor, { type CursorPosition } from '../../prompts/PromptTextEditor'
 import { detectVariables, estimateTokens, textStats } from '../../../lib/promptText'
@@ -82,8 +83,10 @@ export default function PromptEditor({ workspaceId, prompt, onClose, onSaved }: 
       const saved = prompt
         ? await updatePrompt(workspaceId, prompt.id, body)
         : await createPrompt(workspaceId, body)
+      toast.success(prompt ? 'Prompt saved' : 'Prompt created', saved.name)
       onSaved(saved)
     } catch (err) {
+      toast.error('Could not save the prompt', name.trim())
       console.error('Failed to save prompt:', err)
     } finally {
       setSaving(false)

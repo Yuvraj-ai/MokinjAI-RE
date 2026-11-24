@@ -15,6 +15,7 @@ import Button from '../components/ui/Button'
 import { Spinner, EmptyState } from '../components/ui/Feedback'
 import Badge from '../components/ui/Badge'
 import { cn } from '../lib/utils'
+import { toast } from '../lib/toast'
 
 export default function ToolsPage() {
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
@@ -44,13 +45,16 @@ export default function ToolsPage() {
     setBanner(null)
     try {
       await deleteTool(workspaceId, tool.id)
+      toast.success('Tool deleted', tool.name)
       setTools((current) => current.filter((item) => item.id !== tool.id))
       if (editing?.id === tool.id) {
         setEditing(null)
         setCreating(false)
       }
     } catch (caught: unknown) {
-      setBanner(axiosDetail(caught) || 'Could not delete this tool')
+      const detail = axiosDetail(caught) || 'Could not delete this tool'
+      setBanner(detail)
+      toast.error('Could not delete the tool', detail)
     }
   }
 
@@ -94,9 +98,9 @@ export default function ToolsPage() {
           key={editing?.id ?? 'new'}
           workspaceId={workspaceId}
           tool={editing}
-          onSaved={async (saved) => {
+          onSaved={async () => {
             setCreating(false)
-            setEditing(saved)
+            setEditing(null)
             setTools(await listTools(workspaceId))
           }}
           onClose={() => {

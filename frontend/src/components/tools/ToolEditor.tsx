@@ -5,6 +5,7 @@ import { python } from '@codemirror/lang-python'
 import { indentWithTab } from '@codemirror/commands'
 import { keymap } from '@codemirror/view'
 import { useThemeStore } from '../../store/themeStore'
+import { toast } from '../../lib/toast'
 import {
   createTool,
   parameterTypeLabel,
@@ -71,9 +72,12 @@ export default function ToolEditor({ workspaceId, tool, onSaved, onClose }: Prop
       const saved = tool
         ? await updateTool(workspaceId, tool.id, code)
         : await createTool(workspaceId, code)
+      toast.success(tool ? 'Tool saved' : 'Tool created', saved.name)
       onSaved(saved)
     } catch (caught: unknown) {
-      setError(axiosDetail(caught) || 'Could not save this tool')
+      const detail = axiosDetail(caught) || 'Could not save this tool'
+      setError(detail)
+      toast.error('Could not save the tool', detail)
     } finally {
       setSaving(false)
     }

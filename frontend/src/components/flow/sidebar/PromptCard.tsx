@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Pencil, Trash2 } from 'lucide-react'
+import { toast } from '../../../lib/toast'
 import { deletePrompt, type PromptTemplate } from '../../../api/prompts'
 
 interface PromptCardProps {
@@ -27,8 +28,10 @@ export default function PromptCard({ prompt, workspaceId, onEdit, onDeleted }: P
     setDeleting(true)
     try {
       await deletePrompt(workspaceId, prompt.id)
+      toast.success('Prompt deleted', prompt.name)
       onDeleted(prompt.id)
     } catch (err) {
+      toast.error('Could not delete the prompt', prompt.name)
       console.error('Failed to delete prompt:', err)
     } finally {
       setDeleting(false)

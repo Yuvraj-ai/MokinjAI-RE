@@ -2,6 +2,7 @@ import { useState } from 'react'
 import Button from '../ui/Button'
 import { axiosDetail } from '../../api/client'
 import type { WebSearchMethod } from '../../api/agents'
+import { toast } from '../../lib/toast'
 import { deleteSearchCredential, saveSearchCredential } from '../../api/searchCredentials'
 
 interface Props {
@@ -26,6 +27,8 @@ export default function SearchKeyControl({ workspaceId, provider, hasKey, onChan
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const label = provider.charAt(0).toUpperCase() + provider.slice(1)
+
   const save = async () => {
     setBusy(true)
     setError(null)
@@ -33,9 +36,12 @@ export default function SearchKeyControl({ workspaceId, provider, hasKey, onChan
       await saveSearchCredential(workspaceId, provider, draft.trim())
       setDraft('')
       setReplacing(false)
+      toast.success(`${label} key saved`)
       onChanged()
     } catch (err) {
-      setError(axiosDetail(err) ?? `Could not save the ${provider} key.`)
+      const detail = axiosDetail(err) ?? `Could not save the ${provider} key.`
+      setError(detail)
+      toast.error(`Could not save the ${label} key`, detail)
     } finally {
       setBusy(false)
     }
@@ -50,9 +56,12 @@ export default function SearchKeyControl({ workspaceId, provider, hasKey, onChan
     setError(null)
     try {
       await deleteSearchCredential(workspaceId, provider)
+      toast.success(`${label} key removed`)
       onChanged()
     } catch (err) {
-      setError(axiosDetail(err) ?? `Could not remove the ${provider} key.`)
+      const detail = axiosDetail(err) ?? `Could not remove the ${provider} key.`
+      setError(detail)
+      toast.error(`Could not remove the ${label} key`, detail)
     } finally {
       setBusy(false)
     }

@@ -17,6 +17,7 @@ import SkillEditor from '../components/skills/SkillEditor'
 import Button from '../components/ui/Button'
 import { Spinner } from '../components/ui/Feedback'
 import { cn } from '../lib/utils'
+import { toast } from '../lib/toast'
 
 function axiosError(error: unknown): { status: number | null; detail: string | null } {
   if (!error || typeof error !== 'object' || !('response' in error)) {
@@ -123,7 +124,8 @@ export default function SkillsPage() {
       const saved = wasUpdate
         ? await updateSkill(workspaceId, editor.id as string, payload)
         : await createSkill(workspaceId, payload)
-      openExisting(saved)
+      toast.success(wasUpdate ? 'Skill saved' : 'Skill created', saved.name)
+      setEditor(null)
       await refresh(workspaceId)
       if (wasUpdate && previousName !== saved.name) {
         setBanner(
@@ -133,9 +135,13 @@ export default function SkillsPage() {
     } catch (caught) {
       const { status, detail } = axiosError(caught)
       if (status === 409) {
-        setBanner(detail ?? 'A skill with that name already exists.')
+        const message = detail ?? 'A skill with that name already exists.'
+        setBanner(message)
+        toast.error('Could not save the skill', message)
       } else {
-        setError(detail ?? 'Could not save this skill.')
+        const message = detail ?? 'Could not save this skill.'
+        setError(message)
+        toast.error('Could not save the skill', message)
       }
     } finally {
       setSaving(false)
@@ -148,10 +154,13 @@ export default function SkillsPage() {
     setBanner(null)
     try {
       await deleteSkill(workspaceId, skill.id)
+      toast.success('Skill deleted', skill.name)
       await refresh(workspaceId)
       if (editor?.id === skill.id) setEditor(null)
     } catch (caught) {
-      setBanner(axiosError(caught).detail ?? 'Could not delete this skill.')
+      const message = axiosError(caught).detail ?? 'Could not delete this skill.'
+      setBanner(message)
+      toast.error('Could not delete the skill', message)
     }
   }
 
