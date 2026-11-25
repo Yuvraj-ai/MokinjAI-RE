@@ -22,7 +22,7 @@ Sessions, PostgreSQL-only, structured outputs, LLM profiles, prompt token counts
 
 Built and verified in a browser against a scratch database. `/models` (sidebar "Models"; `/llms` redirects) manages provider connections that each hold many models, via the `/llm-providers` API. Test connection checks the key and base URL, then every model; a failed connection saves nothing and failed models save only through Save anyway. The runtime reads the key and base URL from the connection, and the agent picker shows `<connection> · <model>`. The old `/llm-profiles` write endpoints answer 410.
 
-Not applied yet: the migration (two revisions) has not been run against the Neon database.
+The migration (two revisions) is applied to the Neon database: each existing profile became a model under its own connection, and every agent kept its model. A Neon branch `backup-before-models-migration` holds the data from before it.
 
 ## Activity dashboard, Activity Logs, key agent access
 
