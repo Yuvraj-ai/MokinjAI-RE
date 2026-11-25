@@ -180,7 +180,7 @@ async def check_connection(
         return ConnectionCheck("ok")
     if status in (401, 403):
         return ConnectionCheck("failed", "api_key", f"The API key was rejected (HTTP {status})")
-    if status in (404, 405):
+    if status in (400, 404, 405, 422, 429) or status >= 500:
         return ConnectionCheck("inconclusive")
     return ConnectionCheck("failed", "connection", f"{url} answered HTTP {status}")
 

@@ -98,10 +98,10 @@ export default function ModelsPage() {
                   {p.last_error && <p className="mt-1 text-xs text-status-error">{p.last_error}</p>}
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
-                  <Button variant="ghost" size="sm" onClick={() => setForm({ provider: p })}>
+                  <Button variant="ghost" size="sm" aria-label={`Edit ${p.name}`} onClick={() => setForm({ provider: p })}>
                     <Pencil className="w-3.5 h-3.5" aria-hidden /> Edit
                   </Button>
-                  <Button variant="destructive" size="sm" loading={busyId === p.id} onClick={() => void remove(p)}>
+                  <Button variant="destructive" size="sm" aria-label={`Delete ${p.name}`} loading={busyId === p.id} onClick={() => void remove(p)}>
                     <Trash2 className="w-3.5 h-3.5" aria-hidden /> Delete
                   </Button>
                 </div>

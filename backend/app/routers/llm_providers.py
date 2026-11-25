@@ -1,5 +1,7 @@
 from fastapi import APIRouter, Depends, Response
+from cryptography.fernet import InvalidToken
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -141,11 +143,15 @@ async def _run_test(
     if existing is not None and request.provider != existing.provider:
         raise BadRequestException("The provider cannot be changed")
 
+    submitted_row_ids = [m.id for m in request.models if m.id]
+    if len(submitted_row_ids) != len(set(submitted_row_ids)):
+        raise BadRequestException("Each model can appear only once")
+
     resolved: list[tuple[int, int]] = []
     seen: set[str] = set()
     for m in request.models:
         if m.model_id in seen:
-            raise BadRequestException(f"Model {m.model_id} is listed more than once")
+            raise BadRequestException(f"Model {m.model_id} is listed twice")
         seen.add(m.model_id)
         window = _resolve_window(request.provider, m.model_id, m.context_window)
         compaction = m.compaction_at_tokens or default_compaction_tokens(window)
@@ -159,7 +165,12 @@ async def _run_test(
     if not api_key:
         if existing is None:
             raise BadRequestException("API key is required")
-        api_key = decrypt_api_key(existing.encrypted_api_key)
+        try:
+            api_key = decrypt_api_key(existing.encrypted_api_key)
+        except (InvalidToken, ValueError, TypeError):
+            raise BadRequestException(
+                "The stored API key cannot be read; enter the key again"
+            ) from None
 
     existing_models: dict[str, LlmProfile] = {}
     if existing is not None:
@@ -257,7 +268,11 @@ async def _run_test(
         row.last_error = None if probe.ok else probe.error
         db.add(row)
 
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise ConflictException("Two models in this connection have the same model ID") from None
     saved = await _load_connection(db, workspace_id, conn.id)
     logger.info(f"LLM provider {saved.id} saved with status {conn_status}")
     return ProviderTestResponse(

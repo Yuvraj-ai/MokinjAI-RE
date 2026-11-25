@@ -393,3 +393,74 @@ async def test_viewer_cannot_test_or_delete(
     assert tested.status_code == 403
     deleted = await client.delete(_url(test_workspace, "/nope"), headers=viewer_headers)
     assert deleted.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_blank_key_with_unreadable_stored_key_is_a_400(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    _patch(monkeypatch, OK)
+    provider = await _save(client, auth_headers, test_workspace)
+    conn = (await db_session.execute(select(LlmProviderConnection))).scalar_one()
+    conn.encrypted_api_key = b"garbage"
+    await db_session.commit()
+    models = [_model(m["model_id"], id=m["id"], name="Changed") for m in provider["models"]]
+    response = await client.post(
+        _url(test_workspace, f"/{provider['id']}/test"),
+        json=_body(models=models, api_key="", name="Renamed"),
+        headers=auth_headers,
+    )
+    assert response.status_code == 400
+    assert "The stored API key cannot be read; enter the key again" in response.text
+    await db_session.refresh(conn)
+    assert conn.name == "My provider"
+    assert await _count(db_session) == (1, 2)
+
+
+@pytest.mark.asyncio
+async def test_update_with_same_id_twice_is_a_400(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    _patch(monkeypatch, OK)
+    provider = await _save(client, auth_headers, test_workspace)
+    first = provider["models"][0]
+    models = [_model("a-one", id=first["id"]), _model("a-two", id=first["id"])]
+    response = await client.post(
+        _url(test_workspace, f"/{provider['id']}/test"),
+        json=_body(models=models, api_key=""),
+        headers=auth_headers,
+    )
+    assert response.status_code == 400
+    assert "Each model can appear only once" in response.text
+
+
+@pytest.mark.asyncio
+async def test_update_with_same_model_id_twice_is_a_400(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    _patch(monkeypatch, OK)
+    provider = await _save(client, auth_headers, test_workspace)
+    response = await client.post(
+        _url(test_workspace, f"/{provider['id']}/test"),
+        json=_body(models=[_model("dup"), _model("dup")], api_key=""),
+        headers=auth_headers,
+    )
+    assert response.status_code == 400
+    assert "Model dup is listed twice" in response.text
+
+
+@pytest.mark.asyncio
+async def test_swapping_model_ids_between_rows_is_not_a_500(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    _patch(monkeypatch, OK)
+    provider = await _save(client, auth_headers, test_workspace)
+    a, b = provider["models"]
+    models = [_model(b["model_id"], id=a["id"]), _model(a["model_id"], id=b["id"])]
+    response = await client.post(
+        _url(test_workspace, f"/{provider['id']}/test"),
+        json=_body(models=models, api_key=""),
+        headers=auth_headers,
+    )
+    assert response.status_code == 409
+    assert "Two models in this connection have the same model ID" in response.text

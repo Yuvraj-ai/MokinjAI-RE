@@ -71,14 +71,15 @@ async def test_custom_404_and_405_inconclusive():
         assert result.outcome == "inconclusive"
 
 
-async def test_other_status_fails_on_connection():
-    result = await check_connection(
-        provider="custom",
-        api_key="k",
-        base_url="https://host.example/v1",
-        transport=_transport(lambda r: httpx.Response(500)),
-    )
-    assert result.outcome == "failed" and result.field == "connection"
+async def test_400_422_429_and_5xx_are_inconclusive():
+    for status in (400, 422, 429, 500, 503):
+        result = await check_connection(
+            provider="custom",
+            api_key="k",
+            base_url="https://host.example/v1",
+            transport=_transport(lambda r, s=status: httpx.Response(s)),
+        )
+        assert result.outcome == "inconclusive", status
 
 
 async def test_custom_requires_base_url():

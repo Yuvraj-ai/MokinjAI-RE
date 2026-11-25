@@ -40,10 +40,10 @@ describe('ModelRow', () => {
   it('expands and collapses the detail fields', () => {
     render(<Harness />)
     expect(screen.queryByLabelText('Context window')).toBeNull()
-    fireEvent.click(screen.getByLabelText('Expand model'))
+    fireEvent.click(screen.getByLabelText('Expand GPT-4o'))
     expect(screen.getByLabelText('Context window')).toBeTruthy()
     expect(screen.getByLabelText('Input / 1M')).toBeTruthy()
-    fireEvent.click(screen.getByLabelText('Collapse model'))
+    fireEvent.click(screen.getByLabelText('Collapse GPT-4o'))
     expect(screen.queryByLabelText('Context window')).toBeNull()
   })
 
@@ -52,7 +52,7 @@ describe('ModelRow', () => {
     render(<Harness onChange={onChange} />)
     fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'New' } })
     expect(onChange).toHaveBeenCalledWith('name', 'New')
-    fireEvent.click(screen.getByLabelText('Expand model'))
+    fireEvent.click(screen.getByLabelText('Expand GPT-4o'))
     fireEvent.change(screen.getByLabelText('Context window'), { target: { value: '128000' } })
     expect(onChange).toHaveBeenCalledWith('context_window', '128000')
   })
@@ -60,8 +60,22 @@ describe('ModelRow', () => {
   it('calls onRemove from the delete button', () => {
     const onRemove = vi.fn()
     render(<Harness onRemove={onRemove} />)
-    fireEvent.click(screen.getByLabelText('Remove model'))
+    fireEvent.click(screen.getByLabelText('Remove GPT-4o'))
     expect(onRemove).toHaveBeenCalledOnce()
+  })
+
+  it('labels its buttons with the model ID when the name is empty', () => {
+    render(
+      <ModelRow
+        model={{ ...draft, name: '' }}
+        expanded={false}
+        onToggle={() => {}}
+        onChange={() => {}}
+        onRemove={() => {}}
+      />
+    )
+    expect(screen.getByLabelText('Expand gpt-4o')).toBeTruthy()
+    expect(screen.getByLabelText('Remove gpt-4o')).toBeTruthy()
   })
 
   it('shows a saved failed status with its error', () => {

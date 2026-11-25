@@ -31,6 +31,60 @@ function fillBasics() {
 }
 
 describe('ProviderForm', () => {
+  it('focuses the Name field on open and returns focus to the opener on close', () => {
+    const opener = document.createElement('button')
+    document.body.appendChild(opener)
+    opener.focus()
+    const { unmount } = render(<ProviderForm workspaceId="w" provider={null} onClose={() => {}} onSaved={() => {}} />)
+    expect(document.activeElement).toBe(screen.getByLabelText(/^Name/))
+    unmount()
+    expect(document.activeElement).toBe(opener)
+    opener.remove()
+  })
+
+  it('closes on Escape when idle', () => {
+    const onClose = vi.fn()
+    render(<ProviderForm workspaceId="w" provider={null} onClose={onClose} onSaved={() => {}} />)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('ignores Escape while a test is running', async () => {
+    api.testProvider.mockReturnValue(new Promise(() => {}))
+    const onClose = vi.fn()
+    render(<ProviderForm workspaceId="w" provider={null} onClose={onClose} onSaved={() => {}} />)
+    fillBasics()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Test connection/ }))
+    })
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('announces how many models are available in a polite live region', async () => {
+    api.testProvider.mockResolvedValue(partial)
+    render(<ProviderForm workspaceId="w" provider={null} onClose={() => {}} onSaved={() => {}} />)
+    fillBasics()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Test connection/ }))
+    })
+    const live = screen.getByText('0 of 1 models available')
+    expect(live.getAttribute('aria-live')).toBe('polite')
+  })
+
+  it('shows an unreadable stored key error in the banner', async () => {
+    api.testProvider.mockRejectedValue({
+      isAxiosError: true,
+      response: { status: 400, data: { detail: 'The stored API key cannot be read; enter the key again' } },
+    })
+    render(<ProviderForm workspaceId="w" provider={null} onClose={() => {}} onSaved={() => {}} />)
+    fillBasics()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Test connection/ }))
+    })
+    expect(screen.getByRole('alert').textContent).toContain('The stored API key cannot be read')
+  })
+
   it('disables the inputs and the button while a test is in flight', async () => {
     api.testProvider.mockReturnValue(new Promise(() => {}))
     render(<ProviderForm workspaceId="w" provider={null} onClose={() => {}} onSaved={() => {}} />)

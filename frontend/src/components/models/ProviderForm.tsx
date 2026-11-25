@@ -112,6 +112,32 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved }
     phaseRef.current = phase
   })
 
+  // Keyboard: focus the Name field on open, return focus to the opener on close.
+  const [opener] = useState<Element | null>(() => document.activeElement)
+  useEffect(() => {
+    document.getElementById('prov-name')?.focus()
+    return () => {
+      if (opener instanceof HTMLElement) opener.focus()
+    }
+  }, [opener])
+
+  // Escape closes like Cancel, unless a test is running or a select / editor owns the key.
+  const onCloseRef = useRef(onClose)
+  useEffect(() => {
+    onCloseRef.current = onClose
+  })
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (phaseRef.current === 'testing') return
+      const target = e.target as HTMLElement | null
+      if (target?.closest?.('select, .cm-editor')) return
+      onCloseRef.current()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
+
   // Any edit invalidates the last test result.
   const touch = useCallback(() => {
     setFormError(null)
@@ -205,6 +231,10 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved }
   const errorBanner = formError ?? test.requestError ?? (test.connectionField === 'connection' ? test.connectionError : null)
   const apiKeyError = test.connectionField === 'api_key' ? test.connectionError : null
   const baseUrlError = test.connectionField === 'base_url' ? test.connectionError : null
+  const tested = Object.values(test.rowResults).filter((r) => r && !r.untested)
+  const availability = tested.length
+    ? `${tested.filter((r) => r.ok).length} of ${tested.length} models available`
+    : ''
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -293,6 +323,9 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved }
           )}
           <div>
             <h3 className="text-sm font-semibold text-ink mb-2">Models</h3>
+            <p aria-live="polite" className="text-xs text-ink-muted mb-2 empty:hidden">
+              {availability}
+            </p>
             <div className="space-y-2">
               {models.map((m, index) => (
                 <ModelRow

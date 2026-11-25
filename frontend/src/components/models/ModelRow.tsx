@@ -51,6 +51,7 @@ export default function ModelRow({
   canRemove = true,
 }: ModelRowProps) {
   const state = chipState(model, result)
+  const rowName = model.name.trim() || model.model_id.trim() || 'model'
   const field = (id: ModelField, label: string, placeholder?: string) => (
     <div>
       <Label htmlFor={`${model.key}-${id}`}>{label}</Label>
@@ -105,7 +106,7 @@ export default function ModelRow({
           type="button"
           onClick={onToggle}
           aria-expanded={expanded}
-          aria-label={expanded ? 'Collapse model' : 'Expand model'}
+          aria-label={`${expanded ? 'Collapse' : 'Expand'} ${rowName}`}
           className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-surface-muted"
         >
           {expanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
@@ -114,7 +115,7 @@ export default function ModelRow({
           type="button"
           onClick={onRemove}
           disabled={!canRemove}
-          aria-label="Remove model"
+          aria-label={`Remove ${rowName}`}
           className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-status-error hover:bg-status-error-soft disabled:opacity-40"
         >
           <Trash2 className="w-4 h-4" />
