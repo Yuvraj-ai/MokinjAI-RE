@@ -1,10 +1,13 @@
 """One short completion against the configured provider. Failure text is stored as-is."""
 
 import asyncio
+import logging
 from dataclasses import dataclass
 from typing import Literal
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 _TIMEOUT = 120.0
 _CHECK_TIMEOUT = 30.0
@@ -97,6 +100,21 @@ async def _send(
     )
 
 
+_BAD_URL = "The base URL is not valid"
+_BAD_KEY = "The API key contains characters that cannot be sent"
+_INPUT_ERRORS = (httpx.InvalidURL, UnicodeError, httpx.LocalProtocolError)
+
+
+def _input_failure(exc: Exception) -> tuple[str, str]:
+    """Map an exception to (field, message). Never includes the API key."""
+    if isinstance(exc, httpx.InvalidURL):
+        return "base_url", _BAD_URL
+    if isinstance(exc, (UnicodeError, httpx.LocalProtocolError)):
+        return "api_key", _BAD_KEY
+    logger.exception("Unexpected error during provider probe (%s)", exc.__class__.__name__)
+    return "connection", f"Unexpected error: {exc.__class__.__name__}"
+
+
 def _cap(text: str) -> str:
     text = text.strip().replace("\n", " ")
     return text[:_MAX_DETAIL] + "…" if len(text) > _MAX_DETAIL else text
@@ -145,11 +163,17 @@ async def check_connection(
         return ConnectionCheck(
             "failed", failure_field, f"Could not reach {url}: timed out after {_CHECK_TIMEOUT:.0f}s"
         )
+    except _INPUT_ERRORS as exc:
+        field, message = _input_failure(exc)
+        return ConnectionCheck("failed", field, message)
     except httpx.RequestError as exc:
         reason = str(exc).strip() or exc.__class__.__name__
         return ConnectionCheck(
             "failed", failure_field, _scrub(_cap(f"Could not reach {url}: {reason}"), api_key)
         )
+    except Exception as exc:  # noqa: BLE001 - must never raise for bad input
+        field, message = _input_failure(exc)
+        return ConnectionCheck("failed", field, message)
 
     status = response.status_code
     if 200 <= status < 300:
@@ -178,10 +202,14 @@ async def probe_models(
                 response = await _send(client, provider, model_id, api_key, base_url)
             except httpx.TimeoutException:
                 return ModelProbe(model_id, False, f"Request timed out after {_TIMEOUT:.0f}s", True)
+            except _INPUT_ERRORS as exc:
+                return ModelProbe(model_id, False, _input_failure(exc)[1], True)
             except httpx.RequestError as exc:
                 reason = str(exc).strip() or exc.__class__.__name__
                 text = _scrub(_cap(f"Connection failed: {reason}"), api_key)
                 return ModelProbe(model_id, False, text, True)
+            except Exception as exc:  # noqa: BLE001 - must never raise for bad input
+                return ModelProbe(model_id, False, _input_failure(exc)[1], True)
         if response.status_code >= 400:
             detail = _scrub(_cap(response.text), api_key)
             return ModelProbe(

@@ -185,3 +185,67 @@ async def test_probe_models_error_never_leaks_key_and_is_capped():
     )
     assert "sk-secret" not in result[0].error
     assert len(result[0].error) < 560
+
+
+def _ok(request):
+    return httpx.Response(200, json={})
+
+
+async def test_check_connection_malformed_urls_return_failed_base_url():
+    for bad in ("http://[::1/v1", "http://h:abc/v1"):
+        result = await check_connection(
+            provider="custom", api_key="k", base_url=bad, transport=_transport(_ok)
+        )
+        assert result.outcome == "failed" and result.field == "base_url", bad
+        assert result.error == "The base URL is not valid"
+
+
+async def test_probe_models_malformed_urls_return_flagged_results():
+    for bad in ("http://[::1/v1", "http://h:abc/v1"):
+        result = await probe_models(
+            provider="custom",
+            api_key="k",
+            base_url=bad,
+            model_ids=["a", "b"],
+            transport=_transport(_ok),
+        )
+        assert [p.ok for p in result] == [False, False], bad
+        assert all(p.auth_or_connection for p in result)
+        assert all(p.error == "The base URL is not valid" for p in result)
+
+
+async def test_non_ascii_key_returns_api_key_failure():
+    check = await check_connection(
+        provider="openai", api_key="clé-ключ", base_url=None, transport=_transport(_ok)
+    )
+    assert check.outcome == "failed" and check.field == "api_key"
+    assert check.error == "The API key contains characters that cannot be sent"
+    probes = await probe_models(
+        provider="openai",
+        api_key="clé-ключ",
+        base_url=None,
+        model_ids=["m"],
+        transport=_transport(_ok),
+    )
+    assert probes[0].ok is False and probes[0].auth_or_connection is True
+    assert probes[0].error == "The API key contains characters that cannot be sent"
+
+
+async def test_unexpected_transport_exception_is_reported_without_key():
+    def handler(request):
+        raise RuntimeError("boom sk-secret")
+
+    check = await check_connection(
+        provider="openai", api_key="sk-secret", base_url=None, transport=_transport(handler)
+    )
+    assert check.outcome == "failed" and check.field == "connection"
+    assert "RuntimeError" in check.error and "sk-secret" not in check.error
+    probes = await probe_models(
+        provider="openai",
+        api_key="sk-secret",
+        base_url=None,
+        model_ids=["m"],
+        transport=_transport(handler),
+    )
+    assert probes[0].ok is False and probes[0].auth_or_connection is True
+    assert "RuntimeError" in probes[0].error and "sk-secret" not in probes[0].error
