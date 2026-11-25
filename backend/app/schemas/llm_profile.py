@@ -29,6 +29,8 @@ class LlmProfileResponse(BaseModel):
     provider: str
     model_id: str
     base_url: str | None
+    connection_id: str
+    connection_name: str
     context_window: int
     compaction_at_tokens: int
     max_output_tokens: int | None

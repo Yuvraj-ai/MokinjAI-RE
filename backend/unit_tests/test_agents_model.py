@@ -21,22 +21,11 @@ from app.models.search_credential import SearchCredential
 from app.models.skill import Skill
 from app.models.structured_output import StructuredOutput
 from app.models.tool import Tool
+from unit_tests.factories import build_model
 
 
 async def _workspace_llm_profile(db_session, workspace_id):
-    profile = LlmProfile(
-        workspace_id=workspace_id,
-        name="Profile",
-        provider="openai",
-        model_id="gpt-4o-mini",
-        encrypted_api_key=b"ciphertext",
-        context_window=128000,
-        compaction_at_tokens=102400,
-        input_price_per_million=0.15,
-        output_price_per_million=0.6,
-        cache_price_per_million=0.0,
-        status="verified",
-    )
+    profile = build_model(workspace_id, name="Profile")
     db_session.add(profile)
     await db_session.commit()
     await db_session.refresh(profile)

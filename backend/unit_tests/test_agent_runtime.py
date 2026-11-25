@@ -27,6 +27,7 @@ from app.services.agent_runtime import (
     build_tools,
 )
 from app.services.sandbox import InMemoryToolSource, SandboxSession
+from unit_tests.factories import build_model
 
 AGENT_CODE = '''def weather(city: str) -> str:
     """Look up the weather.
@@ -56,18 +57,9 @@ def encryption_key():
 
 
 def make_profile(workspace_id: str) -> LlmProfile:
-    return LlmProfile(
-        workspace_id=workspace_id,
-        name="Primary",
-        provider="openai",
-        model_id="gpt-4o-mini",
-        encrypted_api_key=encrypt_api_key("sk-test"),
-        context_window=128000,
-        compaction_at_tokens=102400,
-        input_price_per_million=2.0,
-        output_price_per_million=10.0,
-        cache_price_per_million=0.5,
-        status="verified",
+    return build_model(
+        workspace_id, name="Primary", input_price_per_million=2.0,
+        output_price_per_million=10.0, cache_price_per_million=0.5,
     )
 
 
@@ -118,12 +110,47 @@ class TestModelBuilding:
         monkeypatch.setattr("app.services.agent_runtime.init_chat_model", fake_init)
         profile = make_profile("w")
         profile.provider = "custom"
-        profile.base_url = "http://localhost:11434/v1"
+        profile.connection.base_url = "http://localhost:11434/v1"
 
         build_chat_model(profile, {})
 
         assert captured["target"].startswith("openai:")
         assert captured["kwargs"]["base_url"] == "http://localhost:11434/v1"
+
+
+class TestConnectionCredentials:
+    @pytest.mark.asyncio
+    async def test_a_run_uses_the_connections_key_and_base_url(
+        self, monkeypatch, encryption_key, db_session, test_workspace
+    ):
+        captured = {}
+
+        def fake_init(target, **kwargs):
+            captured["kwargs"] = kwargs
+            return object()
+
+        monkeypatch.setattr("app.services.agent_runtime.init_chat_model", fake_init)
+        profile = build_model(
+            test_workspace.id, provider="custom", model_id="local-1",
+            api_key="sk-from-connection", base_url="http://llm.internal/v1",
+        )
+        db_session.add(profile)
+        await db_session.commit()
+
+        validated = await validate_agent(
+            db_session,
+            test_workspace.id,
+            AgentInput(
+                name="A", description=None, llm_profile_id=profile.id, system_prompt="Hi",
+                source_prompt_id=None, params={}, structured_output_id=None, web_search=None,
+                skill_ids=[], tool_ids=[], folders=[], documents=[],
+            ),
+            agent_id=None,
+        )
+        build_chat_model(validated.profile, validated.params)
+
+        assert captured["kwargs"]["api_key"] == "sk-from-connection"
+        assert captured["kwargs"]["base_url"] == "http://llm.internal/v1"
 
 
 class TestToolBuilding:

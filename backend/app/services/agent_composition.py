@@ -15,6 +15,7 @@ from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.models.agent import (
     Agent,
@@ -145,7 +146,9 @@ async def validate_agent(
 
     profile = (
         await db.execute(
-            select(LlmProfile).where(
+            select(LlmProfile)
+            .options(selectinload(LlmProfile.connection))
+            .where(
                 LlmProfile.id == data.llm_profile_id,
                 LlmProfile.workspace_id == workspace_id,
             )

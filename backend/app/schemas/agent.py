@@ -153,6 +153,7 @@ class AgentOption(BaseModel):
     description: str | None = None
     provider: str | None = None
     model_id: str | None = None
+    connection_name: str | None = None
     status: str | None = None
     capabilities: AgentCapabilitiesResponse | None = None
     # Skills only: the picker previews the `@`/`/` closure without a second call.

@@ -69,6 +69,31 @@ class TestDeleteWorkspace:
         assert response.status_code == 200
 
     @pytest.mark.asyncio
+    async def test_delete_workspace_with_a_connection_and_models(
+        self, client, auth_headers, test_workspace, db_session
+    ):
+        from sqlalchemy import func, select
+
+        from app.models.llm_profile import LlmProfile
+        from app.models.llm_provider import LlmProviderConnection
+        from unit_tests.factories import build_model, make_model
+
+        first = await make_model(db_session, test_workspace.id, model_id="gpt-4o")
+        second = build_model(test_workspace.id, model_id="gpt-4o-mini")
+        second.connection = first.connection
+        db_session.add(second)
+        await db_session.commit()
+
+        response = await client.delete(f"/api/workspaces/{test_workspace.id}", headers=auth_headers)
+
+        assert response.status_code == 200
+        for model in (LlmProfile, LlmProviderConnection):
+            remaining = await db_session.execute(
+                select(func.count()).select_from(model).where(model.workspace_id == test_workspace.id)
+            )
+            assert remaining.scalar_one() == 0
+
+    @pytest.mark.asyncio
     async def test_delete_workspace_deletes_stored_files(
         self, client, auth_headers, test_workspace, db_session, tmp_path, monkeypatch
     ):

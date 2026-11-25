@@ -15,6 +15,7 @@ from app.models.agent import Agent, AgentSkill, AgentTool
 from app.models.llm_profile import LlmProfile
 from app.models.skill import Skill
 from app.models.tool import Tool
+from unit_tests.factories import build_model
 
 TOOL_CODE = '''def shout(text: str) -> str:
     """Shout it.
@@ -43,11 +44,9 @@ def query_counter(engine):
 
 
 async def _make_agents(db_session, workspace_id: str, count: int, *, offset: int = 0) -> list[Agent]:
-    verified = LlmProfile(
-        workspace_id=workspace_id, name=f"Verified {offset}", provider="openai", model_id="gpt-4o",
-        encrypted_api_key=encrypt_api_key("sk"), context_window=128000,
-        compaction_at_tokens=100000, input_price_per_million=1, output_price_per_million=1,
-        cache_price_per_million=0, status="verified",
+    verified = build_model(
+        workspace_id, name=f"Verified {offset}", model_id="gpt-4o",
+        input_price_per_million=1, output_price_per_million=1,
     )
     db_session.add(verified)
     skill = Skill(

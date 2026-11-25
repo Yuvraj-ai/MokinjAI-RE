@@ -183,13 +183,14 @@ def build_chat_model(profile: LlmProfile, params: dict[str, Any], *, streaming: 
         raise AgentRuntimeError(f"unsupported provider {provider!r}")
 
     kwargs: dict[str, Any] = {
-        "api_key": decrypt_api_key(profile.encrypted_api_key),
+        "api_key": decrypt_api_key(profile.connection.encrypted_api_key),
         "streaming": streaming,
     }
     if provider == "custom":
-        if not profile.base_url:
-            raise AgentRuntimeError("the custom profile has no base URL")
-        kwargs["base_url"] = profile.base_url
+        base_url = profile.connection.base_url
+        if not base_url:
+            raise AgentRuntimeError("the custom connection has no base URL")
+        kwargs["base_url"] = base_url
 
     if "temperature" in params:
         kwargs["temperature"] = params["temperature"]

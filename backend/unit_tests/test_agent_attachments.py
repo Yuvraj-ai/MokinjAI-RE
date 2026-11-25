@@ -13,6 +13,7 @@ from app.services.agent_composition import (
     saved_input,
     validate_agent,
 )
+from unit_tests.factories import build_model
 
 
 @pytest.fixture(autouse=True)
@@ -24,19 +25,7 @@ def fixed_model_profile(monkeypatch):
 
 
 def make_profile(workspace_id: str) -> LlmProfile:
-    return LlmProfile(
-        workspace_id=workspace_id,
-        name="Primary",
-        provider="openai",
-        model_id="gpt-4o-mini",
-        encrypted_api_key=b"ciphertext",
-        context_window=128000,
-        compaction_at_tokens=102400,
-        input_price_per_million=0.15,
-        output_price_per_million=0.6,
-        cache_price_per_million=0.0,
-        status="verified",
-    )
+    return build_model(workspace_id, name="Primary")
 
 
 def agent_input(profile_id: str, **overrides) -> AgentInput:

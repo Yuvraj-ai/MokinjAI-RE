@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import and_, delete, func, literal, or_, select, union_all
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.database import get_db
 from app.middleware.auth import get_current_user
@@ -380,9 +381,9 @@ def _build_response(agent: Agent, context: _ReadContext) -> AgentResponse:
 
     issues: list[str] = []
     if profile is None:
-        issues.append("Select a verified LLM profile.")
+        issues.append("Select an available model.")
     elif profile.status != "verified":
-        issues.append(f"The selected LLM profile is {profile.status}.")
+        issues.append(f"The selected model is {profile.status}.")
 
     resolved_skills = None
     try:
@@ -553,7 +554,7 @@ async def agent_options(
     profiles = list(
         (
             await db.execute(
-                _ordered(LlmProfile, "llm_profile").where(
+                _ordered(LlmProfile, "llm_profile").options(selectinload(LlmProfile.connection)).where(
                     LlmProfile.workspace_id == workspace_id,
                     LlmProfile.status == "verified",
                 )
@@ -632,6 +633,7 @@ async def agent_options(
                 provider=row.provider,
                 model_id=row.model_id,
                 status=row.status,
+                connection_name=row.connection.name,
                 capabilities=_capabilities_response(row),
             )
             for row in profiles

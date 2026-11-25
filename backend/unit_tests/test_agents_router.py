@@ -17,6 +17,7 @@ from app.models.search_credential import SearchCredential
 from app.models.skill import Skill
 from app.models.structured_output import StructuredOutput
 from app.models.tool import Tool
+from unit_tests.factories import build_model
 
 
 @pytest.fixture(autouse=True)
@@ -35,19 +36,7 @@ def url(workspace_id: str) -> str:
 
 
 async def make_profile(db_session, workspace_id, *, name="Primary", status="verified"):
-    profile = LlmProfile(
-        workspace_id=workspace_id,
-        name=name,
-        provider="openai",
-        model_id="gpt-4o-mini",
-        encrypted_api_key=b"ciphertext",
-        context_window=128000,
-        compaction_at_tokens=102400,
-        input_price_per_million=0.15,
-        output_price_per_million=0.6,
-        cache_price_per_million=0.0,
-        status=status,
-    )
+    profile = build_model(workspace_id, name=name, status=status)
     db_session.add(profile)
     await db_session.commit()
     await db_session.refresh(profile)
@@ -325,6 +314,18 @@ async def test_options_put_the_least_recently_used_first(
     names = [item["name"] for item in response.json()["llm_profiles"]]
     assert names.index("Older") < names.index("Newer")
     assert response.json()["llm_profiles"][0]["capabilities"]["max_output_tokens"] == 4096
+
+
+@pytest.mark.asyncio
+async def test_options_name_the_connection_of_each_model(
+    client, test_workspace, auth_headers, db_session
+):
+    await make_profile(db_session, test_workspace.id, name="Fast")
+
+    response = await client.get(f"{url(test_workspace.id)}/options", headers=auth_headers)
+
+    assert response.status_code == 200
+    assert response.json()["llm_profiles"][0]["connection_name"] == "openai connection"
 
 
 @pytest.mark.asyncio

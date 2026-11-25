@@ -12,24 +12,17 @@ from app.models.agent import Agent
 from app.models.chat import ChatSession
 from app.models.execution import Execution
 from app.models.llm_profile import LlmProfile
+from unit_tests.factories import build_model
 
 
 async def _make(db_session, workspace_id: str, window: int | None):
     profile_id = None
     if window is not None:
-        profile = LlmProfile(
-            workspace_id=workspace_id,
-            name=f"P{window}",
-            provider="custom",
-            model_id="m",
-            base_url="https://llm.example/v1",
-            encrypted_api_key=encrypt_api_key("sk-test"),
-            context_window=window,
-            compaction_at_tokens=int(window * 0.8),
-            input_price_per_million=0,
+        profile = build_model(
+            workspace_id, name=f"P{window}", provider="custom", model_id="m",
+            base_url="https://llm.example/v1", context_window=window,
+            compaction_at_tokens=int(window * 0.8), input_price_per_million=0,
             output_price_per_million=0,
-            cache_price_per_million=0,
-            status="verified",
         )
         db_session.add(profile)
         await db_session.flush()

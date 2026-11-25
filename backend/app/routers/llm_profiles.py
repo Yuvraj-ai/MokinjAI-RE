@@ -1,6 +1,7 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.crypto import decrypt_api_key, encrypt_api_key
 from app.database import get_db
@@ -31,7 +32,9 @@ def _to_response(profile: LlmProfile) -> LlmProfileResponse:
         name=profile.name,
         provider=profile.provider,
         model_id=profile.model_id,
-        base_url=profile.base_url,
+        base_url=profile.connection.base_url,
+        connection_id=profile.provider_connection_id,
+        connection_name=profile.connection.name,
         context_window=profile.context_window,
         compaction_at_tokens=profile.compaction_at_tokens,
         max_output_tokens=profile.max_output_tokens,
@@ -60,7 +63,9 @@ def _resolve_window(provider: str, model_id: str, supplied: int | None) -> int:
 
 async def _load_profile(db: AsyncSession, workspace_id: str, profile_id: str) -> LlmProfile:
     result = await db.execute(
-        select(LlmProfile).where(
+        select(LlmProfile)
+        .options(selectinload(LlmProfile.connection))
+        .where(
             LlmProfile.id == profile_id,
             LlmProfile.workspace_id == workspace_id,
         )
@@ -71,6 +76,7 @@ async def _load_profile(db: AsyncSession, workspace_id: str, profile_id: str) ->
     return profile
 
 
+# LEGACY: replaced by /llm-providers; kept for history.
 async def _run_test(
     db: AsyncSession,
     workspace_id: str,
@@ -155,12 +161,16 @@ async def list_llm_profiles(
     count_result = await db.execute(select(func.count()).select_from(LlmProfile).where(*filters))
     total = count_result.scalar_one()
     result = await db.execute(
-        select(LlmProfile).where(*filters).order_by(LlmProfile.created_at.desc())
+        select(LlmProfile)
+        .options(selectinload(LlmProfile.connection))
+        .where(*filters)
+        .order_by(LlmProfile.created_at.desc())
     )
     profiles = [_to_response(row) for row in result.scalars().all()]
     return LlmProfileListResponse(profiles=profiles, total=total)
 
 
+# LEGACY: replaced by /llm-providers; kept for history.
 @router.post("/test", response_model=LlmProfileResponse)
 async def test_new_llm_profile(
     workspace_id: str,
@@ -169,13 +179,10 @@ async def test_new_llm_profile(
     _member: WorkspaceMember = Depends(require_workspace_role("editor")),
     db: AsyncSession = Depends(get_db),
 ):
-    existing = None
-    if request.profile_id:
-        existing = await _load_profile(db, workspace_id, request.profile_id)
-    logger.info(f"Testing LLM profile '{request.name}' for user {current_user.id}")
-    return await _run_test(db, workspace_id, request, existing)
+    raise HTTPException(status_code=410, detail="Use /llm-providers")
 
 
+# LEGACY: replaced by /llm-providers; kept for history.
 @router.post("/{profile_id}/test", response_model=LlmProfileResponse)
 async def retest_llm_profile(
     workspace_id: str,
@@ -185,9 +192,7 @@ async def retest_llm_profile(
     _member: WorkspaceMember = Depends(require_workspace_role("editor")),
     db: AsyncSession = Depends(get_db),
 ):
-    existing = await _load_profile(db, workspace_id, profile_id)
-    logger.info(f"Retesting LLM profile {profile_id} for user {current_user.id}")
-    return await _run_test(db, workspace_id, request, existing)
+    raise HTTPException(status_code=410, detail="Use /llm-providers")
 
 
 @router.delete("/{profile_id}")

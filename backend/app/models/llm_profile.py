@@ -24,10 +24,8 @@ class LlmProfile(Base):
     base_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Unused since provider connections; kept for history.
     encrypted_api_key: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
-    # Nullable for now: existing writers create profiles without a connection.
-    # Task 4 tightens this to NOT NULL once every writer creates one.
-    provider_connection_id: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("llm_providers.id", ondelete="RESTRICT"), nullable=True, index=True
+    provider_connection_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("llm_providers.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     context_window: Mapped[int] = mapped_column(Integer, nullable=False)
     compaction_at_tokens: Mapped[int] = mapped_column(Integer, nullable=False)

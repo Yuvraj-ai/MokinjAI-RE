@@ -20,6 +20,7 @@ from app.models.chat import ChatMessage, ChatSession
 from app.models.execution import Execution
 from app.models.llm_profile import LlmProfile
 from app.services.agent_runtime import _tool_kind, stream_turn
+from unit_tests.factories import build_model
 
 
 @pytest.fixture
@@ -32,19 +33,11 @@ def encryption_key():
 
 
 def make_profile(workspace_id: str) -> LlmProfile:
-    return LlmProfile(
-        workspace_id=workspace_id,
-        name="Primary",
-        provider="openai",
-        model_id="gpt-4o-mini",
-        encrypted_api_key=encrypt_api_key("sk-test"),
-        context_window=128000,
-        compaction_at_tokens=102400,
-        input_price_per_million=2.0,
-        output_price_per_million=10.0,
-        cache_price_per_million=0.5,
-        status="verified",
+    return build_model(
+        workspace_id, name="Primary", input_price_per_million=2.0,
+        output_price_per_million=10.0, cache_price_per_million=0.5,
     )
+
 
 
 class FakeGraphV2:

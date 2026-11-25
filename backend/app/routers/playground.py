@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.database import get_db
 from app.logging import logger
@@ -109,7 +110,11 @@ async def chat_in_session(
     # The frontend greys out OpenUI for small models, but this is the check that
     # counts: it uses the agent's current profile, not what the page last saw.
     agent = await _load_agent(db, workspace_id, chat_session.agent_id)
-    profile = await db.get(LlmProfile, agent.llm_profile_id) if agent.llm_profile_id else None
+    profile = (
+        await db.get(LlmProfile, agent.llm_profile_id, options=[selectinload(LlmProfile.connection)])
+        if agent.llm_profile_id
+        else None
+    )
     try:
         require_supported(request.output_format, profile.context_window if profile else None)
     except UnsupportedOutputFormat as exc:
