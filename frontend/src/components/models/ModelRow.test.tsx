@@ -77,4 +77,20 @@ describe('ModelRow', () => {
     expect(screen.getByText('Failed')).toBeTruthy()
     expect(screen.getByText('model not found')).toBeTruthy()
   })
+  it('shows a neutral Not tested chip for untested rows', () => {
+    render(
+      <ModelRow
+        model={draft}
+        expanded={false}
+        result={{ ok: false, error: 'Not tested because the connection failed', untested: true }}
+        onToggle={() => {}}
+        onChange={() => {}}
+        onRemove={() => {}}
+      />
+    )
+    const chip = screen.getByText('Not tested')
+    expect(chip.className).toContain('text-ink-subtle')
+    expect(screen.queryByText('Failed')).toBeNull()
+    expect(screen.getByText('Not tested because the connection failed').className).not.toContain('text-status-error')
+  })
 })

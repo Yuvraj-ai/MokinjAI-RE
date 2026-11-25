@@ -34,8 +34,9 @@ interface ModelRowProps {
 }
 
 function chipState(model: ModelDraft, result?: RowResult) {
-  if (result) return { ok: result.ok, error: result.error }
-  if (model.savedStatus) return { ok: model.savedStatus === 'verified', error: model.savedError ?? null }
+  if (result) return { ok: result.ok, error: result.error, untested: result.untested === true }
+  if (model.savedStatus)
+    return { ok: model.savedStatus === 'verified', error: model.savedError ?? null, untested: false }
   return null
 }
 
@@ -90,10 +91,14 @@ export default function ModelRow({
             title={state.error ?? undefined}
             className={cn(
               'h-9 inline-flex items-center shrink-0 rounded-md px-2 text-[11px] font-medium',
-              state.ok ? 'bg-status-success-soft text-status-success' : 'bg-status-error-soft text-status-error'
+              state.untested
+                ? 'bg-surface-muted text-ink-subtle'
+                : state.ok
+                  ? 'bg-status-success-soft text-status-success'
+                  : 'bg-status-error-soft text-status-error'
             )}
           >
-            {state.ok ? 'Available' : 'Failed'}
+            {state.untested ? 'Not tested' : state.ok ? 'Available' : 'Failed'}
           </span>
         )}
         <button
@@ -115,7 +120,9 @@ export default function ModelRow({
           <Trash2 className="w-4 h-4" />
         </button>
       </div>
-      {state && !state.ok && state.error && <p className="mt-2 text-xs text-status-error">{state.error}</p>}
+      {state && !state.ok && state.error && (
+        <p className={cn('mt-2 text-xs', state.untested ? 'text-ink-muted' : 'text-status-error')}>{state.error}</p>
+      )}
       {expanded && (
         <div className="mt-3 space-y-3">
           <div className="grid grid-cols-2 gap-3">

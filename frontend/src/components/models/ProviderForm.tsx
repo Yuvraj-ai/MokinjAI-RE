@@ -106,12 +106,17 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved }
   )
   const test = useProviderTest(execute)
   const { phase, reset } = test
+  const requestErrorNow = test.requestError
+  const phaseRef = useRef(phase)
+  useEffect(() => {
+    phaseRef.current = phase
+  })
 
   // Any edit invalidates the last test result.
   const touch = useCallback(() => {
     setFormError(null)
-    if (phase !== 'idle') reset()
-  }, [phase, reset])
+    if (phase !== 'idle' || requestErrorNow) reset()
+  }, [phase, reset, requestErrorNow])
 
   function updateModel(key: string, field: ModelField, value: string) {
     touch()
@@ -143,6 +148,10 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved }
     if (row.context_window.trim() || !row.model_id.trim()) return
     try {
       const found = await lookupContextWindow(workspaceId, kind, row.model_id.trim())
+      // Only a pre-test convenience: ignore it once a test started or results show.
+      if (phaseRef.current !== 'idle') return
+      const current = latest.current.models.find((m) => m.key === row.key)
+      if (!current || current.model_id.trim() !== row.model_id.trim()) return
       if (found.known && found.max_input_tokens) {
         setModels((rows) =>
           rows.map((m) =>
@@ -212,7 +221,7 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved }
             One provider key and base URL, with the models you want agents to use.
           </p>
         </div>
-        <div className="px-6 py-4 overflow-y-auto space-y-4">
+        <fieldset disabled={phase === 'testing'} className="px-6 py-4 overflow-y-auto space-y-4 min-w-0 border-0 m-0">
           {errorBanner && (
             <div role="alert" className="rounded-lg border border-status-error/40 bg-status-error-soft px-3 py-2 text-sm text-status-error">
               {errorBanner}
@@ -303,12 +312,12 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved }
               <Plus className="w-3.5 h-3.5" aria-hidden /> Add model
             </Button>
           </div>
-        </div>
+        </fieldset>
         <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-line">
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={() => void submit()} loading={phase === 'testing'}>
+          <Button onClick={() => void submit()} loading={phase === 'testing'} disabled={phase === 'testing'}>
             {test.label}
           </Button>
         </div>

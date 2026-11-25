@@ -117,4 +117,51 @@ describe('useProviderTest', () => {
     expect(result.current.phase).toBe('needsSaveAnyway')
     expect(result.current.requestError).toBe('Model in use')
   })
+  it('still treats a response with saved=true as saved after a reset mid-flight', async () => {
+    let resolve!: (r: ProviderTestResponse) => void
+    const execute = vi.fn(() => new Promise<ProviderTestResponse>((r) => (resolve = r)))
+    const { result } = renderHook(() => useProviderTest(execute))
+    let pending!: Promise<ProviderTestResponse | null>
+    act(() => {
+      pending = result.current.run()
+    })
+    act(() => result.current.reset())
+    let out: ProviderTestResponse | null = null
+    await act(async () => {
+      resolve(res({ saved: true, models: [m(0, true)] }))
+      out = await pending
+    })
+    expect(out).not.toBeNull()
+    expect(result.current.phase).toBe('saved')
+  })
+
+  it('drops a saved=false response that arrives after a reset', async () => {
+    let resolve!: (r: ProviderTestResponse) => void
+    const execute = vi.fn(() => new Promise<ProviderTestResponse>((r) => (resolve = r)))
+    const { result } = renderHook(() => useProviderTest(execute))
+    let pending!: Promise<ProviderTestResponse | null>
+    act(() => {
+      pending = result.current.run()
+    })
+    act(() => result.current.reset())
+    await act(async () => {
+      resolve(res({ models: [m(0, false)] }))
+      await pending
+    })
+    expect(result.current.phase).toBe('idle')
+  })
+
+  it('marks every row untested when the connection failed', async () => {
+    const execute = vi.fn().mockResolvedValue(
+      res({
+        connection: { ok: false, field: 'api_key', error: 'bad key' },
+        models: [{ ...m(0, false), error: 'Not tested because the connection failed' }],
+      })
+    )
+    const { result } = renderHook(() => useProviderTest(execute))
+    await act(async () => {
+      await result.current.run()
+    })
+    expect(result.current.rowResults[0].untested).toBe(true)
+  })
 })

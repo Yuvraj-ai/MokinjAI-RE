@@ -7,6 +7,8 @@ export type TestLabel = 'Test connection' | 'Testing…' | 'Save anyway'
 export interface RowResult {
   ok: boolean
   error: string | null
+  /** The connection failed first, so this model was never tried. */
+  untested?: boolean
 }
 
 export function requestErrorMessage(error: unknown): string {
@@ -45,7 +47,8 @@ export function useProviderTest(execute: (saveAnyway: boolean) => Promise<Provid
       setRequestError(null)
       try {
         const result = await execute(saveAnyway)
-        if (mine !== token.current) return null
+        // A save is real even if the form was edited meanwhile: never drop it.
+        if (mine !== token.current && !result.saved) return null
         setResponse(result)
         if (result.saved) update('saved')
         else if (!result.connection.ok) update('connectionFailed')
@@ -66,7 +69,8 @@ export function useProviderTest(execute: (saveAnyway: boolean) => Promise<Provid
   const results = response?.models ?? []
   const failedCount = results.filter((m) => !m.ok).length
   const rowResults: Record<number, RowResult> = {}
-  for (const m of results) rowResults[m.index] = { ok: m.ok, error: m.error }
+  const connectionFailed = response !== null && !response.connection.ok
+  for (const m of results) rowResults[m.index] = { ok: m.ok, error: m.error, untested: connectionFailed || undefined }
   const connectionField: ConnectionField | null =
     response && !response.connection.ok ? response.connection.field : null
 
