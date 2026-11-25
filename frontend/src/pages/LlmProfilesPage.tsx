@@ -1,3 +1,4 @@
+// Retired: replaced by ModelsPage; kept unrouted.
 import { useEffect, useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
 import { IosSharpSpinner } from '../components/ui/Spinner'

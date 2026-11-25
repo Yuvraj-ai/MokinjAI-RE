@@ -5,7 +5,7 @@ import WorkflowEditorPage from './pages/WorkflowEditorPage'
 import ActivityPage from './pages/ActivityPage'
 import ActivityLogsPage from './pages/ActivityLogsPage'
 import PromptsPage from './pages/PromptsPage'
-import LlmProfilesPage from './pages/LlmProfilesPage'
+import ModelsPage from './pages/ModelsPage'
 import StructuredOutputsPage from './pages/StructuredOutputsPage'
 import FilesPage from './pages/FilesPage'
 import DataSourcesPage from './pages/DataSourcesPage'
@@ -40,7 +40,8 @@ export default function App() {
         <Route path="/files" element={<FilesPage />} />
         <Route path="/data-sources" element={<DataSourcesPage />} />
         <Route path="/skills" element={<SkillsPage />} />
-        <Route path="/llms" element={<LlmProfilesPage />} />
+        <Route path="/models" element={<ModelsPage />} />
+        <Route path="/llms" element={<Navigate to="/models" replace />} />
         <Route path="/tools" element={<ToolsPage />} />
         <Route path="/connectors" element={<ConnectorsPage />} />
       </Route>

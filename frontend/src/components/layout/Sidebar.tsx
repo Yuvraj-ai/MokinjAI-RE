@@ -14,7 +14,7 @@ const navItems = [
   { to: '/files', label: 'Files', icon: FolderOpen },
   { to: '/data-sources', label: 'Data Sources', icon: Database },
   { to: '/skills', label: 'Skills', icon: BookOpen },
-  { to: '/llms', label: 'LLMs', icon: Cpu },
+  { to: '/models', label: 'Models', icon: Cpu },
   { to: '/tools', label: 'Tools', icon: Wrench },
   { to: '/connectors', label: 'Connectors', icon: Plug },
   { to: '/keys', label: 'API Keys', icon: KeyRound },
