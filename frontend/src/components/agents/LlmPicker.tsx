@@ -11,6 +11,7 @@ interface LlmPickerProps {
 }
 
 function labelFor(option: AgentOption): string {
+  if (option.connection_name) return `${option.connection_name} · ${option.name}`
   return `${option.name} · ${option.provider ?? '?'}/${option.model_id ?? '?'}`
 }
 
@@ -27,7 +28,7 @@ export default function LlmPicker({ options, value, onChange }: LlmPickerProps) 
     const needle = query.trim().toLowerCase()
     if (!needle) return options
     return options.filter((option) =>
-      `${option.name} ${option.provider ?? ''} ${option.model_id ?? ''}`
+      `${option.connection_name ?? ''} ${option.name} ${option.provider ?? ''} ${option.model_id ?? ''}`
         .toLowerCase()
         .includes(needle)
     )
@@ -54,10 +55,10 @@ export default function LlmPicker({ options, value, onChange }: LlmPickerProps) 
       >
         <span className="min-w-0">
           <span className="block truncate text-[13px] text-ink">
-            {option.name}
+            {option.connection_name ? `${option.connection_name} · ${option.name}` : option.name}
           </span>
           <span className="block truncate font-mono text-[11px] text-ink-subtle">
-            {option.provider}/{option.model_id}
+            {option.connection_name ? option.model_id : `${option.provider}/${option.model_id}`}
           </span>
         </span>
         <StatusBadge

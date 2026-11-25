@@ -34,7 +34,7 @@ import { listExternalDatabases, type ExternalDatabase } from '../../api/external
 import Button from '../ui/Button'
 
 const SOURCE_LABEL: Record<string, string> = {
-  profile_override: 'set on the LLM profile',
+  profile_override: 'set on the model',
   model_profile: 'from the model card',
   fallback: 'universal default',
 }

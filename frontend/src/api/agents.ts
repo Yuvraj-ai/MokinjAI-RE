@@ -30,7 +30,7 @@ export interface AgentCapabilities {
   native_web_search: boolean
   structured_output: boolean
   tool_calling: boolean
-  /** The LLM profile's stored context window; null when unknown. */
+  /** The model's stored context window; null when unknown. */
   context_window?: number | null
   /** Reply formats this model may be asked for, Markdown first. Server-decided. */
   output_formats?: OutputFormat[]
@@ -44,6 +44,8 @@ export interface AgentOption {
   description?: string | null
   provider?: string | null
   model_id?: string | null
+  /** Models only: the provider connection the model belongs to. */
+  connection_name?: string | null
   status?: string | null
   capabilities?: AgentCapabilities | null
   /** Skills only: the picker previews the `@`/`/` closure. */

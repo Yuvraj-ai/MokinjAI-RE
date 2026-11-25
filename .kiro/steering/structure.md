@@ -14,11 +14,11 @@ backend/
     db_url.py          normalises libpq/Neon URLs for asyncpg (pooler hosts get no prepared-statement cache)
     logging.py         app logging (backend/logs/applog.log, daily rotation; the test suite writes there too)
     models/            agent, api_key, chat, cloud_connection, connector, execution, external_database,
-                       knowledge (file folders + documents), llm_profile, prompt, resource_usage,
+                       knowledge (file folders + documents), llm_profile, llm_provider, prompt, resource_usage,
                        search_credential, session, skill, structured_output, tool, user, workflow, workspace
     schemas/           Pydantic request/response models
     routers/           agents, api_keys, auth, cloud_connections, connectors, executions, external_databases,
-                       files, imports, llm_profiles, playground, prompts, public, search_credentials,
+                       files, imports, llm_profiles, llm_providers, playground, prompts, public, search_credentials,
                        skills, structured_outputs, tools, users, workflows, workspaces, activity
     services/          domain logic (see below)
     tools/             built-in @tool registry (builtin.py, registry.py)
@@ -30,6 +30,7 @@ backend/
   services (selected):
     agent_runtime / agent_composition / agent_capabilities / agent_tools / agent_validation / agent_dependencies
     agent_resilience (tool retry/error/failure-limit middleware, ToolTimeoutError, queue limits)
+    llm_backfill (turns legacy LLM profiles into provider connections + models)
     structured_output (pure compiler, no DB)   skill (compiler)   tool_schema (AST extraction)
     connector_catalog / connector_runtime      web_search         model_profiles / llm_probe
     api_keys (incl. agent access) / public_limits   sessions / otp_store / telegram / seed
@@ -50,8 +51,8 @@ frontend/src/
   api/               Axios wrappers per resource (activity.ts for the dashboard and logs)
   pages/             Activity (dashboard), ActivityLogs, Agents, Playground, ApiKeys(+Detail), Dashboard(workflows), WorkflowEditor,
                      ExecutionHistory (retired, replaced by ActivityLogs, kept unrouted),
-                     Prompts, StructuredOutputs, Files, DataSources, Skills, LlmProfiles, Tools, Connectors, Login
-  components/        agents/ (config dialog, pickers), activity/, apikeys/, files/, skills/, structured-output/,
+                     Prompts, StructuredOutputs, Files, DataSources, Skills, ModelsPage (route /models; LlmProfilesPage retired, unrouted), Tools, Connectors, Login
+  components/        agents/ (config dialog, pickers), models/ (provider connections), activity/, apikeys/, files/, skills/, structured-output/,
                      tools/ (CodeMirror editor), ui/ (shared primitives, Spinner, Badge), flow/ (legacy canvas),
                      execution/, auth/, layout/, dashboard/ (legacy workflow list)
   store/             Zustand (auth, workflow, execution, theme)
@@ -74,7 +75,7 @@ memory.md            local-only agent memory file (gitignored)
 
 ## Frontend routes
 
-`/login`, `/dashboard`, `/logs`, `/agents`, `/playground`, `/keys`, `/keys/:keyId`, `/workflows`, `/workflows/:id/edit`, `/prompts`, `/structured-outputs`, `/files`, `/data-sources`, `/skills`, `/llms`, `/tools`, `/connectors`. Root and a successful login go to `/dashboard`. `/executions` redirects to `/logs`.
+`/login`, `/dashboard`, `/logs`, `/agents`, `/playground`, `/keys`, `/keys/:keyId`, `/workflows`, `/workflows/:id/edit`, `/prompts`, `/structured-outputs`, `/files`, `/data-sources`, `/skills`, `/models`, `/tools`, `/connectors`. Root and a successful login go to `/dashboard`. `/executions` redirects to `/logs`; `/llms` redirects to `/models`.
 
 ## API shape
 

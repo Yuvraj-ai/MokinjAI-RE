@@ -130,7 +130,7 @@ function KpiTile({
 
 function FirstRun({ hasAgents }: { hasAgents: boolean }) {
   const steps = [
-    { done: false, label: 'Add an LLM profile', hint: 'Connect a model provider and verify it.', to: '/models', icon: Cpu },
+    { done: false, label: 'Add a model', hint: 'Connect a model provider and verify it.', to: '/models', icon: Cpu },
     { done: hasAgents, label: 'Build an agent', hint: 'Combine a prompt, tools and data into an agent.', to: '/agents', icon: Bot },
     { done: false, label: 'Create an API key', hint: 'Pick which agents the key may call.', to: '/keys', icon: KeyRound },
     { done: false, label: 'Try it in the Playground', hint: 'Chat with the agent, then call it from your app.', to: '/playground', icon: MessagesSquare },

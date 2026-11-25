@@ -17,7 +17,7 @@ Flow: build agent -> expose endpoint -> external app calls it with an API key.
 | Resource | Notes |
 |---|---|
 | System prompts | CRUD; token count computed on read with tiktoken `o200k_base`. |
-| LLM profiles | OpenAI, Anthropic, Gemini, Custom (base URL + model). Test-as-save; Fernet-encrypted keys. |
+| Models | Provider connections (OpenAI, Anthropic, Gemini, Custom with base URL), each holding a list of models. Test connection checks the key and base URL, then every model. Nothing is saved when the connection fails. When some or all models fail, the failed ones are saved only through Save anyway (all failed shows a no-usable-model warning). Fernet-encrypted keys. |
 | Structured outputs | Field lists, `@Ref` composition, JSON Schema compiled on read. |
 | Tools | Built-in (`@tool`, no sandbox) and user-defined Python (sandboxed). |
 | Skills | Markdown packs, `@Skill` and `/Tool` references, progressive disclosure. |
@@ -27,7 +27,7 @@ Flow: build agent -> expose endpoint -> external app calls it with an API key.
 
 ## Agents
 
-An agent composes: LLM profile (+ params: temperature, max tokens, reasoning, stream, top_p, seed, stop), optional structured output, optional web search (Exa, Tavily, or provider-native), a source prompt (provenance only), tools, skills, connectors, files, data sources, and subagents (cycles rejected). Composition is validated at run start. Nothing is frozen into a compiled column.
+An agent composes: model (+ params: temperature, max tokens, reasoning, stream, top_p, seed, stop), optional structured output, optional web search (Exa, Tavily, or provider-native), a source prompt (provenance only), tools, skills, connectors, files, data sources, and subagents (cycles rejected). Composition is validated at run start. Nothing is frozen into a compiled column.
 
 ## Activity dashboard and logs
 

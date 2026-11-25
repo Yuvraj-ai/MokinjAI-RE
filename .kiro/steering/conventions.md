@@ -40,13 +40,13 @@ inclusion: always
 
 ## Design conventions
 
-- **LLM profiles:** test connection is the save. Pass -> `verified`; fail -> row persisted as `failed` with the error. Agent creation reads `?usable=true`. Context window is looked up from LangChain profile data on save; if missing, user supplies it. Compaction threshold defaults to 80% of the window and is editable.
+- **Models (provider connections):** a connection holds the provider, key and base URL plus many models. Test connection probes the connection (key, base URL), then every model. Nothing is saved when the connection fails. Failed models are saved (as `failed` with the error) only through Save anyway. Agent creation reads `?usable=true`. The runtime reads the key and base URL from the connection. The old `/llm-profiles` write endpoints answer 410. Context window is looked up from LangChain profile data on save; if missing, user supplies it. Compaction threshold defaults to 80% of the window and is editable.
 - **Structured outputs:** fields are canonical (paste mode is just a converter). References are by name and renames cascade in one transaction. Names are unique per workspace, case-insensitive. Compiled schema is generated on read. Cycles are rejected at save naming the path. Delete is blocked (409) while referenced. Duplicate name -> 409. `any` omits `type`. A list cannot nest a list.
 - **Tools:** built-in tools run without sandbox; custom tools need a docstring with `Args:`, type hints on all params, and a return annotation. `ctx` is a name in the execution namespace, never a parameter. Deleting a tool referenced by a skill is blocked.
 - **Skills:** `@SkillName` composes skills, `/ToolName` auto-attaches tools. LLM sees a menu and loads full content via `read_skill`. Reject cycles, self-reference, and missing targets.
 - **Connectors:** predefined catalog only. Model A auth (builder-owned credentials); `auth_scope` is the future path to per-user auth.
 - **Files:** attached files cannot be deleted. Agent folder attachments are snapshotted into `agent_documents` with per-file exclusions. `documents.vector_ids` stays a Text placeholder until retrieval is designed (a test pins it).
-- **Agents:** composition validated at run start, nothing frozen. Deleting a referenced LLM profile or connection returns 409. Agent duplication does not copy data-source attachments (known gap).
+- **Agents:** composition validated at run start, nothing frozen. Deleting a referenced model or connection returns 409. Agent duplication does not copy data-source attachments (known gap).
 - **Conflicts** return 409, not 400.
 - **Token counts:** server exact (`o200k_base`); the frontend live editor uses a word-based estimate labelled `~N tokens`.
 

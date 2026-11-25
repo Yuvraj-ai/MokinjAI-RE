@@ -12,7 +12,7 @@ The full records live in the local-only `docs/reference/decisions.md`. Each deci
 |---|---|
 | 000 | The product is hosted AI agents exposed as API endpoints. |
 | 001 | LLM context window is looked up at save and stored; runtime reads the row only. |
-| 002 | Test connection is the save gate (`verified` / `failed`). |
+| 002 | Test connection is the save gate (`verified` / `failed`). On the Models page a failed test is saved only through Save anyway. |
 | 003 | LLM/MCP keys use Fernet from `LLM_ENCRYPTION_KEY`; never returned in responses. |
 | 004 | Context-window lookup calls `init_chat_model` with a dummy key and reads static profile data (no network). |
 | 005 | Superuser queries use `scalars().first()`. |
