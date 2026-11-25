@@ -1,0 +1,336 @@
+from fastapi import APIRouter, Depends, Response
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.crypto import decrypt_api_key, encrypt_api_key
+from app.database import get_db
+from app.logging import logger
+from app.middleware.auth import get_current_user
+from app.middleware.rbac import require_workspace_role
+from app.models.agent import Agent
+from app.models.llm_profile import LlmProfile
+from app.models.llm_provider import LlmProviderConnection
+from app.models.user import User
+from app.models.workspace import WorkspaceMember
+from app.routers.llm_profiles import _resolve_window
+from app.schemas.llm_provider import (
+    ConnectionResult,
+    ModelResult,
+    ProviderListResponse,
+    ProviderModelResponse,
+    ProviderResponse,
+    ProviderTestRequest,
+    ProviderTestResponse,
+)
+from app.services.llm_probe import ConnectionCheck, ModelProbe, check_connection, probe_models
+from app.services.model_profiles import default_compaction_tokens
+from app.utils.errors import BadRequestException, ConflictException, NotFoundException
+
+router = APIRouter()
+
+
+def _model_response(model: LlmProfile) -> ProviderModelResponse:
+    return ProviderModelResponse(
+        id=model.id,
+        model_id=model.model_id,
+        name=model.name,
+        provider=model.provider,
+        context_window=model.context_window,
+        compaction_at_tokens=model.compaction_at_tokens,
+        max_output_tokens=model.max_output_tokens,
+        input_price_per_million=model.input_price_per_million,
+        output_price_per_million=model.output_price_per_million,
+        cache_price_per_million=model.cache_price_per_million,
+        status=model.status,
+        last_error=model.last_error,
+        usable=model.status == "verified",
+    )
+
+
+def _to_response(conn: LlmProviderConnection) -> ProviderResponse:
+    models = sorted(conn.models, key=lambda m: (m.created_at, m.id))
+    return ProviderResponse(
+        id=conn.id,
+        workspace_id=conn.workspace_id,
+        name=conn.name,
+        provider=conn.provider,
+        base_url=conn.base_url,
+        has_api_key=bool(conn.encrypted_api_key),
+        status=conn.status,
+        last_error=conn.last_error,
+        created_at=conn.created_at,
+        updated_at=conn.updated_at,
+        models=[_model_response(m) for m in models],
+    )
+
+
+async def _load_connection(
+    db: AsyncSession, workspace_id: str, provider_id: str
+) -> LlmProviderConnection:
+    result = await db.execute(
+        select(LlmProviderConnection)
+        .options(selectinload(LlmProviderConnection.models))
+        .where(
+            LlmProviderConnection.id == provider_id,
+            LlmProviderConnection.workspace_id == workspace_id,
+        )
+        .execution_options(populate_existing=True)
+    )
+    conn = result.scalar_one_or_none()
+    if conn is None:
+        raise NotFoundException("Provider")
+    return conn
+
+
+async def _agents_using(db: AsyncSession, workspace_id: str, model_ids: list[str]) -> dict[str, list[str]]:
+    """Map model row id -> sorted names of agents that use it."""
+    if not model_ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(Agent.llm_profile_id, Agent.name).where(
+                Agent.workspace_id == workspace_id,
+                Agent.llm_profile_id.in_(model_ids),
+            )
+        )
+    ).all()
+    used: dict[str, list[str]] = {}
+    for model_row_id, agent_name in rows:
+        used.setdefault(model_row_id, []).append(agent_name)
+    return {k: sorted(v) for k, v in used.items()}
+
+
+def _probe_failure_field(provider: str, error: str | None) -> str:
+    text = error or ""
+    if text.startswith("HTTP 401") or text.startswith("HTTP 403") or "API key" in text:
+        return "api_key"
+    if "base URL" in text:
+        return "base_url"
+    if text.startswith(("Connection failed", "Request timed out")) and provider == "custom":
+        return "base_url"
+    return "connection"
+
+
+def _not_saved(connection: ConnectionResult, request: ProviderTestRequest, reason: str | None = None):
+    return ProviderTestResponse(
+        saved=False,
+        connection=connection,
+        models=[
+            ModelResult(
+                index=i,
+                id=m.id,
+                model_id=m.model_id,
+                ok=False,
+                error=reason or "Not tested because the connection failed",
+            )
+            for i, m in enumerate(request.models)
+        ],
+    )
+
+
+async def _run_test(
+    db: AsyncSession,
+    workspace_id: str,
+    request: ProviderTestRequest,
+    existing: LlmProviderConnection | None,
+) -> ProviderTestResponse:
+    base_url = request.base_url.strip() if request.base_url and request.base_url.strip() else None
+    if request.provider == "custom" and not base_url:
+        raise BadRequestException("Custom providers require a base URL")
+    if existing is not None and request.provider != existing.provider:
+        raise BadRequestException("The provider cannot be changed")
+
+    resolved: list[tuple[int, int]] = []
+    seen: set[str] = set()
+    for m in request.models:
+        if m.model_id in seen:
+            raise BadRequestException(f"Model {m.model_id} is listed more than once")
+        seen.add(m.model_id)
+        window = _resolve_window(request.provider, m.model_id, m.context_window)
+        compaction = m.compaction_at_tokens or default_compaction_tokens(window)
+        if compaction > window:
+            raise BadRequestException("Compaction threshold cannot exceed the context window")
+        if m.max_output_tokens is not None and m.max_output_tokens > window:
+            raise BadRequestException("Max output tokens cannot exceed the context window")
+        resolved.append((window, compaction))
+
+    api_key = request.api_key.strip()
+    if not api_key:
+        if existing is None:
+            raise BadRequestException("API key is required")
+        api_key = decrypt_api_key(existing.encrypted_api_key)
+
+    existing_models: dict[str, LlmProfile] = {}
+    if existing is not None:
+        existing_models = {m.id: m for m in existing.models}
+        for m in request.models:
+            if m.id is not None and m.id not in existing_models:
+                raise BadRequestException("A model does not belong to this provider")
+        submitted_ids = {m.id for m in request.models if m.id}
+        removed = [mid for mid in existing_models if mid not in submitted_ids]
+        used = await _agents_using(db, workspace_id, removed)
+        if used:
+            detail = "; ".join(
+                f"{existing_models[mid].name} (used by {', '.join(names)})"
+                for mid, names in used.items()
+            )
+            raise ConflictException(f"Cannot remove models that agents use: {detail}")
+
+    # Probes run before any write; the session holds no write transaction yet.
+    check: ConnectionCheck = await check_connection(
+        provider=request.provider, api_key=api_key, base_url=base_url
+    )
+    if check.outcome == "failed":
+        return _not_saved(
+            ConnectionResult(ok=False, field=check.field or "connection", error=check.error),
+            request,
+        )
+
+    probes: list[ModelProbe] = await probe_models(
+        provider=request.provider,
+        api_key=api_key,
+        base_url=base_url,
+        model_ids=[m.model_id for m in request.models],
+    )
+    any_ok = any(p.ok for p in probes)
+
+    if check.outcome == "inconclusive" and not any_ok:
+        blocking = next((p for p in probes if p.auth_or_connection), None)
+        if blocking is not None:
+            return _not_saved(
+                ConnectionResult(
+                    ok=False,
+                    field=_probe_failure_field(request.provider, blocking.error),
+                    error=blocking.error,
+                ),
+                request,
+            )
+
+    results = [
+        ModelResult(index=i, id=m.id, model_id=m.model_id, ok=p.ok, error=p.error)
+        for i, (m, p) in enumerate(zip(request.models, probes))
+    ]
+    connection_result = ConnectionResult(ok=True)
+    if not all(p.ok for p in probes) and not request.save_anyway:
+        return ProviderTestResponse(saved=False, connection=connection_result, models=results)
+
+    conn_status = "verified" if (check.outcome == "ok" or any_ok) else "unconfirmed"
+    conn_error = None if conn_status == "verified" else (
+        "The provider could not confirm the connection and every model failed"
+    )
+
+    ciphertext = encrypt_api_key(api_key)
+    conn = existing or LlmProviderConnection(workspace_id=workspace_id)
+    conn.name = request.name
+    conn.provider = request.provider
+    conn.base_url = base_url
+    conn.encrypted_api_key = ciphertext
+    conn.status = conn_status
+    conn.last_error = conn_error
+    db.add(conn)
+
+    submitted_ids = {m.id for m in request.models if m.id}
+    for mid, model in existing_models.items():
+        if mid not in submitted_ids:
+            await db.delete(model)
+    if existing_models:
+        await db.flush()
+
+    for m, (window, compaction), probe in zip(request.models, resolved, probes):
+        row = existing_models.get(m.id) if m.id else None
+        if row is None:
+            row = LlmProfile(workspace_id=workspace_id)
+            row.connection = conn
+        row.name = m.name
+        row.provider = request.provider
+        row.model_id = m.model_id
+        row.base_url = None
+        row.encrypted_api_key = None
+        row.context_window = window
+        row.compaction_at_tokens = compaction
+        row.max_output_tokens = m.max_output_tokens
+        row.input_price_per_million = m.input_price_per_million
+        row.output_price_per_million = m.output_price_per_million
+        row.cache_price_per_million = m.cache_price_per_million
+        row.status = "verified" if probe.ok else "failed"
+        row.last_error = None if probe.ok else probe.error
+        db.add(row)
+
+    await db.commit()
+    saved = await _load_connection(db, workspace_id, conn.id)
+    logger.info(f"LLM provider {saved.id} saved with status {conn_status}")
+    return ProviderTestResponse(
+        saved=True,
+        connection=connection_result,
+        models=results,
+        provider=_to_response(saved),
+    )
+
+
+@router.get("", response_model=ProviderListResponse)
+async def list_providers(
+    workspace_id: str,
+    _member: WorkspaceMember = Depends(require_workspace_role("viewer")),
+    db: AsyncSession = Depends(get_db),
+):
+    total = (
+        await db.execute(
+            select(func.count())
+            .select_from(LlmProviderConnection)
+            .where(LlmProviderConnection.workspace_id == workspace_id)
+        )
+    ).scalar_one()
+    rows = (
+        await db.execute(
+            select(LlmProviderConnection)
+            .options(selectinload(LlmProviderConnection.models))
+            .where(LlmProviderConnection.workspace_id == workspace_id)
+            .order_by(LlmProviderConnection.created_at.desc(), LlmProviderConnection.id)
+        )
+    ).scalars().all()
+    return ProviderListResponse(providers=[_to_response(r) for r in rows], total=total)
+
+
+@router.post("/test", response_model=ProviderTestResponse)
+async def test_new_provider(
+    workspace_id: str,
+    request: ProviderTestRequest,
+    current_user: User = Depends(get_current_user),
+    _member: WorkspaceMember = Depends(require_workspace_role("editor")),
+    db: AsyncSession = Depends(get_db),
+):
+    logger.info(f"Testing LLM provider '{request.name}' for user {current_user.id}")
+    return await _run_test(db, workspace_id, request, None)
+
+
+@router.post("/{provider_id}/test", response_model=ProviderTestResponse)
+async def test_existing_provider(
+    workspace_id: str,
+    provider_id: str,
+    request: ProviderTestRequest,
+    current_user: User = Depends(get_current_user),
+    _member: WorkspaceMember = Depends(require_workspace_role("editor")),
+    db: AsyncSession = Depends(get_db),
+):
+    existing = await _load_connection(db, workspace_id, provider_id)
+    logger.info(f"Retesting LLM provider {provider_id} for user {current_user.id}")
+    return await _run_test(db, workspace_id, request, existing)
+
+
+@router.delete("/{provider_id}", status_code=204)
+async def delete_provider(
+    workspace_id: str,
+    provider_id: str,
+    _member: WorkspaceMember = Depends(require_workspace_role("editor")),
+    db: AsyncSession = Depends(get_db),
+):
+    conn = await _load_connection(db, workspace_id, provider_id)
+    used = await _agents_using(db, workspace_id, [m.id for m in conn.models])
+    if used:
+        names = sorted({n for v in used.values() for n in v})
+        raise ConflictException("This provider is used by: " + ", ".join(names))
+    await db.execute(delete(LlmProfile).where(LlmProfile.provider_connection_id == conn.id))
+    await db.execute(delete(LlmProviderConnection).where(LlmProviderConnection.id == conn.id))
+    await db.commit()
+    return Response(status_code=204)

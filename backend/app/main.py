@@ -18,6 +18,7 @@ from app.routers import (
     files,
     prompts,
     llm_profiles,
+    llm_providers,
     structured_outputs,
     skills,
     tools,
@@ -120,6 +121,7 @@ app.include_router(executions.router, prefix="/api/workspaces/{workspace_id}", t
 app.include_router(files.router, prefix="/api/workspaces/{workspace_id}/files", tags=["files"])
 app.include_router(prompts.router, prefix="/api/workspaces/{workspace_id}/prompts", tags=["prompts"])
 app.include_router(llm_profiles.router, prefix="/api/workspaces/{workspace_id}/llm-profiles", tags=["llm-profiles"])
+app.include_router(llm_providers.router, prefix="/api/workspaces/{workspace_id}/llm-providers", tags=["llm-providers"])
 app.include_router(
     structured_outputs.router,
     prefix="/api/workspaces/{workspace_id}/structured-outputs",
