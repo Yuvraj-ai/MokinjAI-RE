@@ -97,3 +97,9 @@ def test_missing_window_with_output_ceiling_names_that_source():
 def test_output_ceiling_above_window_is_dropped():
     [m] = discover("anthropic", [_listed("claude-zz", context_window=1000, max_output_tokens=5000)], {})
     assert m.max_output_tokens is None
+
+
+def test_duplicate_listed_ids_keep_the_first():
+    listed = [_listed("m", context_window=100), _listed("m", context_window=200)]
+    found = discover("anthropic", listed, {})
+    assert [(d.model_id, d.context_window) for d in found] == [("m", 100)]

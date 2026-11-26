@@ -40,7 +40,11 @@ def discover(
     provider: str, listed: list[ListedModel], catalog: dict[str, CatalogEntry]
 ) -> list[DiscoveredModel]:
     out: list[DiscoveredModel] = []
+    seen: set[str] = set()
     for item in listed:
+        if item.model_id in seen:
+            continue
+        seen.add(item.model_id)
         router = match_openrouter(provider, item.model_id, catalog)
         card = langchain_card(provider, item.model_id)
         if not _is_chat(provider, item, router, card):

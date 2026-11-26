@@ -371,3 +371,118 @@ async def test_retired_model_is_not_offered_and_agents_get_an_issue(
         f"/api/workspaces/{test_workspace.id}/agents/{agent.id}", headers=auth_headers
     )
     assert "The selected model is retired." in fetched.json()["issues"]
+
+
+@pytest.mark.asyncio
+async def test_duplicate_listed_id_creates_and_syncs_one_row(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    state = _patch(monkeypatch, listed=[_listed("claude-a", context_window=10), _listed("claude-a", context_window=20)])
+    provider = (await _create(client, auth_headers, test_workspace))["provider"]
+    assert [m["model_id"] for m in provider["models"]] == ["claude-a"]
+    state["listed"] = [_listed("claude-a"), _listed("claude-n", context_window=5), _listed("claude-n", context_window=6)]
+    response = await client.post(_url(test_workspace, f"/{provider['id']}/sync"), headers=auth_headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["added"] == 1
+    assert len((await db_session.execute(select(LlmProfile))).scalars().all()) == 2
+
+
+@pytest.mark.asyncio
+async def test_sync_fills_empty_groups_without_a_source(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    state = _patch(monkeypatch)
+    provider = (await _create(client, auth_headers, test_workspace))["provider"]
+    nolimit = {m["model_id"]: m for m in provider["models"]}["claude-nolimit"]
+    assert nolimit["sources"] == {} and nolimit["input_price_per_million"] == 0
+    state["catalog"] = {
+        "anthropic/claude-nolimit": _entry(input_price=1.0, output_price=2.0, max_output_tokens=4000)
+    }
+    state["listed"] = [_listed("claude-nolimit"), _listed("claude-a")]
+    body = (await client.post(_url(test_workspace, f"/{provider['id']}/sync"), headers=auth_headers)).json()
+    row = {m["model_id"]: m for m in body["models"]}["claude-nolimit"]
+    assert row["input_price_per_million"] == 1.0 and row["output_price_per_million"] == 2.0
+    assert row["max_output_tokens"] == 4000
+    assert row["sources"] == {"limits": "openrouter", "prices": "openrouter"}
+    assert row["default_window"] is True
+
+
+@pytest.mark.asyncio
+async def test_sync_leaves_changed_groups_without_a_source(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    state = _patch(monkeypatch)
+    provider = (await _create(client, auth_headers, test_workspace))["provider"]
+    nolimit = {m["model_id"]: m for m in provider["models"]}["claude-nolimit"]
+    row = (await db_session.execute(select(LlmProfile).where(LlmProfile.id == nolimit["id"]))).scalar_one()
+    row.input_price_per_million = 2.5
+    row.context_window = 50000
+    row.compaction_at_tokens = 40000
+    row.metadata_sources = None
+    await db_session.commit()
+    state["catalog"] = {
+        "anthropic/claude-nolimit": _entry(input_price=1.0, output_price=2.0, max_output_tokens=4000)
+    }
+    state["listed"] = [_listed("claude-nolimit"), _listed("claude-a")]
+    body = (await client.post(_url(test_workspace, f"/{provider['id']}/sync"), headers=auth_headers)).json()
+    out = {m["model_id"]: m for m in body["models"]}["claude-nolimit"]
+    assert out["input_price_per_million"] == 2.5 and out["output_price_per_million"] == 0
+    assert out["context_window"] == 50000 and out["max_output_tokens"] is None
+    assert out["sources"] == {}
+
+
+@pytest.mark.asyncio
+async def test_hand_added_model_with_blank_window_is_defaulted(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    _patch(monkeypatch, listed=[_listed("claude-a", context_window=200000), _listed("claude-zz")])
+    provider = (await _create(client, auth_headers, test_workspace))["provider"]
+    models = [_as_input(m) for m in provider["models"]]
+    models.append({
+        "model_id": "claude-hand", "name": "Hand", "context_window": None,
+        "input_price_per_million": 0, "output_price_per_million": 0, "cache_price_per_million": 0,
+    })
+    response = await client.post(
+        _url(test_workspace, f"/{provider['id']}/test"),
+        json=_body(api_key="", models=models), headers=auth_headers,
+    )
+    body = response.json()
+    hand = {m["model_id"]: m for m in body["provider"]["models"]}["claude-hand"]
+    assert hand["context_window"] == 120_000 and hand["default_window"] is True
+    assert "claude-hand" in body["defaulted"]
+
+
+@pytest.mark.asyncio
+async def test_update_without_models_field_keeps_models_and_empty_list_removes(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    state = _patch(monkeypatch)
+    provider = (await _create(client, auth_headers, test_workspace))["provider"]
+    state["listed"] = [_listed("claude-a")]
+    response = await client.post(
+        _url(test_workspace, f"/{provider['id']}/test"), json=_body(api_key=""), headers=auth_headers
+    )
+    assert response.status_code == 200, response.text
+    statuses = {m["model_id"]: m["status"] for m in response.json()["provider"]["models"]}
+    assert statuses == {"claude-a": "verified", "claude-nolimit": "retired"}
+    assert len((await db_session.execute(select(LlmProfile))).scalars().all()) == 2
+
+    response = await client.post(
+        _url(test_workspace, f"/{provider['id']}/test"), json=_body(api_key="", models=[]), headers=auth_headers
+    )
+    assert response.json()["provider"]["models"] == []
+    assert len((await db_session.execute(select(LlmProfile))).scalars().all()) == 0
+
+
+@pytest.mark.asyncio
+async def test_sync_with_failed_listing_changes_nothing(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    _patch(monkeypatch)
+    provider = (await _create(client, auth_headers, test_workspace))["provider"]
+    _patch(monkeypatch, result=ListResult(False, "api_key", "The API key was rejected (HTTP 401)"))
+    response = await client.post(_url(test_workspace, f"/{provider['id']}/sync"), headers=auth_headers)
+    assert response.status_code == 400
+    assert "rejected" in response.text
+    rows = (await db_session.execute(select(LlmProfile))).scalars().all()
+    assert len(rows) == 2 and {r.status for r in rows} == {"verified"}

@@ -192,6 +192,8 @@ async def _run_test(
                 "The stored API key cannot be read; enter the key again"
             ) from None
 
+    # A hosted update that leaves `models` out keeps the stored models; only [] removes them.
+    keep_models = hosted and existing is not None and "models" not in request.model_fields_set
     existing_models: dict[str, LlmProfile] = {}
     if existing is not None:
         existing_models = {m.id: m for m in existing.models}
@@ -199,7 +201,11 @@ async def _run_test(
             if m.id is not None and m.id not in existing_models:
                 raise BadRequestException("A model does not belong to this provider")
         submitted_ids = {m.id for m in request.models if m.id}
-        removed = [mid for mid in existing_models if mid not in submitted_ids]
+        removed = (
+            []
+            if keep_models
+            else [mid for mid in existing_models if mid not in submitted_ids]
+        )
         used = await _agents_using(db, workspace_id, removed)
         if used:
             detail = "; ".join(
@@ -210,7 +216,7 @@ async def _run_test(
 
     if hosted:
         return await _run_hosted(
-            db, workspace_id, request, existing, existing_models, resolved, api_key
+            db, workspace_id, request, existing, existing_models, resolved, api_key, keep_models
         )
 
     # Probes run before any write; the session holds no write transaction yet.
@@ -345,6 +351,7 @@ async def _run_hosted(
     existing_models: dict[str, LlmProfile],
     resolved: list[tuple[int, int]],
     api_key: str,
+    keep_models: bool = False,
 ) -> ProviderTestResponse:
     """OpenAI, Anthropic and Gemini: the key's model list replaces completion probes."""
     listed, found = await _discover_models(request.provider, api_key)
@@ -381,11 +388,20 @@ async def _run_hosted(
     else:
         submitted_ids = {m.id for m in request.models if m.id}
         for mid, model in existing_models.items():
-            if mid not in submitted_ids:
+            if keep_models:
+                if model.model_id in listed_ids:
+                    model.status, model.last_error = "verified", None
+                else:
+                    model.status, model.last_error = "retired", "The provider no longer lists this model"
+            elif mid not in submitted_ids:
                 await db.delete(model)
-        if existing_models:
+        if existing_models and not keep_models:
             await db.flush()
-        for m, (window, compaction) in zip(request.models, resolved):
+        for m, (window, compaction) in zip([] if keep_models else request.models, resolved):
+            window_defaulted = m.default_window or (
+                not m.context_window and window == DEFAULT_CONTEXT_WINDOW
+                and not lookup_max_input_tokens(request.provider, m.model_id)
+            )
             row = existing_models.get(m.id) if m.id else None
             if row is None:
                 row = LlmProfile(workspace_id=workspace_id)
@@ -401,13 +417,13 @@ async def _run_hosted(
             row.input_price_per_million = m.input_price_per_million
             row.output_price_per_million = m.output_price_per_million
             row.cache_price_per_million = m.cache_price_per_million
-            row.metadata_sources = _sources_blob(dict(m.sources), m.default_window)
+            row.metadata_sources = _sources_blob(dict(m.sources), window_defaulted)
             if m.model_id in listed_ids:
                 row.status, row.last_error = "verified", None
             else:
                 row.status, row.last_error = "retired", "The provider no longer lists this model"
             db.add(row)
-            if m.default_window:
+            if window_defaulted:
                 defaulted.append(m.model_id)
 
     try:
@@ -486,7 +502,14 @@ def _refresh_row(row: LlmProfile, d: DiscoveredModel) -> None:
     """Refresh only the groups whose stored source is set; a missing key means the user owns it."""
     stored = dict(row.metadata_sources or {})
     changed = False
-    if "limits" in stored or (stored.get("default_window") and not d.default_window):
+    # A group with no source key is refreshed only while every value is still at its empty default.
+    limits_empty = (
+        "limits" not in stored
+        and bool(stored.get("default_window"))
+        and row.context_window == DEFAULT_CONTEXT_WINDOW
+        and row.max_output_tokens is None
+    )
+    if "limits" in stored or limits_empty or (stored.get("default_window") and not d.default_window):
         if not d.default_window:
             old_default = default_compaction_tokens(row.context_window)
             row.context_window = d.context_window
@@ -504,7 +527,13 @@ def _refresh_row(row: LlmProfile, d: DiscoveredModel) -> None:
             row.max_output_tokens = d.max_output_tokens
             stored["limits"] = d.sources["limits"]
             changed = True
-    if "prices" in stored and "prices" in d.sources:
+    prices_empty = (
+        "prices" not in stored
+        and not row.input_price_per_million
+        and not row.output_price_per_million
+        and not row.cache_price_per_million
+    )
+    if ("prices" in stored or prices_empty) and "prices" in d.sources:
         row.input_price_per_million = d.input_price or 0.0
         row.output_price_per_million = d.output_price or 0.0
         row.cache_price_per_million = d.cache_read_price or 0.0
@@ -537,6 +566,7 @@ async def sync_provider(
     found_by_id = {d.model_id: d for d in found}
     existing = {m.model_id: m for m in conn.models}
     added = retired = 0
+    added_ids: set[str] = set()
     for model_id, row in existing.items():
         if model_id not in listed_ids:
             if row.status != "retired":
@@ -547,8 +577,9 @@ async def sync_provider(
         if model_id in found_by_id:
             _refresh_row(row, found_by_id[model_id])
     for d in found:
-        if d.model_id in existing:
+        if d.model_id in existing or d.model_id in added_ids:
             continue
+        added_ids.add(d.model_id)
         row = LlmProfile(workspace_id=workspace_id)
         row.connection = conn
         row.provider = conn.provider
