@@ -5,9 +5,10 @@ import { HelperText, Input, Label, Select } from '../ui/Field'
 import { cn } from '../../lib/utils'
 import { toast } from '../../lib/toast'
 import { lookupContextWindow, type LlmProvider } from '../../api/llmProfiles'
-import { testProvider, type ModelInput, type Provider } from '../../api/llmProviders'
+import { syncProvider, testProvider, type ModelInput, type Provider } from '../../api/llmProviders'
 import ModelRow, { type ModelDraft, type ModelField } from './ModelRow'
-import { useProviderTest } from './useProviderTest'
+import { applyFieldEdit } from './applyFieldEdit'
+import { requestErrorMessage, useProviderTest } from './useProviderTest'
 
 const PROVIDERS: { value: LlmProvider; label: string }[] = [
   { value: 'openai', label: 'OpenAI' },
@@ -50,6 +51,8 @@ function draftsFrom(provider: Provider): ModelDraft[] {
     cache_price_per_million: String(m.cache_price_per_million),
     savedStatus: m.status,
     savedError: m.last_error,
+    sources: m.sources ?? {},
+    default_window: m.default_window ?? false,
   }))
 }
 
@@ -69,14 +72,19 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved }
   const [kind, setKind] = useState<LlmProvider>(provider?.provider ?? 'openai')
   const [apiKey, setApiKey] = useState('')
   const [baseUrl, setBaseUrl] = useState(provider?.base_url ?? '')
-  const [models, setModels] = useState<ModelDraft[]>(() => (provider ? draftsFrom(provider) : [emptyModel()]))
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(provider ? [] : [models[0].key]))
+  const [models, setModels] = useState<ModelDraft[]>(() =>
+    provider ? draftsFrom(provider) : provider === null && kind === 'custom' ? [emptyModel()] : []
+  )
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(provider ? [] : models.map((m) => m.key)))
   const [formError, setFormError] = useState<string | null>(null)
+  const [rowsDirty, setRowsDirty] = useState(false)
+  const [syncing, setSyncing] = useState(false)
+  const hosted = kind !== 'custom'
 
   // Always read the latest form state when a test runs.
-  const latest = useRef({ name, kind, apiKey, baseUrl, models })
+  const latest = useRef({ name, kind, apiKey, baseUrl, models, rowsDirty })
   useEffect(() => {
-    latest.current = { name, kind, apiKey, baseUrl, models }
+    latest.current = { name, kind, apiKey, baseUrl, models, rowsDirty }
   })
 
   const execute = useCallback(
@@ -92,13 +100,16 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved }
         input_price_per_million: price(m.input_price_per_million),
         output_price_per_million: price(m.output_price_per_million),
         cache_price_per_million: price(m.cache_price_per_million),
+        ...(f.kind === 'custom' ? {} : { sources: m.sources ?? {}, default_window: m.default_window ?? false }),
       }))
+      // Hosted providers keep their stored models unless the rows were edited.
+      const sendModels = f.kind === 'custom' || f.rowsDirty
       return testProvider(workspaceId, provider?.id ?? null, {
         name: f.name.trim(),
         provider: f.kind,
         api_key: f.apiKey,
         base_url: f.kind === 'custom' ? f.baseUrl.trim() || null : null,
-        models: payload,
+        ...(sendModels ? { models: payload } : {}),
         save_anyway: saveAnyway,
       })
     },
@@ -146,7 +157,40 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved }
 
   function updateModel(key: string, field: ModelField, value: string) {
     touch()
-    setModels((rows) => rows.map((m) => (m.key === key ? { ...m, [field]: value } : m)))
+    setRowsDirty(true)
+    setModels((rows) => rows.map((m) => (m.key === key ? applyFieldEdit(m, field, value) : m)))
+  }
+
+  function changeKind(next: LlmProvider) {
+    touch()
+    setKind(next)
+    if (editing) return
+    // A new custom connection starts with one blank row; hosted ones get rows from the key.
+    if (next === 'custom') {
+      if (models.length === 0) {
+        const row = emptyModel()
+        setModels([row])
+        setExpanded(new Set([row.key]))
+      }
+    } else {
+      setModels([])
+    }
+  }
+
+  async function syncModels() {
+    if (!provider || syncing || phase === 'testing') return
+    setSyncing(true)
+    try {
+      const result = await syncProvider(workspaceId, provider.id)
+      setModels(draftsFrom(result))
+      setExpanded(new Set())
+      setRowsDirty(false)
+      toast.success('Models synced', `${result.added} added, ${result.retired} retired`)
+    } catch (error) {
+      toast.error('Could not sync models', requestErrorMessage(error))
+    } finally {
+      setSyncing(false)
+    }
   }
 
   function toggle(key: string) {
@@ -160,6 +204,7 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved }
 
   function addModel() {
     touch()
+    setRowsDirty(true)
     const row = emptyModel()
     setModels((rows) => [...rows, row])
     setExpanded((prev) => new Set(prev).add(row.key))
@@ -167,6 +212,7 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved }
 
   function removeModel(key: string) {
     touch()
+    setRowsDirty(true)
     setModels((rows) => rows.filter((m) => m.key !== key))
   }
 
@@ -194,7 +240,7 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved }
 
   function validate(): string | null {
     if (!name.trim()) return 'Enter a name for this connection.'
-    if (models.length === 0) return 'Add at least one model.'
+    if (!hosted && models.length === 0) return 'Add at least one model.'
     if (models.some((m) => !m.model_id.trim() || !m.name.trim()))
       return 'Every model needs a model ID and a display name.'
     if (kind === 'custom' && !baseUrl.trim()) return 'Custom connections need a base URL.'
@@ -213,7 +259,14 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved }
     const result = await test.run(saveAnyway)
     if (result?.saved) {
       const failed = result.models.filter((m) => !m.ok).length
-      if (failed > 0) {
+      if (hosted) {
+        const n = result.provider?.models.length ?? 0
+        const d = result.defaulted?.length ?? 0
+        toast.success(
+          'Connection saved',
+          `${n} model${n === 1 ? '' : 's'}` + (d ? `, ${d} with a default context window` : '')
+        )
+      } else if (failed > 0) {
         toast.warning(`Connection saved with ${failed} failed model${failed === 1 ? '' : 's'}`, name.trim())
       } else {
         toast.success('Connection saved', name.trim())
@@ -276,10 +329,7 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved }
                 id="prov-kind"
                 value={kind}
                 disabled={editing}
-                onChange={(e) => {
-                  touch()
-                  setKind(e.target.value as LlmProvider)
-                }}
+                onChange={(e) => changeKind(e.target.value as LlmProvider)}
               >
                 {PROVIDERS.map((p) => (
                   <option key={p.value} value={p.value}>
@@ -304,6 +354,11 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved }
               }}
             />
             <HelperText error>{apiKeyError}</HelperText>
+            {hosted && !editing && !apiKeyError && (
+              <p className="mt-1 text-xs text-ink-muted">
+                Models are added from your key when you test the connection.
+              </p>
+            )}
           </div>
           {kind === 'custom' && (
             <div>
@@ -322,7 +377,21 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved }
             </div>
           )}
           <div>
-            <h3 className="text-sm font-semibold text-ink mb-2">Models</h3>
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="text-sm font-semibold text-ink">Models</h3>
+              {hosted && editing && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void syncModels()}
+                  loading={syncing}
+                  disabled={syncing || phase === 'testing'}
+                >
+                  Sync models
+                </Button>
+              )}
+            </div>
             <p aria-live="polite" className="text-xs text-ink-muted mb-2 empty:hidden">
               {availability}
             </p>
@@ -333,7 +402,8 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved }
                   model={m}
                   expanded={expanded.has(m.key)}
                   result={test.rowResults[index]}
-                  canRemove={models.length > 1}
+                  canRemove={hosted || models.length > 1}
+                  modelIdReadOnly={hosted && m.id !== null}
                   onToggle={() => toggle(m.key)}
                   onChange={(field, value) => updateModel(m.key, field, value)}
                   onRemove={() => removeModel(m.key)}
@@ -341,9 +411,11 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved }
                 />
               ))}
             </div>
-            <Button type="button" variant="secondary" size="sm" className="mt-3 rounded-full" onClick={addModel}>
-              <Plus className="w-3.5 h-3.5" aria-hidden /> Add model
-            </Button>
+            {(!hosted || editing) && (
+              <Button type="button" variant="secondary" size="sm" className="mt-3 rounded-full" onClick={addModel}>
+                <Plus className="w-3.5 h-3.5" aria-hidden /> Add model
+              </Button>
+            )}
           </div>
         </fieldset>
         <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-line">

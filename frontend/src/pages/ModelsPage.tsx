@@ -116,8 +116,8 @@ export default function ModelsPage() {
                     )}
                   >
                     {m.name}
-                    <span className={m.status === 'verified' ? 'text-status-success' : 'text-status-error'}>
-                      {m.status === 'verified' ? 'available' : 'failed'}
+                    <span className={m.status === 'verified' ? 'text-status-success' : m.status === 'retired' ? 'text-ink-subtle' : 'text-status-error'}>
+                      {m.status === 'verified' ? 'available' : m.status === 'retired' ? 'retired' : 'failed'}
                     </span>
                   </span>
                 ))}

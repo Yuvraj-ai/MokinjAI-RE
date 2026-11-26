@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import ProviderForm from './ProviderForm'
-import type { ProviderTestResponse } from '../../api/llmProviders'
+import type { Provider, ProviderTestResponse } from '../../api/llmProviders'
 
 vi.hoisted(() => {
   window.matchMedia ??= ((query: string) =>
     ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList)
 })
 
-const api = vi.hoisted(() => ({ testProvider: vi.fn(), lookupContextWindow: vi.fn() }))
-vi.mock('../../api/llmProviders', () => ({ testProvider: api.testProvider }))
+const api = vi.hoisted(() => ({ testProvider: vi.fn(), syncProvider: vi.fn(), lookupContextWindow: vi.fn() }))
+vi.mock('../../api/llmProviders', () => ({ testProvider: api.testProvider, syncProvider: api.syncProvider }))
 vi.mock('../../api/llmProfiles', () => ({ lookupContextWindow: api.lookupContextWindow }))
 
 afterEach(() => {
@@ -25,6 +25,8 @@ const partial: ProviderTestResponse = {
 }
 
 function fillBasics() {
+  fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'custom' } })
+  fireEvent.change(screen.getByLabelText(/^Base URL/), { target: { value: 'https://x.test/v1' } })
   fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Prod' } })
   fireEvent.change(screen.getByLabelText('Model ID'), { target: { value: 'gpt-4o' } })
   fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'GPT-4o' } })
@@ -123,5 +125,80 @@ describe('ProviderForm', () => {
       fireEvent.blur(screen.getByLabelText('Model ID'))
     })
     expect((screen.getByLabelText('Context window') as HTMLInputElement).value).toBe('128000')
+  })
+
+  const hostedProvider: Provider = {
+    id: 'p1',
+    workspace_id: 'w',
+    name: 'OA',
+    provider: 'openai',
+    base_url: null,
+    has_api_key: true,
+    status: 'verified',
+    last_error: null,
+    created_at: '',
+    updated_at: '',
+    models: [
+      {
+        id: 'm1',
+        model_id: 'gpt-x',
+        name: 'GPT X',
+        provider: 'openai',
+        context_window: 120000,
+        compaction_at_tokens: 96000,
+        max_output_tokens: null,
+        input_price_per_million: 1,
+        output_price_per_million: 2,
+        cache_price_per_million: 0,
+        status: 'verified',
+        last_error: null,
+        usable: true,
+        sources: { limits: 'openrouter' },
+        default_window: false,
+      },
+    ],
+  }
+
+  it('hosted new connection has no model rows and shows the helper text', () => {
+    render(<ProviderForm workspaceId="w" provider={null} onClose={() => {}} onSaved={() => {}} />)
+    expect(screen.queryByLabelText('Model ID')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Add model/ })).toBeNull()
+    expect(screen.getByText('Models are added from your key when you test the connection.')).toBeTruthy()
+  })
+
+  it('hosted new connection omits models when testing', async () => {
+    api.testProvider.mockResolvedValue({ ...partial, saved: true, models: [], provider: hostedProvider, defaulted: [] })
+    render(<ProviderForm workspaceId="w" provider={null} onClose={() => {}} onSaved={() => {}} />)
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Prod' } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Test connection/ }))
+    })
+    expect('models' in api.testProvider.mock.calls[0][2]).toBe(false)
+  })
+
+  it('Sync models calls the API and replaces the rows', async () => {
+    api.syncProvider.mockResolvedValue({
+      ...hostedProvider,
+      models: [{ ...hostedProvider.models[0], id: 'm2', model_id: 'gpt-y', name: 'GPT Y' }],
+      added: 1,
+      retired: 0,
+    })
+    render(<ProviderForm workspaceId="w" provider={hostedProvider} onClose={() => {}} onSaved={() => {}} />)
+    expect(screen.getByLabelText('Expand GPT X')).toBeTruthy()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Sync models' }))
+    })
+    expect(api.syncProvider).toHaveBeenCalledWith('w', 'p1')
+    expect(screen.queryByLabelText('Expand GPT X')).toBeNull()
+    expect(screen.getByLabelText('Expand GPT Y')).toBeTruthy()
+  })
+
+  it('hosted edit omits models when no row changed', async () => {
+    api.testProvider.mockResolvedValue({ ...partial, saved: true, models: [], provider: hostedProvider, defaulted: [] })
+    render(<ProviderForm workspaceId="w" provider={hostedProvider} onClose={() => {}} onSaved={() => {}} />)
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Test connection/ }))
+    })
+    expect('models' in api.testProvider.mock.calls[0][2]).toBe(false)
   })
 })

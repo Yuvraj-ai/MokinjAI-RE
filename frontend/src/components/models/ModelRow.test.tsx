@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import ModelRow, { type ModelDraft } from './ModelRow'
+import { applyFieldEdit } from './applyFieldEdit'
 
 vi.hoisted(() => {
   window.matchMedia ??= ((query: string) =>
@@ -106,5 +107,51 @@ describe('ModelRow', () => {
     expect(chip.className).toContain('text-ink-subtle')
     expect(screen.queryByText('Failed')).toBeNull()
     expect(screen.getByText('Not tested because the connection failed').className).not.toContain('text-status-error')
+  })
+  const hosted: ModelDraft = {
+    ...draft,
+    id: 'm1',
+    context_window: '200000',
+    sources: { limits: 'openrouter', prices: 'anthropic' },
+    default_window: false,
+  }
+  const rowFor = (model: ModelDraft, expanded: boolean) => (
+    <ModelRow model={model} expanded={expanded} onToggle={() => {}} onChange={() => {}} onRemove={() => {}} modelIdReadOnly />
+  )
+
+  it('shows plain source lines only when expanded', () => {
+    const { rerender } = render(rowFor(hosted, false))
+    expect(screen.queryByText('source: openrouter')).toBeNull()
+    rerender(rowFor(hosted, true))
+    const limits = screen.getByText('source: openrouter')
+    const prices = screen.getByText('source: anthropic')
+    for (const el of [limits, prices]) {
+      expect(el.className).toBe('text-[10.5px] text-ink-subtle')
+      expect(el.children.length).toBe(0)
+    }
+    expect((screen.getByLabelText('Model ID') as HTMLInputElement).readOnly).toBe(true)
+  })
+
+  it('omits a source line when its source is absent and shows the default-window note', () => {
+    render(rowFor({ ...hosted, sources: { prices: 'openai' }, default_window: true }, true))
+    expect(screen.queryByText(/source: openrouter/)).toBeNull()
+    expect(screen.getByText('source: openai')).toBeTruthy()
+    const note = screen.getByText('context window not confirmed — default 120,000 used')
+    expect(note.className).toBe('text-[10.5px] text-ink-subtle')
+  })
+
+  it('shows a neutral Retired chip', () => {
+    render(rowFor({ ...hosted, savedStatus: 'retired' }, false))
+    expect(screen.getByText('Retired').className).toContain('bg-surface-muted text-ink-subtle')
+  })
+
+  it('drops limits (and default_window) on a limit edit and keeps prices', () => {
+    const edited = applyFieldEdit({ ...hosted, default_window: true }, 'context_window', '1000')
+    expect(edited.sources).toEqual({ prices: 'anthropic' })
+    expect(edited.default_window).toBe(false)
+    const out = applyFieldEdit({ ...hosted, default_window: true }, 'max_output_tokens', '5')
+    expect(out.sources).toEqual({ prices: 'anthropic' })
+    expect(out.default_window).toBe(true)
+    expect(applyFieldEdit(hosted, 'input_price_per_million', '3').sources).toEqual({ limits: 'openrouter' })
   })
 })

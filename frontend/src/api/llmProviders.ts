@@ -3,6 +3,12 @@ import type { LlmProvider } from './llmProfiles'
 
 export type ProviderStatus = 'verified' | 'unconfirmed'
 
+export type SourceName = 'openrouter' | 'google' | 'anthropic' | 'openai' | 'langchain'
+export interface ModelSources {
+  limits?: SourceName
+  prices?: SourceName
+}
+
 export interface ProviderModel {
   id: string
   model_id: string
@@ -14,9 +20,11 @@ export interface ProviderModel {
   input_price_per_million: number
   output_price_per_million: number
   cache_price_per_million: number
-  status: 'verified' | 'failed'
+  status: 'verified' | 'failed' | 'retired'
   last_error: string | null
   usable: boolean
+  sources: ModelSources
+  default_window: boolean
 }
 
 export interface Provider {
@@ -43,6 +51,8 @@ export interface ModelInput {
   input_price_per_million: number
   output_price_per_million: number
   cache_price_per_million: number
+  sources?: ModelSources
+  default_window?: boolean
 }
 
 export interface ProviderTestInput {
@@ -50,7 +60,8 @@ export interface ProviderTestInput {
   provider: LlmProvider
   api_key: string
   base_url: string | null
-  models: ModelInput[]
+  /** Omit for hosted providers to keep the stored models. */
+  models?: ModelInput[]
   save_anyway: boolean
 }
 
@@ -61,6 +72,13 @@ export interface ProviderTestResponse {
   connection: { ok: boolean; field: ConnectionField | null; error: string | null }
   models: { index: number; id: string | null; model_id: string; ok: boolean; error: string | null }[]
   provider: Provider | null
+  /** Model ids saved with the default context window. */
+  defaulted?: string[]
+}
+
+export interface ProviderSyncResponse extends Provider {
+  added: number
+  retired: number
 }
 
 const base = (workspaceId: string) => `/api/workspaces/${workspaceId}/llm-providers`
@@ -83,4 +101,9 @@ export async function testProvider(
 
 export async function deleteProvider(workspaceId: string, providerId: string): Promise<void> {
   await apiClient.delete(`${base(workspaceId)}/${providerId}`)
+}
+
+export async function syncProvider(workspaceId: string, providerId: string): Promise<ProviderSyncResponse> {
+  const response = await apiClient.post<ProviderSyncResponse>(`${base(workspaceId)}/${providerId}/sync`)
+  return response.data
 }
