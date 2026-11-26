@@ -26,7 +26,7 @@ Built and verified in a browser against a scratch database. `/models` (sidebar "
 
 OpenAI, Anthropic and Gemini connections take a name and an API key. Test connection lists the key's models and saves every chat model with limits and prices from the provider, OpenRouter (backend-only fetch, at most daily, no key sent) and LangChain cards. Each value group shows its source as very small light text in the expanded model row. Models with no known context window get 120,000, flagged as not confirmed. Sync models adds, refreshes untouched values and marks dropped models retired. Custom connections are unchanged. Not built: OpenRouter per-host prices, conditional prices, a catalogue for Custom connections.
 
-The migration that adds `llm_profiles.metadata_sources` is NOT yet applied to the Neon database. Apply only with owner approval, after a backup branch.
+The migration that adds `llm_profiles.metadata_sources` is applied to the Neon database. Models saved before it have no sources, so their values count as user-entered; Sync fills only prices still at 0. A Neon branch `backup-before-model-catalog-migration` holds the data from before it.
 
 The migration (two revisions) is applied to the Neon database: each existing profile became a model under its own connection, and every agent kept its model. A Neon branch `backup-before-models-migration` holds the data from before it.
 
