@@ -62,12 +62,12 @@ frontend/src/
   App.tsx            route tree
   api/               Axios wrappers per resource (activity.ts for the dashboard and logs; chatFiles.ts for chat file
                      metadata, preview bytes, table preview, download, Save to library)
-  pages/             Activity (dashboard), ActivityLogs, Agents, Playground, ApiKeys(+Detail), Dashboard(workflows), WorkflowEditor,
+  pages/             Activity (dashboard), ActivityLogs, Agents, Playground, ApiKeys(+Detail), Dashboard(workflows, deprecated), WorkflowEditor (deprecated),
                      ExecutionHistory (retired, replaced by ActivityLogs, kept unrouted),
                      Prompts, StructuredOutputs, Files, DataSources, Skills, ModelsPage (route /models; LlmProfilesPage retired, unrouted), Tools, Connectors, Login
   components/        agents/ (config dialog, pickers, AgentFileSwitches), models/ (provider connections, ModelRow with source lines), activity/, apikeys/, files/, skills/, structured-output/,
                      tools/ (CodeMirror editor), ui/ (shared primitives, Spinner, Badge), flow/ (legacy canvas),
-                     execution/, auth/, layout/, dashboard/ (legacy workflow list)
+                     execution/, auth/, layout/, dashboard/ (legacy workflow list, WorkflowDeprecatedBanner)
   store/             Zustand (auth, workflow, execution, theme)
   lib/               activityFilters (URL-held filter state), chartColors, format, agentAccess, outputFormat,
                      repairLink (Activity Logs link to a repaired reply's session), googlePicker, constants, utils,
@@ -94,7 +94,7 @@ memory.md            local-only agent memory file (gitignored)
 
 ## Frontend routes
 
-`/login`, `/dashboard`, `/logs`, `/agents`, `/playground`, `/keys`, `/keys/:keyId`, `/workflows`, `/workflows/:id/edit`, `/prompts`, `/structured-outputs`, `/files`, `/data-sources`, `/skills`, `/models`, `/tools`, `/connectors`. Root and a successful login go to `/dashboard`. `/executions` redirects to `/logs`; `/llms` redirects to `/models`.
+`/login`, `/dashboard`, `/logs`, `/agents`, `/playground`, `/keys`, `/keys/:keyId`, `/workflows` and `/workflows/:id/edit` (both deprecated and non-functional), `/prompts`, `/structured-outputs`, `/files`, `/data-sources`, `/skills`, `/models`, `/tools`, `/connectors`. Root and a successful login go to `/dashboard`. `/executions` redirects to `/logs`; `/llms` redirects to `/models`.
 
 ## API shape
 

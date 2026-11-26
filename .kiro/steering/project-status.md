@@ -16,7 +16,11 @@ The earlier Phase 3 design specs were voided by the owner. They are research rec
 
 ## Shipped
 
-Sessions, PostgreSQL-only, structured outputs, LLM profiles, prompt token counts, repo hygiene guards, workspaces, legacy workflows and engine, executions, auth/RBAC, tools, skills, seed script, connectors, file library (replaced the original Knowledge Base), data sources (Postgres, MySQL, MongoDB find-only), Docker sandbox, agents, Playground, API keys with public `/v1`, remote sandbox host (InstaBox daemon), S3-compatible object storage, Render deployment config (used by the earlier repository; this one is not deployed), and cloud file import (OneDrive OAuth per user, Google Picker) through one `import_document()` path.
+Sessions, PostgreSQL-only, structured outputs, LLM profiles, prompt token counts, repo hygiene guards, workspaces, legacy workflows and engine (deprecated, see below), executions, auth/RBAC, tools, skills, seed script, connectors, file library (replaced the original Knowledge Base), data sources (Postgres, MySQL, MongoDB find-only), Docker sandbox, agents, Playground, API keys with public `/v1`, remote sandbox host (InstaBox daemon), S3-compatible object storage, Render deployment config (used by the earlier repository; this one is not deployed), and cloud file import (OneDrive OAuth per user, Google Picker) through one `import_document()` path.
+
+## Workflows (deprecated, non-functional)
+
+The Workflows feature (`/workflows`, `/workflows/:id/edit`, the sidebar "Workflows" item) is deprecated and non-functional. The sidebar item carries a Deprecated badge, both pages show a warning banner, and the New Workflow and Run buttons are disabled. The code (pages, `components/dashboard`, `components/flow`, backend `engine/`) stays in place and is not renamed; the frontend only marks it. Do not build on it.
 
 ## Models page (provider connections)
 

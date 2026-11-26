@@ -6,7 +6,7 @@ inclusion: always
 
 Mokinjay is an **AI agent platform as a service**. Users build customized AI agents from a per-workspace resource library, then expose each agent as an API endpoint. External apps (chatbots, CRMs, dashboards) call that endpoint with an API key and get AI features without building an AI stack.
 
-**The agent is the product.** The resource library feeds agent construction. API exposure is the delivery mechanism. The Playground chat exists to test agents. The visual workflow canvas is **legacy**, kept working but not the product.
+**The agent is the product.** The resource library feeds agent construction. API exposure is the delivery mechanism. The Playground chat exists to test agents. The visual workflow canvas is **legacy, deprecated and non-functional**: it stays in the code and the UI is marked as such, with running and creating workflows disabled. It is not the product.
 
 Playground replies render as Markdown. Agents whose model has a context window of 200,000 tokens or more can also be asked for OpenUI (generated, interactive UI from a fixed component library) per message. The Playground starts each agent on OpenUI when its model is eligible and on Markdown otherwise; the user can switch per message. The 200,000 threshold is a product rule enforced on the server. An OpenUI reply with broken or missing parts is repaired locally first; if issues remain, the agent's model is asked once automatically for corrected parts (up to 3 attempts per reply, with a Retry button), and the correction is kept only if nothing that rendered before is lost. Repair runs cost tokens but are not counted as requests.
 
