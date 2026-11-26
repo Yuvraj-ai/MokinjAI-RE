@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentCapabilities } from '../api/agents'
-import { availableFormats, openUiUnavailableReason, reconcileFormat } from './outputFormat'
+import { availableFormats, openUiUnavailableReason, preferredFormat, reconcileFormat } from './outputFormat'
 
 const caps = (extra: Partial<AgentCapabilities>) => extra as AgentCapabilities
 
@@ -28,6 +28,15 @@ describe('reconcileFormat (model switching)', () => {
   it('stays on Markdown when returning to an eligible model', () => {
     const afterIneligible = reconcileFormat('openui', ['markdown'])
     expect(reconcileFormat(afterIneligible, [...both])).toBe('markdown')
+  })
+})
+
+describe('preferredFormat (default on agent load)', () => {
+  it('picks OpenUI when the model supports it', () => {
+    expect(preferredFormat(['markdown', 'openui'])).toBe('openui')
+  })
+  it('picks Markdown when OpenUI is unavailable', () => {
+    expect(preferredFormat(['markdown'])).toBe('markdown')
   })
 })
 

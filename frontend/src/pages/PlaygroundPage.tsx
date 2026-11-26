@@ -7,7 +7,7 @@ import {
   type AgentListItem,
   type OutputFormat,
 } from '../api/agents'
-import { availableFormats, DEFAULT_OUTPUT_FORMAT, reconcileFormat } from '../lib/outputFormat'
+import { availableFormats, DEFAULT_OUTPUT_FORMAT, preferredFormat, reconcileFormat } from '../lib/outputFormat'
 import { listWorkspaces } from '../api/workspaces'
 import { Spinner } from '../components/ui/Feedback'
 import {
@@ -84,13 +84,17 @@ export default function PlaygroundPage() {
   }, [workspaceId, agentId, refreshSessions])
 
   // Eligibility follows the agent's current model. Re-read on every agent
-  // switch; while loading (or on failure) only Markdown is offered.
+  // switch; while loading (or on failure) only Markdown is offered. Each
+  // agent starts on OpenUI when its model supports it; the toggle still
+  // switches to Markdown for the rest of the visit.
   useEffect(() => {
     if (!workspaceId || !agentId) return
     let cancelled = false
     getAgent(workspaceId, agentId)
       .then((agent) => {
-        if (!cancelled) setCapabilities(agent.capabilities)
+        if (cancelled) return
+        setCapabilities(agent.capabilities)
+        setOutputFormat(preferredFormat(availableFormats(agent.capabilities)))
       })
       .catch(() => {
         if (!cancelled) setCapabilities(null)
@@ -101,8 +105,7 @@ export default function PlaygroundPage() {
     }
   }, [workspaceId, agentId])
 
-  // A model without OpenUI resets the choice to Markdown for good, so going
-  // back to an eligible model does not silently re-enable OpenUI.
+  // A model without OpenUI falls back to Markdown.
   useEffect(() => {
     if (capabilities && !availableFormats(capabilities).includes(outputFormat)) {
       setOutputFormat(DEFAULT_OUTPUT_FORMAT)

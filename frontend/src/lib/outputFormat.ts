@@ -20,6 +20,11 @@ export function availableFormats(capabilities: AgentCapabilities | null | undefi
   return formats.includes(DEFAULT_OUTPUT_FORMAT) ? formats : [DEFAULT_OUTPUT_FORMAT, ...formats]
 }
 
+/** The format an agent starts on: OpenUI when its model supports it, else Markdown. */
+export function preferredFormat(available: OutputFormat[]): OutputFormat {
+  return available.includes('openui') ? 'openui' : DEFAULT_OUTPUT_FORMAT
+}
+
 /** Keep the user's choice when the new model supports it, else fall back to Markdown. */
 export function reconcileFormat(current: OutputFormat, available: OutputFormat[]): OutputFormat {
   return available.includes(current) ? current : DEFAULT_OUTPUT_FORMAT
