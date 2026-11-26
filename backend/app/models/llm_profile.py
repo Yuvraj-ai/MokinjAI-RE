@@ -1,6 +1,7 @@
 import uuid
 from datetime import datetime
 
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy import DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -35,6 +36,8 @@ class LlmProfile(Base):
     output_price_per_million: Mapped[float] = mapped_column(nullable=False)
     cache_price_per_million: Mapped[float] = mapped_column(nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False)
+    # {"limits"?: source, "prices"?: source, "default_window"?: true}; a missing key means the user owns that group.
+    metadata_sources: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

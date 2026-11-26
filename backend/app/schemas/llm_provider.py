@@ -6,6 +6,8 @@ from pydantic import BaseModel, Field
 from app.schemas.llm_profile import ProviderName
 
 ConnectionField = Literal["api_key", "base_url", "connection"]
+SourceName = Literal["openrouter", "google", "anthropic", "openai", "langchain"]
+SourceGroup = Literal["limits", "prices"]
 
 
 class ModelInput(BaseModel):
@@ -18,6 +20,8 @@ class ModelInput(BaseModel):
     input_price_per_million: float = Field(ge=0)
     output_price_per_million: float = Field(ge=0)
     cache_price_per_million: float = Field(ge=0)
+    sources: dict[SourceGroup, SourceName] = Field(default_factory=dict)
+    default_window: bool = False
 
 
 class ProviderTestRequest(BaseModel):
@@ -25,7 +29,7 @@ class ProviderTestRequest(BaseModel):
     provider: ProviderName
     api_key: str = ""
     base_url: str | None = None
-    models: list[ModelInput] = Field(min_length=1, max_length=50)
+    models: list[ModelInput] = Field(default_factory=list, max_length=500)
     save_anyway: bool = False
 
 
@@ -43,6 +47,8 @@ class ProviderModelResponse(BaseModel):
     status: str
     last_error: str | None
     usable: bool
+    sources: dict[SourceGroup, SourceName] = Field(default_factory=dict)
+    default_window: bool = False
 
 
 class ProviderResponse(BaseModel):
@@ -83,3 +89,9 @@ class ProviderTestResponse(BaseModel):
     connection: ConnectionResult
     models: list[ModelResult]
     provider: ProviderResponse | None = None
+    defaulted: list[str] = Field(default_factory=list)
+
+
+class ProviderSyncResponse(ProviderResponse):
+    added: int
+    retired: int

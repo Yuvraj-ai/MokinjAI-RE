@@ -39,7 +39,8 @@ def _model(model_id="m-one", **overrides):
 def _body(models=None, **overrides):
     payload = {
         "name": "My provider",
-        "provider": "openai",
+        "provider": "custom",
+        "base_url": "https://llm.example/v1",
         "api_key": "sk-plain-key",
         "models": models if models is not None else [_model("m-one"), _model("m-two")],
     }
@@ -109,7 +110,7 @@ async def test_all_pass_saves_verified_with_encrypted_key(
     assert conn.encrypted_api_key != b"sk-plain-key"
     assert decrypt_api_key(conn.encrypted_api_key) == "sk-plain-key"
     rows = (await db_session.execute(select(LlmProfile))).scalars().all()
-    assert {r.provider for r in rows} == {"openai"}
+    assert {r.provider for r in rows} == {"custom"}
     assert all(r.encrypted_api_key is None and r.base_url is None for r in rows)
 
 
@@ -164,9 +165,9 @@ async def test_save_anyway_stores_failed_models(
 @pytest.mark.parametrize(
     "provider,base_url,error,field",
     [
-        ("openai", None, "HTTP 401: nope", "api_key"),
+        ("custom", "https://x.example/v1", "HTTP 401: nope", "api_key"),
         ("custom", "https://x.example/v1", "Connection failed: refused", "base_url"),
-        ("openai", None, "Connection failed: refused", "connection"),
+        ("custom", "https://x.example/v1", "HTTP 502: bad gateway", "connection"),
     ],
 )
 async def test_inconclusive_check_with_every_model_auth_failure_is_a_connection_failure(
@@ -311,7 +312,7 @@ async def test_custom_without_base_url_is_rejected(
 ):
     _patch(monkeypatch, OK)
     response = await client.post(
-        _url(test_workspace, "/test"), json=_body(provider="custom"), headers=auth_headers
+        _url(test_workspace, "/test"), json=_body(provider="custom", base_url=None), headers=auth_headers
     )
     assert response.status_code == 400
 

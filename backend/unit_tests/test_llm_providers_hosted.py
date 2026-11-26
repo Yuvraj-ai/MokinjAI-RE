@@ -1,0 +1,373 @@
+"""Hosted providers (OpenAI, Anthropic, Gemini): discovery on test, sources, sync."""
+
+import pytest
+from cryptography.fernet import Fernet
+from sqlalchemy import select
+
+from app.config import get_settings
+from app.models.agent import Agent
+from app.models.llm_profile import LlmProfile
+from app.models.llm_provider import LlmProviderConnection
+from app.services.model_catalog import CatalogEntry
+from app.services.provider_models import ListedModel, ListResult
+
+
+@pytest.fixture
+def encryption_key():
+    settings = get_settings()
+    previous = getattr(settings, "LLM_ENCRYPTION_KEY", "")
+    settings.LLM_ENCRYPTION_KEY = Fernet.generate_key().decode()
+    yield settings.LLM_ENCRYPTION_KEY
+    settings.LLM_ENCRYPTION_KEY = previous
+
+
+def _url(workspace, suffix=""):
+    return f"/api/workspaces/{workspace.id}/llm-providers{suffix}"
+
+
+def _listed(model_id, **kw):
+    base = dict(display_name=None, context_window=None, max_output_tokens=None, chat=None)
+    base.update(kw)
+    return ListedModel(model_id=model_id, **base)
+
+
+def _entry(**kw):
+    base = dict(
+        name=None, context_window=None, max_output_tokens=None,
+        input_price=None, output_price=None, cache_read_price=None, text_output=True,
+    )
+    base.update(kw)
+    return CatalogEntry(**base)
+
+
+CATALOG = {
+    "anthropic/claude-a": _entry(
+        name="Claude A", context_window=1, input_price=3.0, output_price=15.0, cache_read_price=0.3
+    ),
+}
+LISTED = [
+    _listed("claude-a", display_name="Claude A", context_window=200000, max_output_tokens=64000),
+    _listed("claude-nolimit"),
+]
+
+
+def _patch(monkeypatch, listed=LISTED, catalog=CATALOG, result=None):
+    state = {"listed": list(listed), "catalog": catalog, "calls": 0}
+
+    async def fake_list(*, provider, api_key, transport=None):
+        state["calls"] += 1
+        if result is not None:
+            return result
+        return ListResult(True, models=list(state["listed"]))
+
+    async def fake_catalog(**_):
+        if isinstance(state["catalog"], Exception):
+            raise state["catalog"]
+        return state["catalog"]
+
+    async def no_probe(**_):
+        raise AssertionError("hosted providers must not run completion probes")
+
+    monkeypatch.setattr("app.routers.llm_providers.list_provider_models", fake_list)
+    monkeypatch.setattr("app.routers.llm_providers.load_openrouter", fake_catalog)
+    monkeypatch.setattr("app.routers.llm_providers.check_connection", no_probe)
+    monkeypatch.setattr("app.routers.llm_providers.probe_models", no_probe)
+    return state
+
+
+def _body(**overrides):
+    payload = {"name": "Anthropic", "provider": "anthropic", "api_key": "sk-ant-key"}
+    payload.update(overrides)
+    return payload
+
+
+async def _create(client, headers, workspace):
+    response = await client.post(_url(workspace, "/test"), json=_body(), headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _as_input(model, **changes):
+    data = {
+        "id": model["id"],
+        "model_id": model["model_id"],
+        "name": model["name"],
+        "context_window": model["context_window"],
+        "compaction_at_tokens": model["compaction_at_tokens"],
+        "max_output_tokens": model["max_output_tokens"],
+        "input_price_per_million": model["input_price_per_million"],
+        "output_price_per_million": model["output_price_per_million"],
+        "cache_price_per_million": model["cache_price_per_million"],
+        "sources": model["sources"],
+        "default_window": model["default_window"],
+    }
+    data.update(changes)
+    return data
+
+
+@pytest.mark.asyncio
+async def test_create_saves_every_discovered_model_without_probes(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    _patch(monkeypatch)
+    body = await _create(client, auth_headers, test_workspace)
+    assert body["saved"] is True
+    assert body["connection"]["ok"] is True
+    models = {m["model_id"]: m for m in body["provider"]["models"]}
+    assert set(models) == {"claude-a", "claude-nolimit"}
+    assert {m["status"] for m in models.values()} == {"verified"}
+    a = models["claude-a"]
+    assert a["context_window"] == 200000 and a["max_output_tokens"] == 64000
+    assert a["input_price_per_million"] == 3.0 and a["cache_price_per_million"] == 0.3
+    assert a["sources"] == {"limits": "anthropic", "prices": "openrouter"}
+    assert a["default_window"] is False
+    assert [m["model_id"] for m in body["models"]] == [m["model_id"] for m in body["provider"]["models"]]
+    assert "sk-ant-key" not in str(body)
+    conn = (await db_session.execute(select(LlmProviderConnection))).scalar_one()
+    assert conn.status == "verified" and conn.base_url is None
+
+
+@pytest.mark.asyncio
+async def test_model_without_a_window_gets_the_default_and_is_reported(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    _patch(monkeypatch)
+    body = await _create(client, auth_headers, test_workspace)
+    models = {m["model_id"]: m for m in body["provider"]["models"]}
+    nolimit = models["claude-nolimit"]
+    assert nolimit["context_window"] == 120_000
+    assert nolimit["compaction_at_tokens"] == 96_000
+    assert nolimit["default_window"] is True
+    assert nolimit["sources"] == {}
+    assert body["defaulted"] == ["claude-nolimit"]
+
+
+@pytest.mark.asyncio
+async def test_openrouter_failure_does_not_block_the_save(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    _patch(monkeypatch, catalog=RuntimeError("boom"))
+    body = await _create(client, auth_headers, test_workspace)
+    assert body["saved"] is True
+    a = {m["model_id"]: m for m in body["provider"]["models"]}["claude-a"]
+    assert a["input_price_per_million"] == 0.0
+    assert a["sources"] == {"limits": "anthropic"}
+
+
+@pytest.mark.asyncio
+async def test_failed_listing_saves_nothing(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    _patch(monkeypatch, result=ListResult(False, "api_key", "The API key was rejected (HTTP 401)"))
+    response = await client.post(_url(test_workspace, "/test"), json=_body(), headers=auth_headers)
+    body = response.json()
+    assert body["saved"] is False
+    assert body["connection"] == {
+        "ok": False, "field": "api_key", "error": "The API key was rejected (HTTP 401)",
+    }
+    assert body["provider"] is None
+    assert (await db_session.execute(select(LlmProviderConnection))).first() is None
+    assert (await db_session.execute(select(LlmProfile))).first() is None
+
+
+@pytest.mark.asyncio
+async def test_update_keeps_user_values_and_sources_and_retires_unlisted(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    state = _patch(monkeypatch)
+    created = await _create(client, auth_headers, test_workspace)
+    provider = created["provider"]
+    a, nolimit = sorted(provider["models"], key=lambda m: m["model_id"])
+    state["listed"] = [_listed("claude-a", context_window=999)]  # claude-nolimit dropped
+
+    edited = _as_input(a, name="My Claude", input_price_per_million=9.0, sources={"limits": "anthropic"})
+    kept = _as_input(nolimit)
+    response = await client.post(
+        _url(test_workspace, f"/{provider['id']}/test"),
+        json=_body(api_key="", models=[edited, kept]),
+        headers=auth_headers,
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["saved"] is True
+    models = {m["model_id"]: m for m in body["provider"]["models"]}
+    assert models["claude-a"]["name"] == "My Claude"
+    assert models["claude-a"]["input_price_per_million"] == 9.0
+    assert models["claude-a"]["context_window"] == 200000  # the user's value, not the new list's
+    assert models["claude-a"]["sources"] == {"limits": "anthropic"}
+    assert models["claude-a"]["status"] == "verified"
+    assert models["claude-nolimit"]["status"] == "retired"
+    assert models["claude-nolimit"]["usable"] is False
+    assert models["claude-nolimit"]["default_window"] is True
+    assert body["defaulted"] == ["claude-nolimit"]
+    assert (await db_session.execute(select(LlmProfile))).scalars().all().__len__() == 2
+
+
+@pytest.mark.asyncio
+async def test_update_never_deletes_a_model_missing_from_the_provider_list(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    state = _patch(monkeypatch)
+    provider = (await _create(client, auth_headers, test_workspace))["provider"]
+    state["listed"] = []
+    models = [_as_input(m) for m in provider["models"]]
+    response = await client.post(
+        _url(test_workspace, f"/{provider['id']}/test"),
+        json=_body(api_key="", models=models),
+        headers=auth_headers,
+    )
+    assert {m["status"] for m in response.json()["provider"]["models"]} == {"retired"}
+    assert len((await db_session.execute(select(LlmProfile))).scalars().all()) == 2
+
+
+@pytest.mark.asyncio
+async def test_invalid_source_name_is_422(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    _patch(monkeypatch)
+    provider = (await _create(client, auth_headers, test_workspace))["provider"]
+    bad = _as_input(provider["models"][0], sources={"limits": "my-own-guess"})
+    response = await client.post(
+        _url(test_workspace, f"/{provider['id']}/test"),
+        json=_body(api_key="", models=[bad]),
+        headers=auth_headers,
+    )
+    assert response.status_code == 422
+    bad_group = _as_input(provider["models"][0], sources={"names": "openrouter"})
+    response = await client.post(
+        _url(test_workspace, f"/{provider['id']}/test"),
+        json=_body(api_key="", models=[bad_group]),
+        headers=auth_headers,
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_custom_with_no_models_is_400(client, auth_headers, test_workspace, encryption_key):
+    response = await client.post(
+        _url(test_workspace, "/test"),
+        json={"name": "C", "provider": "custom", "base_url": "https://x.example/v1", "api_key": "k"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Add at least one model"
+
+
+@pytest.mark.asyncio
+async def test_sync_adds_refreshes_retires_and_leaves_edited_groups(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    state = _patch(monkeypatch)
+    provider = (await _create(client, auth_headers, test_workspace))["provider"]
+    a, nolimit = sorted(provider["models"], key=lambda m: m["model_id"])
+
+    # The user edits claude-a's prices (drops the prices source) and keeps the limits source.
+    row = (
+        await db_session.execute(select(LlmProfile).where(LlmProfile.id == a["id"]))
+    ).scalar_one()
+    row.input_price_per_million = 9.0
+    row.metadata_sources = {"limits": "anthropic"}
+    await db_session.commit()
+
+    state["listed"] = [
+        _listed("claude-a", display_name="Claude A", context_window=300000, max_output_tokens=70000),
+        _listed("claude-new", context_window=50000),
+    ]
+    response = await client.post(_url(test_workspace, f"/{provider['id']}/sync"), headers=auth_headers)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["added"], body["retired"]) == (1, 1)
+    models = {m["model_id"]: m for m in body["models"]}
+    assert models["claude-a"]["context_window"] == 300000
+    assert models["claude-a"]["max_output_tokens"] == 70000
+    assert models["claude-a"]["input_price_per_million"] == 9.0  # edited group untouched
+    assert models["claude-a"]["sources"] == {"limits": "anthropic"}
+    assert models["claude-new"]["status"] == "verified"
+    assert models["claude-new"]["context_window"] == 50000
+    assert models["claude-nolimit"]["status"] == "retired"
+    assert len((await db_session.execute(select(LlmProfile))).scalars().all()) == 3
+
+    # Listed again: back to verified; never deleted in between.
+    state["listed"] = [_listed("claude-nolimit"), _listed("claude-a", context_window=300000)]
+    again = (await client.post(_url(test_workspace, f"/{provider['id']}/sync"), headers=auth_headers)).json()
+    again_models = {m["model_id"]: m for m in again["models"]}
+    assert again_models["claude-nolimit"]["status"] == "verified"
+    assert again_models["claude-new"]["status"] == "retired"
+    assert (again["added"], again["retired"]) == (0, 1)
+
+
+@pytest.mark.asyncio
+async def test_sync_replaces_a_default_window_when_a_real_one_appears(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    state = _patch(monkeypatch)
+    provider = (await _create(client, auth_headers, test_workspace))["provider"]
+    state["listed"] = [_listed("claude-nolimit", context_window=400000), _listed("claude-a")]
+    body = (await client.post(_url(test_workspace, f"/{provider['id']}/sync"), headers=auth_headers)).json()
+    nolimit = {m["model_id"]: m for m in body["models"]}["claude-nolimit"]
+    assert nolimit["context_window"] == 400000
+    assert nolimit["default_window"] is False
+    assert nolimit["sources"] == {"limits": "anthropic"}
+
+
+@pytest.mark.asyncio
+async def test_sync_on_custom_is_400(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    async def ok_check(**_):
+        from app.services.llm_probe import ConnectionCheck
+        return ConnectionCheck("ok")
+
+    async def ok_probe(**kw):
+        from app.services.llm_probe import ModelProbe
+        return [ModelProbe(m, True, None, False) for m in kw["model_ids"]]
+
+    monkeypatch.setattr("app.routers.llm_providers.check_connection", ok_check)
+    monkeypatch.setattr("app.routers.llm_providers.probe_models", ok_probe)
+    model = {
+        "model_id": "m", "name": "m", "context_window": 1000,
+        "input_price_per_million": 0, "output_price_per_million": 0, "cache_price_per_million": 0,
+    }
+    created = await client.post(
+        _url(test_workspace, "/test"),
+        json={"name": "C", "provider": "custom", "base_url": "https://x.example/v1",
+              "api_key": "k", "models": [model]},
+        headers=auth_headers,
+    )
+    pid = created.json()["provider"]["id"]
+    response = await client.post(_url(test_workspace, f"/{pid}/sync"), headers=auth_headers)
+    assert response.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_sync_requires_editor(
+    client, auth_headers, viewer_headers, test_workspace, encryption_key, monkeypatch
+):
+    _patch(monkeypatch)
+    provider = (await _create(client, auth_headers, test_workspace))["provider"]
+    response = await client.post(_url(test_workspace, f"/{provider['id']}/sync"), headers=viewer_headers)
+    assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_retired_model_is_not_offered_and_agents_get_an_issue(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    state = _patch(monkeypatch)
+    provider = (await _create(client, auth_headers, test_workspace))["provider"]
+    a = {m["model_id"]: m for m in provider["models"]}["claude-a"]
+    agent = Agent(workspace_id=test_workspace.id, name="Helper", llm_profile_id=a["id"], system_prompt="Hi")
+    db_session.add(agent)
+    await db_session.commit()
+
+    state["listed"] = [_listed("claude-nolimit")]
+    await client.post(_url(test_workspace, f"/{provider['id']}/sync"), headers=auth_headers)
+
+    options = await client.get(
+        f"/api/workspaces/{test_workspace.id}/agents/options", headers=auth_headers
+    )
+    assert a["id"] not in {o["id"] for o in options.json()["llm_profiles"]}
+    fetched = await client.get(
+        f"/api/workspaces/{test_workspace.id}/agents/{agent.id}", headers=auth_headers
+    )
+    assert "The selected model is retired." in fetched.json()["issues"]

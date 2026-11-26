@@ -22,14 +22,21 @@ from app.schemas.llm_provider import (
     ProviderListResponse,
     ProviderModelResponse,
     ProviderResponse,
+    ProviderSyncResponse,
     ProviderTestRequest,
     ProviderTestResponse,
 )
+from app.services.model_catalog import load_openrouter
+from app.services.model_discovery import DEFAULT_CONTEXT_WINDOW, DiscoveredModel, discover
+from app.services.provider_models import ListResult, list_provider_models
 from app.services.llm_probe import ConnectionCheck, ModelProbe, check_connection, probe_models
-from app.services.model_profiles import default_compaction_tokens
+from app.services.model_profiles import default_compaction_tokens, lookup_max_input_tokens
 from app.utils.errors import BadRequestException, ConflictException, NotFoundException
 
 router = APIRouter()
+
+HOSTED = ("openai", "anthropic", "gemini")
+_GROUPS = ("limits", "prices")
 
 
 def _model_response(model: LlmProfile) -> ProviderModelResponse:
@@ -47,6 +54,8 @@ def _model_response(model: LlmProfile) -> ProviderModelResponse:
         status=model.status,
         last_error=model.last_error,
         usable=model.status == "verified",
+        sources={k: v for k, v in (model.metadata_sources or {}).items() if k in _GROUPS},
+        default_window=bool((model.metadata_sources or {}).get("default_window")),
     )
 
 
@@ -142,6 +151,9 @@ async def _run_test(
         raise BadRequestException("Custom providers require a base URL")
     if existing is not None and request.provider != existing.provider:
         raise BadRequestException("The provider cannot be changed")
+    hosted = request.provider in HOSTED
+    if not hosted and not request.models:
+        raise BadRequestException("Add at least one model")
 
     submitted_row_ids = [m.id for m in request.models if m.id]
     if len(submitted_row_ids) != len(set(submitted_row_ids)):
@@ -153,7 +165,15 @@ async def _run_test(
         if m.model_id in seen:
             raise BadRequestException(f"Model {m.model_id} is listed twice")
         seen.add(m.model_id)
-        window = _resolve_window(request.provider, m.model_id, m.context_window)
+        if hosted:
+            # The user's value stands; LangChain only fills a blank.
+            window = (
+                m.context_window
+                or lookup_max_input_tokens(request.provider, m.model_id)
+                or DEFAULT_CONTEXT_WINDOW
+            )
+        else:
+            window = _resolve_window(request.provider, m.model_id, m.context_window)
         compaction = m.compaction_at_tokens or default_compaction_tokens(window)
         if compaction > window:
             raise BadRequestException("Compaction threshold cannot exceed the context window")
@@ -187,6 +207,11 @@ async def _run_test(
                 for mid, names in used.items()
             )
             raise ConflictException(f"Cannot remove models that agents use: {detail}")
+
+    if hosted:
+        return await _run_hosted(
+            db, workspace_id, request, existing, existing_models, resolved, api_key
+        )
 
     # Probes run before any write; the session holds no write transaction yet.
     check: ConnectionCheck = await check_connection(
@@ -283,6 +308,130 @@ async def _run_test(
     )
 
 
+def _sources_blob(sources: dict[str, str], default_window: bool) -> dict | None:
+    blob: dict = dict(sources)
+    if default_window:
+        blob["default_window"] = True
+    return blob or None
+
+
+async def _discover_models(provider: str, api_key: str) -> tuple[ListResult, list[DiscoveredModel]]:
+    listed = await list_provider_models(provider=provider, api_key=api_key)
+    if not listed.ok:
+        return listed, []
+    try:
+        catalog = await load_openrouter()
+    except Exception:  # noqa: BLE001 - the catalogue never blocks a save
+        catalog = {}
+    return listed, discover(provider, listed.models, catalog)
+
+
+def _apply_discovered(row: LlmProfile, found: DiscoveredModel) -> None:
+    row.name = found.name
+    row.context_window = found.context_window
+    row.compaction_at_tokens = default_compaction_tokens(found.context_window)
+    row.max_output_tokens = found.max_output_tokens
+    row.input_price_per_million = found.input_price or 0.0
+    row.output_price_per_million = found.output_price or 0.0
+    row.cache_price_per_million = found.cache_read_price or 0.0
+    row.metadata_sources = _sources_blob(found.sources, found.default_window)
+
+
+async def _run_hosted(
+    db: AsyncSession,
+    workspace_id: str,
+    request: ProviderTestRequest,
+    existing: LlmProviderConnection | None,
+    existing_models: dict[str, LlmProfile],
+    resolved: list[tuple[int, int]],
+    api_key: str,
+) -> ProviderTestResponse:
+    """OpenAI, Anthropic and Gemini: the key's model list replaces completion probes."""
+    listed, found = await _discover_models(request.provider, api_key)
+    if not listed.ok:
+        return _not_saved(
+            ConnectionResult(ok=False, field=listed.field or "connection", error=listed.error),
+            request,
+            reason="Not saved because the connection failed",
+        )
+    listed_ids = {m.model_id for m in listed.models}
+
+    conn = existing or LlmProviderConnection(workspace_id=workspace_id)
+    conn.name = request.name
+    conn.provider = request.provider
+    conn.base_url = None
+    conn.encrypted_api_key = encrypt_api_key(api_key)
+    conn.status = "verified"
+    conn.last_error = None
+    db.add(conn)
+
+    defaulted: list[str] = []
+    if existing is None:
+        for d in found:
+            row = LlmProfile(workspace_id=workspace_id)
+            row.connection = conn
+            row.provider = request.provider
+            row.model_id = d.model_id
+            row.status = "verified"
+            row.last_error = None
+            _apply_discovered(row, d)
+            db.add(row)
+            if d.default_window:
+                defaulted.append(d.model_id)
+    else:
+        submitted_ids = {m.id for m in request.models if m.id}
+        for mid, model in existing_models.items():
+            if mid not in submitted_ids:
+                await db.delete(model)
+        if existing_models:
+            await db.flush()
+        for m, (window, compaction) in zip(request.models, resolved):
+            row = existing_models.get(m.id) if m.id else None
+            if row is None:
+                row = LlmProfile(workspace_id=workspace_id)
+                row.connection = conn
+            row.name = m.name
+            row.provider = request.provider
+            row.model_id = m.model_id
+            row.base_url = None
+            row.encrypted_api_key = None
+            row.context_window = window
+            row.compaction_at_tokens = compaction
+            row.max_output_tokens = m.max_output_tokens
+            row.input_price_per_million = m.input_price_per_million
+            row.output_price_per_million = m.output_price_per_million
+            row.cache_price_per_million = m.cache_price_per_million
+            row.metadata_sources = _sources_blob(dict(m.sources), m.default_window)
+            if m.model_id in listed_ids:
+                row.status, row.last_error = "verified", None
+            else:
+                row.status, row.last_error = "retired", "The provider no longer lists this model"
+            db.add(row)
+            if m.default_window:
+                defaulted.append(m.model_id)
+
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise ConflictException("Two models in this connection have the same model ID") from None
+    saved = await _load_connection(db, workspace_id, conn.id)
+    logger.info(f"LLM provider {saved.id} saved with {len(saved.models)} models")
+    response = _to_response(saved)
+    return ProviderTestResponse(
+        saved=True,
+        connection=ConnectionResult(ok=True),
+        models=[
+            ModelResult(
+                index=i, id=m.id, model_id=m.model_id, ok=m.status == "verified", error=m.last_error
+            )
+            for i, m in enumerate(response.models)
+        ],
+        provider=response,
+        defaulted=defaulted,
+    )
+
+
 @router.get("", response_model=ProviderListResponse)
 async def list_providers(
     workspace_id: str,
@@ -331,6 +480,92 @@ async def test_existing_provider(
     existing = await _load_connection(db, workspace_id, provider_id)
     logger.info(f"Retesting LLM provider {provider_id} for user {current_user.id}")
     return await _run_test(db, workspace_id, request, existing)
+
+
+def _refresh_row(row: LlmProfile, d: DiscoveredModel) -> None:
+    """Refresh only the groups whose stored source is set; a missing key means the user owns it."""
+    stored = dict(row.metadata_sources or {})
+    changed = False
+    if "limits" in stored or (stored.get("default_window") and not d.default_window):
+        if not d.default_window:
+            old_default = default_compaction_tokens(row.context_window)
+            row.context_window = d.context_window
+            row.compaction_at_tokens = (
+                default_compaction_tokens(d.context_window)
+                if row.compaction_at_tokens == old_default
+                else min(row.compaction_at_tokens, d.context_window)
+            )
+            row.max_output_tokens = d.max_output_tokens
+            stored.pop("default_window", None)
+            if "limits" in d.sources:
+                stored["limits"] = d.sources["limits"]
+            changed = True
+        elif "limits" in d.sources:
+            row.max_output_tokens = d.max_output_tokens
+            stored["limits"] = d.sources["limits"]
+            changed = True
+    if "prices" in stored and "prices" in d.sources:
+        row.input_price_per_million = d.input_price or 0.0
+        row.output_price_per_million = d.output_price or 0.0
+        row.cache_price_per_million = d.cache_read_price or 0.0
+        stored["prices"] = d.sources["prices"]
+        changed = True
+    if changed:
+        row.metadata_sources = stored or None
+
+
+@router.post("/{provider_id}/sync", response_model=ProviderSyncResponse)
+async def sync_provider(
+    workspace_id: str,
+    provider_id: str,
+    current_user: User = Depends(get_current_user),
+    _member: WorkspaceMember = Depends(require_workspace_role("editor")),
+    db: AsyncSession = Depends(get_db),
+):
+    conn = await _load_connection(db, workspace_id, provider_id)
+    if conn.provider not in HOSTED:
+        raise BadRequestException("Only OpenAI, Anthropic and Gemini connections can be synced")
+    try:
+        api_key = decrypt_api_key(conn.encrypted_api_key)
+    except (InvalidToken, ValueError, TypeError):
+        raise BadRequestException("The stored API key cannot be read; enter the key again") from None
+    listed, found = await _discover_models(conn.provider, api_key)
+    if not listed.ok:
+        raise BadRequestException(listed.error or "Could not list the provider's models")
+
+    listed_ids = {m.model_id for m in listed.models}
+    found_by_id = {d.model_id: d for d in found}
+    existing = {m.model_id: m for m in conn.models}
+    added = retired = 0
+    for model_id, row in existing.items():
+        if model_id not in listed_ids:
+            if row.status != "retired":
+                retired += 1
+            row.status, row.last_error = "retired", "The provider no longer lists this model"
+            continue
+        row.status, row.last_error = "verified", None
+        if model_id in found_by_id:
+            _refresh_row(row, found_by_id[model_id])
+    for d in found:
+        if d.model_id in existing:
+            continue
+        row = LlmProfile(workspace_id=workspace_id)
+        row.connection = conn
+        row.provider = conn.provider
+        row.model_id = d.model_id
+        row.status = "verified"
+        _apply_discovered(row, d)
+        db.add(row)
+        added += 1
+    conn.status, conn.last_error = "verified", None
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise ConflictException("Two models in this connection have the same model ID") from None
+    saved = await _load_connection(db, workspace_id, provider_id)
+    logger.info(f"LLM provider {provider_id} synced by {current_user.id}: {added} added, {retired} retired")
+    return ProviderSyncResponse(**_to_response(saved).model_dump(), added=added, retired=retired)
 
 
 @router.delete("/{provider_id}", status_code=204)
