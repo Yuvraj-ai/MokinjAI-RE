@@ -10,6 +10,7 @@ import { useWorkflowStore } from '../store/workflowStore'
 import { useExecutionStore } from '../store/executionStore'
 import { getWorkflow } from '../api/workflows'
 import { listWorkspaces } from '../api/workspaces'
+import WorkflowDeprecatedBanner from '../components/dashboard/WorkflowDeprecatedBanner'
 import { Spinner } from '../components/ui/Feedback'
 
 export default function WorkflowEditorPage() {
@@ -68,6 +69,7 @@ export default function WorkflowEditorPage() {
   return (
     <ReactFlowProvider>
       <div className="flex flex-col h-full bg-canvas">
+        <WorkflowDeprecatedBanner className="m-3 mb-0" />
         {workspaceId && workflowId && (
           <CanvasToolbar workspaceId={workspaceId} workflowId={workflowId} />
         )}

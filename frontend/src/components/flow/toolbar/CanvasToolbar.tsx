@@ -13,6 +13,9 @@ interface CanvasToolbarProps {
   workflowId: string;
 }
 
+// Workflows are deprecated and non-functional: running is disabled.
+const WORKFLOW_RUN_DISABLED = true;
+
 const CanvasToolbar: React.FC<CanvasToolbarProps> = ({ workspaceId, workflowId }) => {
   const { zoomIn, zoomOut, fitView } = useReactFlow();
   const nodes = useWorkflowStore((s) => s.nodes);
@@ -67,6 +70,7 @@ const CanvasToolbar: React.FC<CanvasToolbarProps> = ({ workspaceId, workflowId }
   }, [workspaceId, workflowId, nodes, edges, markClean, workflowName]);
 
   const handleRun = useCallback(async () => {
+    if (WORKFLOW_RUN_DISABLED) return;
     clearNodeStatuses();
     setRunning(true);
     try {
@@ -109,10 +113,11 @@ const CanvasToolbar: React.FC<CanvasToolbarProps> = ({ workspaceId, workflowId }
         </button>
         <button
           onClick={handleRun}
-          disabled={isRunning}
+          disabled={isRunning || WORKFLOW_RUN_DISABLED}
+          title={WORKFLOW_RUN_DISABLED ? 'Workflows are deprecated; running is disabled' : undefined}
           className={cn(
             btnClass,
-            isRunning
+            isRunning || WORKFLOW_RUN_DISABLED
               ? 'text-ink-muted bg-surface-muted cursor-not-allowed'
               : 'border border-line bg-surface text-ink hover:bg-surface-muted',
           )}

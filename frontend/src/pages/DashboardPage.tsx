@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { listWorkspaces, createWorkspace } from '../api/workspaces'
 import { createWorkflow } from '../api/workflows'
+import WorkflowDeprecatedBanner from '../components/dashboard/WorkflowDeprecatedBanner'
+import Badge from '../components/ui/Badge'
 import WorkflowList from '../components/dashboard/WorkflowList'
 import Button from '../components/ui/Button'
 import { Spinner } from '../components/ui/Feedback'
@@ -64,16 +66,19 @@ export default function DashboardPage() {
         <div>
           <h1 className="text-2xl font-semibold text-ink tracking-tight leading-tight">
             Workflows
+            <Badge tone="warning" size="sm" className="ml-3 align-middle">Deprecated</Badge>
           </h1>
           <p className="text-ink-muted mt-1 text-sm max-w-md">
-            Build and manage your AI agent workflows and pipelines.
+            Legacy workflow canvas, kept for reference only.
           </p>
         </div>
-        <Button onClick={handleCreateWorkflow} loading={creating}>
+        <Button onClick={handleCreateWorkflow} loading={creating} disabled title="Workflows are deprecated">
           <Plus className="w-4 h-4" aria-hidden />
           New Workflow
         </Button>
       </div>
+
+      <WorkflowDeprecatedBanner className="mb-8" />
 
       {workspaceId && (
         <div className="animate-fade-in-up stagger-2" data-od-id="workflows-grid">
