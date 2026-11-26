@@ -12,6 +12,8 @@ from app.services.provider_models import ListedModel
 
 DEFAULT_CONTEXT_WINDOW = 120_000
 
+_NON_CHAT_WORDS = ("embedding", "moderation", "tts", "whisper", "dall-e", "transcribe")
+
 _LIMITS_SOURCE = {"anthropic": "anthropic", "gemini": "google"}
 
 
@@ -32,7 +34,13 @@ def _is_chat(provider: str, listed: ListedModel, router: CatalogEntry | None, ca
     if provider == "gemini":
         return listed.chat is True
     if provider == "openai":
-        return bool((router and router.text_output) or (card and card.text_output))
+        lowered = listed.model_id.lower()
+        if any(word in lowered for word in _NON_CHAT_WORDS):
+            return False
+        # OpenRouter decides when it knows the model; the LangChain card is the fallback.
+        if router is not None:
+            return bool(router.text_output)
+        return bool(card and card.text_output)
     return True
 
 

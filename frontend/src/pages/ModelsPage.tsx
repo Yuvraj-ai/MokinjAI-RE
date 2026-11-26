@@ -134,6 +134,7 @@ export default function ModelsPage() {
           workspaceId={workspaceId}
           provider={form.provider}
           onClose={() => setForm(null)}
+          onSynced={() => void refresh(workspaceId)}
           onSaved={() => {
             setForm(null)
             void refresh(workspaceId)

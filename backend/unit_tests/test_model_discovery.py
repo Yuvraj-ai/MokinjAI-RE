@@ -103,3 +103,33 @@ def test_duplicate_listed_ids_keep_the_first():
     listed = [_listed("m", context_window=100), _listed("m", context_window=200)]
     found = discover("anthropic", listed, {})
     assert [(d.model_id, d.context_window) for d in found] == [("m", 100)]
+
+
+def test_openai_openrouter_text_output_false_beats_langchain_card(monkeypatch):
+    import app.services.model_discovery as md
+
+    monkeypatch.setattr(md, "langchain_card", lambda p, m: _entry(context_window=1000, text_output=True))
+    catalog = {"openai/odd-one": _entry(context_window=1000, text_output=False)}
+    assert discover("openai", [_listed("odd-one")], catalog) == []
+
+
+def test_openai_langchain_card_used_when_openrouter_has_no_entry(monkeypatch):
+    import app.services.model_discovery as md
+
+    monkeypatch.setattr(md, "langchain_card", lambda p, m: _entry(context_window=1000, text_output=True))
+    assert [m.model_id for m in discover("openai", [_listed("odd-two")], {})] == ["odd-two"]
+
+
+def test_openai_embedding_and_other_non_chat_ids_are_always_dropped(monkeypatch):
+    import app.services.model_discovery as md
+
+    monkeypatch.setattr(md, "langchain_card", lambda p, m: _entry(context_window=1000, text_output=True))
+    ids = ["text-embedding-3-small", "omni-moderation-latest", "gpt-4o-mini-TTS", "whisper-1", "dall-e-3", "gpt-4o-transcribe"]
+    catalog = {f"openai/{i}": _entry(context_window=1000, text_output=True) for i in ids}
+    assert discover("openai", [_listed(i) for i in ids], catalog) == []
+    assert discover("openai", [_listed("text-embedding-3-small")], {}) == []
+
+
+def test_openai_normal_gpt_id_is_kept():
+    catalog = {"openai/gpt-4o": _entry(context_window=128000, text_output=True)}
+    assert [m.model_id for m in discover("openai", [_listed("gpt-4o")], catalog)] == ["gpt-4o"]

@@ -193,6 +193,83 @@ describe('ProviderForm', () => {
     expect(screen.getByLabelText('Expand GPT Y')).toBeTruthy()
   })
 
+  const syncedResult = () => ({
+    ...hostedProvider,
+    models: [{ ...hostedProvider.models[0], id: 'm2', model_id: 'gpt-y', name: 'GPT Y' }],
+    added: 1,
+    retired: 0,
+  })
+
+  function editRow() {
+    fireEvent.click(screen.getByLabelText('Expand GPT X'))
+    fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Renamed' } })
+  }
+
+  it('Sync asks for confirmation when rows have unsaved edits and cancel does nothing', async () => {
+    api.syncProvider.mockResolvedValue(syncedResult())
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    render(<ProviderForm workspaceId="w" provider={hostedProvider} onClose={() => {}} onSaved={() => {}} />)
+    editRow()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Sync models' }))
+    })
+    expect(confirm).toHaveBeenCalledWith(
+      'Syncing replaces the model list with the provider’s. Your unsaved changes to models will be lost. Sync anyway?'
+    )
+    expect(api.syncProvider).not.toHaveBeenCalled()
+    expect((screen.getByLabelText('Display name') as HTMLInputElement).value).toBe('Renamed')
+    confirm.mockRestore()
+  })
+
+  it('Sync does not ask when rows are untouched', async () => {
+    api.syncProvider.mockResolvedValue(syncedResult())
+    const confirm = vi.spyOn(window, 'confirm')
+    render(<ProviderForm workspaceId="w" provider={hostedProvider} onClose={() => {}} onSaved={() => {}} />)
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Sync models' }))
+    })
+    expect(confirm).not.toHaveBeenCalled()
+    expect(api.syncProvider).toHaveBeenCalled()
+    confirm.mockRestore()
+  })
+
+  it('confirmed Sync replaces rows, refreshes the page list and clears test chips', async () => {
+    api.syncProvider.mockResolvedValue(syncedResult())
+    api.testProvider.mockResolvedValue({
+      ...partial,
+      models: [{ index: 0, id: 'm1', model_id: 'gpt-x', ok: false, error: 'boom-error' }],
+    })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const onSynced = vi.fn()
+    render(
+      <ProviderForm workspaceId="w" provider={hostedProvider} onClose={() => {}} onSaved={() => {}} onSynced={onSynced} />
+    )
+    editRow()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Test connection/ }))
+    })
+    expect(screen.getByText('1 of 1 models available'.replace('1 of 1', '0 of 1'))).toBeTruthy()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Sync models' }))
+    })
+    expect(api.syncProvider).toHaveBeenCalledOnce()
+    expect(onSynced).toHaveBeenCalledOnce()
+    expect(screen.getByLabelText('Expand GPT Y')).toBeTruthy()
+    expect(screen.queryByText('0 of 1 models available')).toBeNull()
+    confirm.mockRestore()
+  })
+
+  it('keeps the header and footer fixed and scrolls only the body', () => {
+    render(<ProviderForm workspaceId="w" provider={null} onClose={() => {}} onSaved={() => {}} />)
+    const dialog = screen.getByRole('dialog')
+    expect(dialog.className).toContain('flex-col')
+    expect(dialog.className).toContain('max-h-[90vh]')
+    const body = screen.getByTestId('provider-form-body')
+    expect(body.className).toContain('min-h-0')
+    expect(body.className).toContain('flex-1')
+    expect(body.className).toContain('overflow-y-auto')
+  })
+
   it('hosted edit omits models when no row changed', async () => {
     api.testProvider.mockResolvedValue({ ...partial, saved: true, models: [], provider: hostedProvider, defaulted: [] })
     render(<ProviderForm workspaceId="w" provider={hostedProvider} onClose={() => {}} onSaved={() => {}} />)

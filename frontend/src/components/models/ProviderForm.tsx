@@ -20,6 +20,9 @@ const PROVIDERS: { value: LlmProvider; label: string }[] = [
 const ALL_FAILED_CONFIRM =
   'No model is usable yet. Save anyway and come back to update this connection later?'
 
+const SYNC_CONFIRM =
+  'Syncing replaces the model list with the provider’s. Your unsaved changes to models will be lost. Sync anyway?'
+
 let keyCounter = 0
 function emptyModel(): ModelDraft {
   keyCounter += 1
@@ -64,9 +67,11 @@ interface ProviderFormProps {
   provider: Provider | null
   onClose: () => void
   onSaved: () => void
+  /** Called after a successful Sync so the page list behind the dialog refreshes. */
+  onSynced?: () => void
 }
 
-export default function ProviderForm({ workspaceId, provider, onClose, onSaved }: ProviderFormProps) {
+export default function ProviderForm({ workspaceId, provider, onClose, onSaved, onSynced }: ProviderFormProps) {
   const editing = provider !== null
   const [name, setName] = useState(provider?.name ?? '')
   const [kind, setKind] = useState<LlmProvider>(provider?.provider ?? 'openai')
@@ -179,12 +184,16 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved }
 
   async function syncModels() {
     if (!provider || syncing || phase === 'testing') return
+    if (rowsDirty && !window.confirm(SYNC_CONFIRM)) return
     setSyncing(true)
     try {
       const result = await syncProvider(workspaceId, provider.id)
       setModels(draftsFrom(result))
       setExpanded(new Set())
       setRowsDirty(false)
+      touch()
+      reset()
+      onSynced?.()
       toast.success('Models synced', `${result.added} added, ${result.retired} retired`)
     } catch (error) {
       toast.error('Could not sync models', requestErrorMessage(error))
@@ -296,15 +305,16 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved }
         role="dialog"
         aria-modal="true"
         aria-label={editing ? 'Edit connection' : 'Add connection'}
-        className="relative bg-surface border border-line rounded-2xl shadow-drawer w-full max-w-2xl max-h-[88vh] flex flex-col animate-scale-in"
+        className="relative bg-surface border border-line rounded-2xl shadow-drawer w-full max-w-2xl max-h-[90vh] flex flex-col animate-scale-in"
       >
-        <div className="px-6 pt-5 pb-1">
+        <div className="px-6 pt-5 pb-1 shrink-0">
           <h2 className="text-base font-semibold text-ink">{editing ? 'Edit connection' : 'Add connection'}</h2>
           <p className="mt-1 text-sm text-ink-muted">
             One provider key and base URL, with the models you want agents to use.
           </p>
         </div>
-        <fieldset disabled={phase === 'testing'} className="px-6 py-4 overflow-y-auto space-y-4 min-w-0 border-0 m-0">
+        <div data-testid="provider-form-body" className="min-h-0 flex-1 overflow-y-auto">
+        <fieldset disabled={phase === 'testing'} className="px-6 py-4 space-y-4 min-w-0 border-0 m-0">
           {errorBanner && (
             <div role="alert" className="rounded-lg border border-status-error/40 bg-status-error-soft px-3 py-2 text-sm text-status-error">
               {errorBanner}
@@ -418,7 +428,8 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved }
             )}
           </div>
         </fieldset>
-        <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-line">
+        </div>
+        <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-line shrink-0">
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
