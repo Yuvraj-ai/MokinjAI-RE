@@ -17,6 +17,8 @@ const PROVIDER_LABELS: Record<string, string> = {
   custom: 'Custom',
 }
 
+const MAX_CHIPS = 8
+
 export default function ModelsPage() {
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const [providers, setProviders] = useState<Provider[]>([])
@@ -107,7 +109,7 @@ export default function ModelsPage() {
                 </div>
               </div>
               <div className="mt-3 flex flex-wrap gap-2">
-                {p.models.map((m) => (
+                {p.models.slice(0, MAX_CHIPS).map((m) => (
                   <span
                     key={m.id}
                     title={m.last_error ?? undefined}
@@ -121,6 +123,11 @@ export default function ModelsPage() {
                     </span>
                   </span>
                 ))}
+                {p.models.length > MAX_CHIPS && (
+                  <span className="inline-flex items-center rounded-lg border border-line bg-surface-muted px-2 py-1 text-xs text-ink">
+                    +{p.models.length - MAX_CHIPS} more
+                  </span>
+                )}
               </div>
             </div>
           ))}

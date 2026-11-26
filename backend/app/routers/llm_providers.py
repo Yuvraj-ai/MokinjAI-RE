@@ -59,8 +59,12 @@ def _model_response(model: LlmProfile) -> ProviderModelResponse:
     )
 
 
+MAX_CUSTOM_MODELS = 50
+NO_MODELS_CHANGED = "The provider returned no models for this key; nothing was changed"
+
+
 def _to_response(conn: LlmProviderConnection) -> ProviderResponse:
-    models = sorted(conn.models, key=lambda m: (m.created_at, m.id))
+    models = sorted(conn.models, key=lambda m: (m.name.lower(), m.model_id))
     return ProviderResponse(
         id=conn.id,
         workspace_id=conn.workspace_id,
@@ -154,6 +158,8 @@ async def _run_test(
     hosted = request.provider in HOSTED
     if not hosted and not request.models:
         raise BadRequestException("Add at least one model")
+    if not hosted and len(request.models) > MAX_CUSTOM_MODELS:
+        raise BadRequestException(f"A custom connection can have at most {MAX_CUSTOM_MODELS} models")
 
     submitted_row_ids = [m.id for m in request.models if m.id]
     if len(submitted_row_ids) != len(set(submitted_row_ids)):
@@ -361,6 +367,14 @@ async def _run_hosted(
             request,
             reason="Not saved because the connection failed",
         )
+    if not found:
+        if existing is not None:
+            raise BadRequestException(NO_MODELS_CHANGED)
+        return _not_saved(
+            ConnectionResult(ok=False, field="api_key", error="This key has no chat models available"),
+            request,
+            reason="Not saved because the connection failed",
+        )
     listed_ids = {m.model_id for m in listed.models}
 
     conn = existing or LlmProviderConnection(workspace_id=workspace_id)
@@ -561,6 +575,8 @@ async def sync_provider(
     listed, found = await _discover_models(conn.provider, api_key)
     if not listed.ok:
         raise BadRequestException(listed.error or "Could not list the provider's models")
+    if not found and conn.models:
+        raise BadRequestException(NO_MODELS_CHANGED)
 
     listed_ids = {m.model_id for m in listed.models}
     found_by_id = {d.model_id: d for d in found}

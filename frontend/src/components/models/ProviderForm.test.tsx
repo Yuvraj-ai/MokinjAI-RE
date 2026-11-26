@@ -214,7 +214,7 @@ describe('ProviderForm', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Sync models' }))
     })
     expect(confirm).toHaveBeenCalledWith(
-      'Syncing replaces the model list with the provider’s. Your unsaved changes to models will be lost. Sync anyway?'
+      'Syncing reloads models from the provider. Your unsaved changes to models will be lost. Sync anyway?'
     )
     expect(api.syncProvider).not.toHaveBeenCalled()
     expect((screen.getByLabelText('Display name') as HTMLInputElement).value).toBe('Renamed')

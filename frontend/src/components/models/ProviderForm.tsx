@@ -21,7 +21,7 @@ const ALL_FAILED_CONFIRM =
   'No model is usable yet. Save anyway and come back to update this connection later?'
 
 const SYNC_CONFIRM =
-  'Syncing replaces the model list with the provider’s. Your unsaved changes to models will be lost. Sync anyway?'
+  'Syncing reloads models from the provider. Your unsaved changes to models will be lost. Sync anyway?'
 
 let keyCounter = 0
 function emptyModel(): ModelDraft {

@@ -216,8 +216,9 @@ async def test_update_never_deletes_a_model_missing_from_the_provider_list(
         json=_body(api_key="", models=models),
         headers=auth_headers,
     )
-    assert {m["status"] for m in response.json()["provider"]["models"]} == {"retired"}
-    assert len((await db_session.execute(select(LlmProfile))).scalars().all()) == 2
+    assert response.status_code == 400
+    rows = (await db_session.execute(select(LlmProfile))).scalars().all()
+    assert len(rows) == 2 and {r.status for r in rows} == {"verified"}
 
 
 @pytest.mark.asyncio
@@ -486,3 +487,73 @@ async def test_sync_with_failed_listing_changes_nothing(
     assert "rejected" in response.text
     rows = (await db_session.execute(select(LlmProfile))).scalars().all()
     assert len(rows) == 2 and {r.status for r in rows} == {"verified"}
+
+
+@pytest.mark.asyncio
+async def test_custom_with_more_than_50_models_is_400(client, auth_headers, test_workspace, encryption_key):
+    models = [{"model_id": f"m{i}", "name": f"M{i}", "context_window": 1000,
+               "input_price_per_million": 0, "output_price_per_million": 0, "cache_price_per_million": 0}
+              for i in range(51)]
+    response = await client.post(
+        _url(test_workspace, "/test"),
+        json={"name": "C", "provider": "custom", "base_url": "https://x.example/v1", "api_key": "k", "models": models},
+        headers=auth_headers,
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"] == "A custom connection can have at most 50 models"
+
+
+@pytest.mark.asyncio
+async def test_models_are_sorted_by_name_then_id(client, auth_headers, test_workspace, encryption_key, monkeypatch):
+    listed = [
+        _listed(f"m-{n}", display_name=name, context_window=1000)
+        for n, name in [(1, "zeta"), (2, "Alpha"), (3, "beta"), (4, "alpha")]
+    ]
+    _patch(monkeypatch, listed=listed, catalog={})
+    provider = (await _create(client, auth_headers, test_workspace))["provider"]
+    assert [m["model_id"] for m in provider["models"]] == ["m-2", "m-4", "m-3", "m-1"]
+
+
+@pytest.mark.asyncio
+async def test_sync_with_zero_chat_models_changes_nothing(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    state = _patch(monkeypatch)
+    provider = (await _create(client, auth_headers, test_workspace))["provider"]
+    state["listed"] = []
+    response = await client.post(_url(test_workspace, f"/{provider['id']}/sync"), headers=auth_headers)
+    assert response.status_code == 400
+    assert response.json()["detail"] == "The provider returned no models for this key; nothing was changed"
+    rows = (await db_session.execute(select(LlmProfile))).scalars().all()
+    assert len(rows) == 2 and {r.status for r in rows} == {"verified"}
+
+
+@pytest.mark.asyncio
+async def test_hosted_update_with_zero_chat_models_changes_nothing(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    state = _patch(monkeypatch)
+    provider = (await _create(client, auth_headers, test_workspace))["provider"]
+    state["listed"] = []
+    response = await client.post(
+        _url(test_workspace, f"/{provider['id']}/test"), json=_body(api_key=""), headers=auth_headers
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"] == "The provider returned no models for this key; nothing was changed"
+    rows = (await db_session.execute(select(LlmProfile))).scalars().all()
+    assert len(rows) == 2 and {r.status for r in rows} == {"verified"}
+
+
+@pytest.mark.asyncio
+async def test_hosted_create_with_zero_chat_models_is_not_saved(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    _patch(monkeypatch, listed=[])
+    response = await client.post(_url(test_workspace, "/test"), json=_body(), headers=auth_headers)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["saved"] is False
+    assert body["connection"]["ok"] is False
+    assert body["connection"]["field"] == "api_key"
+    assert body["connection"]["error"] == "This key has no chat models available"
+    assert (await db_session.execute(select(LlmProviderConnection))).scalars().all() == []
