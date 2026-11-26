@@ -22,6 +22,12 @@ Sessions, PostgreSQL-only, structured outputs, LLM profiles, prompt token counts
 
 Built and verified in a browser against a scratch database. `/models` (sidebar "Models"; `/llms` redirects) manages provider connections that each hold many models, via the `/llm-providers` API. Test connection checks the key and base URL, then every model; a failed connection saves nothing and failed models save only through Save anyway. The runtime reads the key and base URL from the connection, and the agent picker shows `<connection> · <model>`. The old `/llm-profiles` write endpoints answer 410.
 
+### Model catalogue
+
+OpenAI, Anthropic and Gemini connections take a name and an API key. Test connection lists the key's models and saves every chat model with limits and prices from the provider, OpenRouter (backend-only fetch, at most daily, no key sent) and LangChain cards. Each value group shows its source as very small light text in the expanded model row. Models with no known context window get 120,000, flagged as not confirmed. Sync models adds, refreshes untouched values and marks dropped models retired. Custom connections are unchanged. Not built: OpenRouter per-host prices, conditional prices, a catalogue for Custom connections.
+
+The migration that adds `llm_profiles.metadata_sources` is NOT yet applied to the Neon database. Apply only with owner approval, after a backup branch.
+
 The migration (two revisions) is applied to the Neon database: each existing profile became a model under its own connection, and every agent kept its model. A Neon branch `backup-before-models-migration` holds the data from before it.
 
 ## Activity dashboard, Activity Logs, key agent access

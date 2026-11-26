@@ -33,6 +33,7 @@ backend/
     llm_backfill (turns legacy LLM profiles into provider connections + models)
     structured_output (pure compiler, no DB)   skill (compiler)   tool_schema (AST extraction)
     connector_catalog / connector_runtime      web_search         model_profiles / llm_probe
+    model_catalog (OpenRouter daily fetch, ID matching, merge of sources)   provider_models / model_discovery (provider model lists, chat-model filter)
     api_keys (incl. agent access) / public_limits   sessions / otp_store / telegram / seed
     activity (dashboard + logs aggregations over executions)
     output_formats (Markdown/OpenUI eligibility, threshold, committed openui_prompt.txt)
@@ -52,7 +53,7 @@ frontend/src/
   pages/             Activity (dashboard), ActivityLogs, Agents, Playground, ApiKeys(+Detail), Dashboard(workflows), WorkflowEditor,
                      ExecutionHistory (retired, replaced by ActivityLogs, kept unrouted),
                      Prompts, StructuredOutputs, Files, DataSources, Skills, ModelsPage (route /models; LlmProfilesPage retired, unrouted), Tools, Connectors, Login
-  components/        agents/ (config dialog, pickers), models/ (provider connections), activity/, apikeys/, files/, skills/, structured-output/,
+  components/        agents/ (config dialog, pickers), models/ (provider connections, ModelRow with source lines), activity/, apikeys/, files/, skills/, structured-output/,
                      tools/ (CodeMirror editor), ui/ (shared primitives, Spinner, Badge), flow/ (legacy canvas),
                      execution/, auth/, layout/, dashboard/ (legacy workflow list)
   store/             Zustand (auth, workflow, execution, theme)
