@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.models.agent import Agent
 from app.models.chat import ChatMessage, ChatSession
@@ -304,3 +304,71 @@ async def test_two_simultaneous_requests_make_one_model_call(
     loser = first if first.status_code == 409 else second
     assert loser.json()["detail"] == "repair_in_progress"
     assert len(model_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_failed_call_leaves_usage_and_cost_empty(
+    client, auth_headers, test_workspace, db_session, monkeypatch
+):
+    _, chat = await _make(db_session, test_workspace.id)
+    msg = await _message(db_session, chat)
+
+    class Boom(ScriptedChatModel):
+        async def ainvoke(self, *args, **kwargs):
+            raise RuntimeError("provider down")
+
+    monkeypatch.setattr(
+        openui_repair, "build_chat_model", lambda *a, **k: Boom(script=[])
+    )
+    await client.post(
+        _url(test_workspace.id, msg.id), json={"issues": []}, headers=auth_headers
+    )
+    execution = (await db_session.execute(select(Execution))).scalar_one()
+    assert execution.token_usage is None
+    assert execution.cost_usd is None
+
+
+@pytest.mark.asyncio
+async def test_a_reply_without_usage_leaves_usage_and_cost_empty(
+    client, auth_headers, test_workspace, db_session, model_calls
+):
+    _, chat = await _make(db_session, test_workspace.id)
+    msg = await _message(db_session, chat)
+    model_calls.install([AIMessage(content=STATEMENTS)])
+    response = await client.post(
+        _url(test_workspace.id, msg.id), json={"issues": []}, headers=auth_headers
+    )
+    assert response.json()["status"] == "returned"
+    execution = (await db_session.execute(select(Execution))).scalar_one()
+    assert execution.status == "completed"
+    assert execution.token_usage is None
+    assert execution.cost_usd is None
+
+
+@pytest.mark.asyncio
+async def test_a_late_attempt_does_not_overwrite_a_newer_one(
+    client, auth_headers, test_workspace, db_session, monkeypatch
+):
+    _, chat = await _make(db_session, test_workspace.id)
+    msg = await _message(db_session, chat)
+    newer = {"attempts": 2, "status": "running", "statements": None,
+             "error": None, "execution_id": "newer-execution"}
+
+    class Superseded(ScriptedChatModel):
+        async def ainvoke(self, *args, **kwargs):
+            await db_session.execute(
+                update(ChatMessage).where(ChatMessage.id == msg.id).values(openui_repair=newer)
+            )
+            await db_session.commit()
+            return AIMessage(content=STATEMENTS, usage_metadata=USAGE)
+
+    monkeypatch.setattr(
+        openui_repair, "build_chat_model", lambda *a, **k: Superseded(script=[])
+    )
+    await client.post(
+        _url(test_workspace.id, msg.id), json={"issues": []}, headers=auth_headers
+    )
+    await db_session.refresh(msg)
+    assert msg.openui_repair == newer
+    execution = (await db_session.execute(select(Execution))).scalar_one()
+    assert execution.status == "completed"

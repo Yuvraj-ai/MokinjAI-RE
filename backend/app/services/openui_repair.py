@@ -178,6 +178,7 @@ async def repair_openui_message(
     profile: LlmProfile = started["profile"]
     execution_id: str = started["execution_id"]
     usage = new_usage()
+    reported = False
     statements: str | None = None
     error: str | None = None
     clock = time.monotonic()
@@ -187,7 +188,9 @@ async def repair_openui_message(
             model.ainvoke(build_repair_messages(started["program"], issues)),
             REPAIR_TIMEOUT_SECONDS,
         )
-        _add_usage(usage, getattr(reply, "usage_metadata", None))
+        metadata = getattr(reply, "usage_metadata", None)
+        reported = metadata is not None
+        _add_usage(usage, metadata)
         statements = _reply_text(reply).strip()
     except asyncio.TimeoutError:
         error = f"The model did not answer within {REPAIR_TIMEOUT_SECONDS} seconds"
@@ -210,12 +213,14 @@ async def repair_openui_message(
             .execution_options(populate_existing=True)
         )
     ).scalar_one()
-    message.openui_repair = stored
+    if (message.openui_repair or {}).get("execution_id") == execution_id:
+        message.openui_repair = stored
     execution = await db.get(Execution, execution_id, populate_existing=True)
     if execution is not None:
         execution.status = "failed" if error else "completed"
-        execution.token_usage = usage
-        execution.cost_usd = Decimal(str(round(_cost(profile, usage), 6)))
+        if reported:
+            execution.token_usage = usage
+            execution.cost_usd = Decimal(str(round(_cost(profile, usage), 6)))
         execution.execution_time_ms = elapsed_ms
         execution.completed_at = datetime.now(timezone.utc)
         if error:
