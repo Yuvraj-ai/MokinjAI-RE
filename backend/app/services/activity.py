@@ -91,8 +91,13 @@ def _aware(value: datetime) -> datetime:
 SOURCE_EXPR = case(
     (Execution.trigger_type == "api", "api"),
     (Execution.trigger_type == "chat", "playground"),
+    (Execution.trigger_type == "openui_repair", "playground"),
     else_="workflow",
 )
+# A repair call's tokens and cost count in Activity, but it is not a request.
+# NULL trigger types (legacy workflow runs) are requests.
+IS_REQUEST = Execution.trigger_type.is_distinct_from("openui_repair")
+REQUEST_COUNT = func.count().filter(IS_REQUEST)
 PROVIDER_EXPR = func.coalesce(Execution.provider, LlmProfile.provider)
 MODEL_ID_EXPR = func.coalesce(Execution.model_id, LlmProfile.model_id)
 MODEL_KEY_EXPR = PROVIDER_EXPR + literal("/") + MODEL_ID_EXPR
@@ -140,10 +145,10 @@ def _metric_columns() -> list:
         return func.coalesce(agg, 0)
 
     return [
-        func.count().label("requests"),
-        func.count().filter(Execution.status == "completed").label("completed"),
-        func.count().filter(Execution.status == "failed").label("failed"),
-        func.count().filter(Execution.status == "cancelled").label("cancelled"),
+        REQUEST_COUNT.label("requests"),
+        REQUEST_COUNT.filter(Execution.status == "completed").label("completed"),
+        REQUEST_COUNT.filter(Execution.status == "failed").label("failed"),
+        REQUEST_COUNT.filter(Execution.status == "cancelled").label("cancelled"),
         total(_tok("input_tokens")).label("input_tokens"),
         total(_tok("output_tokens")).label("output_tokens"),
         total(_tok("total_tokens")).label("total_tokens"),
@@ -156,10 +161,10 @@ def _metric_columns() -> list:
         func.count().filter(_flag("cache_reported")).label("cache_reported_runs"),
         func.count().filter(_flag("reasoning_reported")).label("reasoning_reported_runs"),
         func.coalesce(func.sum(Execution.cost_usd), 0).label("cost_usd"),
-        func.coalesce(func.sum(Execution.execution_time_ms), 0).label("latency_sum"),
-        func.count(Execution.execution_time_ms).label("latency_n"),
-        func.coalesce(func.sum(Execution.ttft_ms), 0).label("ttft_sum"),
-        func.count(Execution.ttft_ms).label("ttft_n"),
+        func.coalesce(func.sum(Execution.execution_time_ms).filter(IS_REQUEST), 0).label("latency_sum"),
+        func.count(Execution.execution_time_ms).filter(IS_REQUEST).label("latency_n"),
+        func.coalesce(func.sum(Execution.ttft_ms).filter(IS_REQUEST), 0).label("ttft_sum"),
+        func.count(Execution.ttft_ms).filter(IS_REQUEST).label("ttft_n"),
     ]
 
 
@@ -326,7 +331,7 @@ async def build_summary(
             )
             .where(MODEL_ID_EXPR.is_not(None))
             .group_by(MODEL_KEY_EXPR, PROVIDER_EXPR, MODEL_ID_EXPR)
-            .order_by(func.count().desc())
+            .order_by(REQUEST_COUNT.desc())
             .limit(MAX_MODELS)
         )
     ).all()
@@ -369,7 +374,7 @@ async def build_summary(
 
     # Per agent: ranking table and a stacked series.
     rank_order = {
-        "requests": func.count().desc(),
+        "requests": REQUEST_COUNT.desc(),
         "tokens": func.coalesce(func.sum(_tok("total_tokens")), 0).desc(),
         "cost": func.coalesce(func.sum(Execution.cost_usd), 0).desc(),
     }[rank]
@@ -529,6 +534,7 @@ def _log_row(row: Any) -> dict[str, Any]:
         "id": row.id,
         "created_at": row.created_at.isoformat(),
         "status": row.status,
+        "trigger_type": row.trigger_type,
         "source": row.source,
         "agent_id": row.agent_id,
         "agent_name": row.agent_name,
@@ -658,7 +664,7 @@ async def list_sessions(
                         ApiKey.prefix.label("api_key_prefix"),
                         func.min(Execution.created_at).label("started_at"),
                         func.max(Execution.created_at).label("last_activity_at"),
-                        func.count(func.distinct(Execution.id)).label("requests"),
+                        func.count(func.distinct(Execution.id)).filter(IS_REQUEST).label("requests"),
                         func.coalesce(func.sum(Execution.cost_usd), 0).label("cost_usd"),
                         func.coalesce(func.sum(_tok("total_tokens")), 0).label("total_tokens"),
                         func.max(MODEL_KEY_EXPR).label("model"),

@@ -529,3 +529,125 @@ class TestSessions:
         assert row["title"] == "Hello" and row["requests"] == 2
         assert row["cost_usd"] == pytest.approx(0.04)
         assert row["agent_name"] == "Alpha"
+
+
+class TestOpenuiRepair:
+    """A repair call's tokens and cost count; it is not a request."""
+
+    async def _seed(self, db_session, workspace_id):
+        agent = await _agent(db_session, workspace_id)
+        day = NOW - timedelta(days=1)
+        chat = _run(workspace_id, agent, at=day, trigger="chat", inp=100, out=20, cost="0.01",
+                    latency=1000, ttft=200)
+        repair = _run(workspace_id, agent, at=day, trigger="openui_repair", status="failed",
+                      inp=50, out=10, cost="0.005", latency=9000, ttft=9000)
+        repair.input_data = {"kind": "openui_repair", "message_id": "m", "session_id": "s"}
+        db_session.add_all([chat, repair])
+        await db_session.commit()
+        return agent, chat, repair
+
+    @pytest.mark.asyncio
+    async def test_summary_totals_exclude_repair_requests(
+        self, client, auth_headers, test_workspace, db_session
+    ):
+        await self._seed(db_session, test_workspace.id)
+        body = (
+            await client.get(
+                BASE.format(ws=test_workspace.id) + "/summary", params=params(), headers=auth_headers
+            )
+        ).json()
+        totals = body["totals"]
+        assert totals["requests"] == 1
+        assert totals["completed"] == 1 and totals["failed"] == 0
+        assert totals["success_rate"] == 1.0
+        assert totals["total_tokens"] == 180
+        assert totals["cost_usd"] == pytest.approx(0.015)
+        assert totals["avg_latency_ms"] == 1000
+        assert totals["avg_ttft_ms"] == 200
+        assert sum(p["requests"] for p in body["series"]) == 1
+
+    @pytest.mark.asyncio
+    async def test_rankings_and_models_split_requests_from_tokens(
+        self, client, auth_headers, test_workspace, db_session
+    ):
+        await self._seed(db_session, test_workspace.id)
+        url = BASE.format(ws=test_workspace.id) + "/summary"
+        for rank in ("requests", "tokens", "cost"):
+            body = (await client.get(url, params=params(rank=rank), headers=auth_headers)).json()
+            agent = body["top_agents"][0]
+            assert agent["requests"] == 1
+            assert agent["total_tokens"] == 180
+            assert agent["cost_usd"] == pytest.approx(0.015)
+        model = body["by_model"][0]["totals"]
+        assert model["requests"] == 1 and model["total_tokens"] == 180
+
+    @pytest.mark.asyncio
+    async def test_repair_heavy_agent_ranks_by_tokens_not_requests(
+        self, client, auth_headers, test_workspace, db_session
+    ):
+        busy = await _agent(db_session, test_workspace.id, name="Busy")
+        fixer = await _agent(db_session, test_workspace.id, name="Fixer")
+        day = NOW - timedelta(days=1)
+        db_session.add_all([
+            _run(test_workspace.id, busy, at=day, trigger="chat", inp=1, out=1),
+            _run(test_workspace.id, fixer, at=day, trigger="openui_repair", inp=500, out=100),
+            _run(test_workspace.id, fixer, at=day, trigger="openui_repair", inp=500, out=100),
+        ])
+        await db_session.commit()
+        url = BASE.format(ws=test_workspace.id) + "/summary"
+        by_requests = (await client.get(url, params=params(rank="requests"), headers=auth_headers)).json()
+        assert by_requests["top_agents"][0]["name"] == "Busy"
+        by_tokens = (await client.get(url, params=params(rank="tokens"), headers=auth_headers)).json()
+        assert by_tokens["top_agents"][0]["name"] == "Fixer"
+
+    @pytest.mark.asyncio
+    async def test_logs_list_repair_with_playground_source_and_trigger_type(
+        self, client, auth_headers, test_workspace, db_session
+    ):
+        _, chat, repair = await self._seed(db_session, test_workspace.id)
+        url = BASE.format(ws=test_workspace.id) + "/logs"
+        body = (
+            await client.get(url, params=params(source="playground"), headers=auth_headers)
+        ).json()
+        assert body["total"] == 2
+        rows = {row["id"]: row for row in body["rows"]}
+        assert rows[repair.id]["source"] == "playground"
+        assert rows[repair.id]["trigger_type"] == "openui_repair"
+        assert rows[chat.id]["trigger_type"] == "chat"
+        detail = (await client.get(f"{url}/{repair.id}", headers=auth_headers)).json()
+        assert detail["trigger_type"] == "openui_repair"
+
+    @pytest.mark.asyncio
+    async def test_sessions_requests_exclude_repair(
+        self, client, auth_headers, test_workspace, db_session
+    ):
+        agent, chat_run, repair = await self._seed(db_session, test_workspace.id)
+        chat = ChatSession(workspace_id=test_workspace.id, agent_id=agent.id, title="Hello")
+        db_session.add(chat)
+        await db_session.flush()
+        db_session.add_all([
+            ChatMessage(session_id=chat.id, role="assistant", seq=1, content="a", execution_id=chat_run.id),
+            ChatMessage(session_id=chat.id, role="assistant", seq=2, content="b", execution_id=repair.id),
+        ])
+        await db_session.commit()
+        body = (
+            await client.get(
+                BASE.format(ws=test_workspace.id) + "/sessions", params=params(), headers=auth_headers
+            )
+        ).json()
+        assert body["rows"][0]["requests"] == 1
+        assert body["rows"][0]["total_tokens"] == 180
+
+    @pytest.mark.asyncio
+    async def test_legacy_null_trigger_type_still_counts(
+        self, client, auth_headers, test_workspace, db_session
+    ):
+        agent = await _agent(db_session, test_workspace.id)
+        db_session.add(_run(test_workspace.id, agent, at=NOW - timedelta(days=1), trigger=None))
+        await db_session.commit()
+        body = (
+            await client.get(
+                BASE.format(ws=test_workspace.id) + "/summary", params=params(), headers=auth_headers
+            )
+        ).json()
+        assert body["totals"]["requests"] == 1
