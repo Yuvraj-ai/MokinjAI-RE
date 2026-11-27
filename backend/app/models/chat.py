@@ -85,6 +85,8 @@ class ChatMessage(Base):
     # how it renders on replay. NULL (rows from before the feature, user rows)
     # reads as Markdown. The reply text itself is always the raw model output.
     output_format: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Result of repairing a malformed OpenUI reply: attempts, status, statements, error, execution_id.
+    openui_repair: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

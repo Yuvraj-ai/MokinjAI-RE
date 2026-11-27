@@ -177,6 +177,7 @@ def _to_message_response(row: ChatMessage) -> ChatMessageResponse:
         cost_usd=float(row.cost_usd) if row.cost_usd is not None else None,
         execution_id=row.execution_id,
         output_format=row.output_format or DEFAULT_OUTPUT_FORMAT,
+        openui_repair=row.openui_repair,
         created_at=row.created_at,
     )
 

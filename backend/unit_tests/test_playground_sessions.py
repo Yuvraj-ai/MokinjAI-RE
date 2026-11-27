@@ -148,3 +148,43 @@ async def test_get_returns_messages_in_order(
         ("user", "second"),
     ]
     assert detail.json()["messages"][1]["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_get_returns_openui_repair_or_null(
+    client, auth_headers, test_workspace, db_session
+):
+    agent = await _make_agent(db_session, test_workspace.id)
+    session = ChatSession(workspace_id=test_workspace.id, agent_id=agent.id, title="T")
+    db_session.add(session)
+    await db_session.flush()
+    repair = {
+        "attempts": 1,
+        "status": "returned",
+        "statements": 't2 = TextContent("x")',
+        "error": None,
+        "execution_id": "e",
+    }
+    db_session.add_all(
+        [
+            ChatMessage(
+                session_id=session.id,
+                role="assistant",
+                content="a",
+                status="completed",
+                output_format="openui",
+                openui_repair=repair,
+            ),
+            ChatMessage(session_id=session.id, role="assistant", content="b", status="completed"),
+        ]
+    )
+    await db_session.commit()
+
+    detail = await client.get(
+        f"/api/workspaces/{test_workspace.id}/playground/sessions/{session.id}",
+        headers=auth_headers,
+    )
+    assert detail.status_code == 200
+    messages = detail.json()["messages"]
+    assert messages[0]["openui_repair"] == repair
+    assert messages[1]["openui_repair"] is None

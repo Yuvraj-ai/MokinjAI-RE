@@ -46,6 +46,7 @@ class ChatMessageResponse(BaseModel):
     # How the reply was generated (and so how to render it). Rows from before
     # the feature have none and read as Markdown.
     output_format: str = DEFAULT_OUTPUT_FORMAT
+    openui_repair: dict[str, Any] | None = None
     created_at: datetime
 
 
