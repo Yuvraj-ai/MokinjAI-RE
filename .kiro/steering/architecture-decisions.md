@@ -1,7 +1,7 @@
 ---
 inclusion: auto
 name: architecture-decisions
-description: Condensed architecture decision records for Mokinjay (ADR-000 to ADR-028) covering LLM profiles, encryption, structured outputs, sandbox, connectors, skills, sessions, data sources, and API keys. Use before changing any of those designs.
+description: Condensed architecture decision records for Mokinjay (ADR-000 to ADR-029) covering LLM profiles, encryption, structured outputs, sandbox, connectors, skills, sessions, data sources, API keys, and OpenUI reply repair. Use before changing any of those designs.
 ---
 
 # Architecture decisions (condensed)
@@ -39,6 +39,7 @@ The full records live in the local-only `docs/reference/decisions.md`. Each deci
 | 026 | CodeMirror 6 for the Python tool editor. |
 | 027 | Data sources execute server-side, read-only, with a per-agent table allowlist. |
 | 028 | Public API keys are workspace-scoped; the agent is named per request. Spend is tracked via `executions.api_key_id`. A browser-embeddable publishable key would be a distinct credential, never the agent key. |
+| 029 | OpenUI replies are repaired, not regenerated. Local fixes first (lead-in, malformed lines, orphans), then at most one model call per attempt (3 per reply) returning corrected statements merged by name in the browser, which owns the OpenUI parser. A merge is kept only if it has fewer issues and loses nothing that rendered. Built in-house rather than with Thesys Autofix (no third party, no per-fix fee). Repair runs count tokens and cost, not requests. |
 
 ## Notes worth remembering
 

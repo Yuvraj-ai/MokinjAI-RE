@@ -37,6 +37,7 @@ backend/
     api_keys (incl. agent access) / public_limits   sessions / otp_store / telegram / seed
     activity (dashboard + logs aggregations over executions)
     output_formats (Markdown/OpenUI eligibility, threshold, committed openui_prompt.txt)
+    openui_repair (one model call that returns corrected OpenUI statements; attempts, staleness, execution record)
     sandbox/       kernel.py (stdlib-only), protocol, backends (Docker, Subprocess, Instabox), session,
                    budget (per-workspace memory budget + FIFO wait queue, SlotRequest, SandboxBusy), daemon/
     data_sources/  guard (sqlglot), mongo_guard, postgres, mysql, mongo, ssrf, schema_cache
@@ -58,10 +59,11 @@ frontend/src/
                      execution/, auth/, layout/, dashboard/ (legacy workflow list)
   store/             Zustand (auth, workflow, execution, theme)
   lib/               activityFilters (URL-held filter state), chartColors, format, agentAccess, outputFormat,
-                     googlePicker, constants, utils
-  components/playground/  ThreadPane (live stream, queued line), ActivityCard (tool cards with attempts,
+                     repairLink (Activity Logs link to a repaired reply's session), googlePicker, constants, utils
+  components/playground/  ThreadPane (live stream, queued line, auto-repair eligibility), ActivityCard (tool cards with attempts,
                      unavailable card), AgentResponseRenderer (Markdown | lazy OpenUI, Raw/Rendered), MarkdownRenderer,
-                     OutputFormatSelector, RenderBoundary, openui/ (library, inspect, renderer, prompt drift test)
+                     OutputFormatSelector, RenderBoundary, openui/ (library, inspect: lead-in, malformed lines, orphans,
+                     merge and prepareOpenUI; useOpenUIRepair hook; renderer; prompt drift test)
   hooks/ types/
 
 docker/              Dockerfile.backend, Dockerfile.frontend, Dockerfile.sandbox
@@ -82,6 +84,7 @@ memory.md            local-only agent memory file (gitignored)
 
 - Internal REST under `/api/...`, workspace-scoped: `/api/workspaces/{workspace_id}/<resource>`.
 - Activity: `/activity/summary`, `/activity/logs`, `/activity/logs/{id}`, `/activity/sessions`, all taking the same filters (`from`, `to`, `tz`, `api_key_id`, `agent_id`, `source`, `model`).
+- Playground OpenUI repair: `POST /playground/messages/{message_id}/openui-repair` with `{issues}`; returns the stored `openui_repair` object; 409 details `repair_in_progress`, `repair_attempts_exhausted`, `not_repairable`.
 - Public API served under `/v1` (separate sub-app; Bearer `mk_...` key).
 - Backend port is **8001**. A silent `/v1/models` stub on the main app exists to stop local AI tools probing it.
 

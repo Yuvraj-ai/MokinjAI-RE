@@ -56,6 +56,7 @@ inclusion: always
 - LangChain standardises `usage_metadata`: `input_token_details` (`cache_read`, `cache_creation`) and `output_token_details` (`reasoning`). It does not report time to first token, so the runtime measures it.
 - A run stores its provider/model snapshot and `ttft_ms` on the execution. `token_usage` carries `cache_reported` and `reasoning_reported` so a reported 0 is distinguishable from "provider reports nothing". Never present unreported detail as zero.
 - The Activity dashboard ranks and charts from `executions`; the previous period is `None` (shown as "No prior data") when it holds no runs.
+- OpenUI repair runs (`trigger_type = "openui_repair"`) count in tokens, cost, caching and the by-tokens/by-cost rankings, never in request counts, success rate, outcomes, latency or time to first token. Activity Logs label them `Repair` and link to the repaired reply's session. Repair never changes a message's `content`.
 - API key agent access: `all_agents` plus an `api_key_agents` join. Check access before looking the agent up, so unknown and forbidden ids answer identically. A key created through the service defaults to all agents; the API requires an explicit choice.
 
 ## Repository guard tests
