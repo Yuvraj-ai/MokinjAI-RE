@@ -74,3 +74,8 @@ class PlaygroundChatRequest(BaseModel):
         if not value.strip():
             raise ValueError("the message cannot be empty")
         return value
+
+
+class OpenUIRepairRequest(BaseModel):
+    # Problems the browser found. Untrusted: the service caps count and length.
+    issues: list[str] = Field(default_factory=list)

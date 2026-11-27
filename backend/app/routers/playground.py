@@ -31,9 +31,11 @@ from app.schemas.playground import (
     ChatSessionResponse,
     ChatSessionUpdate,
     ChatMessageResponse,
+    OpenUIRepairRequest,
     PlaygroundChatRequest,
 )
 from app.services.agent_runtime import stream_turn
+from app.services.openui_repair import repair_openui_message
 from app.services.output_formats import (
     DEFAULT_OUTPUT_FORMAT,
     UnsupportedOutputFormat,
@@ -149,6 +151,19 @@ async def chat_in_session(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.post("/messages/{message_id}/openui-repair")
+async def repair_openui_reply(
+    workspace_id: str,
+    message_id: str,
+    request: OpenUIRepairRequest,
+    _member: WorkspaceMember = Depends(require_workspace_role("editor")),
+    db: AsyncSession = Depends(get_db),
+):
+    """One model call that asks the agent's own model to fix a malformed OpenUI
+    reply. The raw statements are stored on the message; its content is not."""
+    return await repair_openui_message(db, workspace_id, message_id, request.issues)
 
 
 def _to_response(row: ChatSession) -> ChatSessionResponse:
