@@ -5,7 +5,7 @@ import { ThemeProvider } from '@openuidev/react-ui'
 import '@openuidev/react-ui/components.css'
 import { useThemeStore } from '../../../store/themeStore'
 import { playgroundLibrary } from './library'
-import { inspectOpenUI, placeOrphans, splitLeadIn } from './inspect'
+import { dropMalformed, inspectOpenUI, placeOrphans, splitLeadIn } from './inspect'
 
 export interface OpenUIRendererProps {
   content: string
@@ -55,11 +55,12 @@ function flattenFormState(state: Record<string, unknown> | undefined): Record<st
 export default function OpenUIRenderer({ content, streaming, onFollowUp, onInvalid }: OpenUIRendererProps) {
   const dark = useThemeStore((state) => state.dark)
   const { leadIn, program: written } = useMemo(() => splitLeadIn(content), [content])
-  const { program, placed } = useMemo(
-    () => (streaming ? { program: written, placed: [] as string[] } : placeOrphans(written)),
-    [written, streaming]
-  )
-  const inspection = useMemo(() => inspectOpenUI(program, streaming), [program, streaming])
+  const { program, placed, dropped } = useMemo(() => {
+    if (streaming) return { program: written, placed: [] as string[], dropped: [] as string[] }
+    const trimmed = dropMalformed(written)
+    return { ...placeOrphans(trimmed.program), dropped: trimmed.dropped }
+  }, [written, streaming])
+  const inspection = useMemo(() => inspectOpenUI(program, streaming, dropped), [program, streaming, dropped])
 
   if (inspection.status === 'invalid') return <>{onInvalid(inspection.reason ?? 'Invalid OpenUI.')}</>
 

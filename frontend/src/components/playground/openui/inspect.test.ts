@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inspectOpenUI, MAX_OPENUI_CHARS, placeOrphans, splitLeadIn } from './inspect'
+import { dropMalformed, inspectOpenUI, MAX_OPENUI_CHARS, placeOrphans, splitLeadIn } from './inspect'
 
 const VALID = 'root = Card([t])\nt = TextContent("Hello")'
 
@@ -150,5 +150,58 @@ describe('splitLeadIn', () => {
   it('ignores "root =" that is not at the start of a line', () => {
     const text = 'We set root = the base case here.'
     expect(splitLeadIn(text)).toEqual({ leadIn: '', program: text })
+  })
+})
+
+describe('dropMalformed', () => {
+  const BROKEN = [
+    'root = Card([header, list, tail])',
+    'header = CardHeader("Title", "Sub")',
+    'list = ListBlock([t1, t2, t3])',
+    't1 = ListItem("One", "first")',
+    't2 = Strong cheap releases let companies self-host — the layer stops being scarce.")',
+    't3 = ListItem("Three", "third")',
+    'tail = TextContent("End")',
+  ].join('\n')
+
+  it('removes only the line with an unbalanced quote', () => {
+    const result = dropMalformed(BROKEN)
+    expect(result.dropped).toEqual(['t2'])
+    expect(result.program).toBe(BROKEN.split('\n').filter((line) => !line.startsWith('t2')).join('\n'))
+    const inspection = inspectOpenUI(result.program, false, result.dropped)
+    expect(inspection.issues.join(' ')).not.toMatch(/"t3"|"tail"/)
+  })
+
+  it('returns a valid program unchanged', () => {
+    expect(dropMalformed(VALID)).toEqual({ program: VALID, dropped: [] })
+  })
+
+  it('drops a statement with unbalanced brackets', () => {
+    const program = [
+      'root = Card([list, tail])',
+      'list = ListBlock([t1, t3])',
+      't1 = ListItem("One", "first")',
+      't3 = ListItem("Three", "third"',
+      'tail = TextContent("End")',
+    ].join('\n')
+    const result = dropMalformed(program)
+    expect(result.dropped).toEqual(['t3'])
+    expect(result.program).not.toMatch(/^t3/m)
+  })
+
+  it('does not treat escaped quotes as malformed', () => {
+    const program = 'root = Card([t1])\nt1 = ListItem("Say \\"hi\\"", "x")'
+    expect(dropMalformed(program)).toEqual({ program, dropped: [] })
+  })
+
+  it('leaves a broken root line alone', () => {
+    const program = 'root = Card([header, "x])\nheader = CardHeader("Title", "Sub")'
+    expect(dropMalformed(program)).toEqual({ program, dropped: [] })
+  })
+
+  it('reports dropped names as malformed, not as never defined', () => {
+    const issues = inspectOpenUI(dropMalformed(BROKEN).program, false, ['t2']).issues
+    expect(issues).toContain('"t2" was malformed and left out')
+    expect(issues).not.toContain('"t2" is referenced but never defined')
   })
 })

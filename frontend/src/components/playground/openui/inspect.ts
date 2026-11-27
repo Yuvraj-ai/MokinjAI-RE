@@ -158,12 +158,73 @@ export function placeOrphans(program: string): { program: string; placed: string
   }
 }
 
+/** True when a statement has an unclosed string or brackets that do not balance. */
+function isMalformed(text: string): boolean {
+  let depth = 0
+  let inString = false
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (inString) {
+      if (ch === '\\') i++
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') inString = true
+    else if (ch === '(' || ch === '[' || ch === '{') depth++
+    else if (ch === ')' || ch === ']' || ch === '}') {
+      depth--
+      if (depth < 0) return true
+    }
+  }
+  return inString || depth !== 0
+}
+
+/**
+ * A single syntactically broken statement (an unclosed quote or bracket)
+ * confuses the parser for the statements after it, so they all come back
+ * "never defined". This removes such statements (never `root`) and reports
+ * their names. The repair is dropped unless the result still has a root,
+ * keeps at least as many statements and leaves fewer unresolved names.
+ */
+export function dropMalformed(program: string): { program: string; dropped: string[] } {
+  const unchanged = { program, dropped: [] as string[] }
+  try {
+    const suspects = statementsOf(program).filter(
+      (statement) => statement.name !== 'root' && isMalformed(statement.text)
+    )
+    if (suspects.length === 0) return unchanged
+
+    const lines = program.split('\n')
+    const removed = new Set<number>()
+    for (const statement of suspects) {
+      const count = statement.text.split('\n').length
+      for (let i = 0; i < count; i++) removed.add(statement.line + i)
+    }
+    const repaired = lines.filter((_, index) => !removed.has(index)).join('\n')
+    const dropped = suspects.map((statement) => statement.name)
+
+    const before = parser.parse(program)
+    const after = parser.parse(repaired)
+    const unresolvedAfter = after.meta.unresolved.filter((name) => !dropped.includes(name))
+    if (
+      !after.root ||
+      after.meta.statementCount < before.meta.statementCount ||
+      unresolvedAfter.length >= before.meta.unresolved.length
+    ) {
+      return unchanged
+    }
+    return { program: repaired, dropped }
+  } catch {
+    return unchanged
+  }
+}
+
 /**
  * Judge a reply the way the renderer will see it. The OpenUI Renderer quietly
  * renders nothing for prose and drops unknown components, so this is what
  * lets the Playground say so instead of showing a blank bubble.
  */
-export function inspectOpenUI(text: string, streaming: boolean): OpenUIInspection {
+export function inspectOpenUI(text: string, streaming: boolean, dropped: string[] = []): OpenUIInspection {
   if (text.length > MAX_OPENUI_CHARS) {
     return { status: 'invalid', reason: 'This reply is too long to render as UI.', issues: [] }
   }
@@ -180,7 +241,10 @@ export function inspectOpenUI(text: string, streaming: boolean): OpenUIInspectio
   }
   const issues = [
     ...result.meta.errors.map((error) => describe(error)),
-    ...result.meta.unresolved.map((name) => `"${name}" is referenced but never defined`),
+    ...dropped.map((name) => `"${name}" was malformed and left out`),
+    ...result.meta.unresolved
+      .filter((name) => !dropped.includes(name))
+      .map((name) => `"${name}" is referenced but never defined`),
   ]
   return { status: 'ok', issues }
 }
