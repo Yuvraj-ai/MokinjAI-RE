@@ -525,7 +525,18 @@ def _log_columns() -> list:
         Execution.execution_time_ms,
         Execution.ttft_ms,
         Execution.error_message,
+        Execution.input_data,
     ]
+
+
+def _repair_ref(row: Any) -> dict[str, str] | None:
+    """The reply a repair run fixed, read from the input stored on the run."""
+    if row.trigger_type != "openui_repair" or not isinstance(row.input_data, dict):
+        return None
+    message_id, session_id = row.input_data.get("message_id"), row.input_data.get("session_id")
+    if not message_id or not session_id:
+        return None
+    return {"message_id": str(message_id), "session_id": str(session_id)}
 
 
 def _log_row(row: Any) -> dict[str, Any]:
@@ -554,6 +565,7 @@ def _log_row(row: Any) -> dict[str, Any]:
         "latency_ms": row.execution_time_ms,
         "ttft_ms": row.ttft_ms,
         "error": row.error_message,
+        "repair": _repair_ref(row),
     }
 
 

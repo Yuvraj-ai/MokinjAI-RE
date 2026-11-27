@@ -104,6 +104,8 @@ export interface LogRow {
   latency_ms: number | null
   ttft_ms: number | null
   error: string | null
+  /** The reply a repair run fixed; null for every other row. */
+  repair: { message_id: string; session_id: string } | null
 }
 
 export interface LogDetail extends LogRow {

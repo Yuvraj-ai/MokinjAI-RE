@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, ScrollText, X } from 'lucide-react'
 import {
   getActivityLog,
@@ -21,6 +22,7 @@ import { Tabs } from '../components/ui/Tabs'
 import { useActivityFilters, useWorkspaceId } from '../lib/activityFilters'
 import { compact, duration, usd } from '../lib/format'
 import { cn } from '../lib/utils'
+import { repairSessionPath } from '../lib/repairLink'
 
 const PAGE_SIZE = 25
 
@@ -149,6 +151,21 @@ function DetailDrawer({
                   value={detail.api_key_name ? `${detail.api_key_name} (${detail.api_key_prefix?.slice(-3)})` : '—'}
                 />
                 <Field label="Source" value={sourceLabel(detail)} />
+                {detail.repair && (
+                  <>
+                    <Field label="Repaired message" value={detail.repair.message_id} />
+                    {repairSessionPath(detail) && (
+                      <Field
+                        label="Session"
+                        value={
+                          <Link className="underline" to={repairSessionPath(detail)!}>
+                            Open session
+                          </Link>
+                        }
+                      />
+                    )}
+                  </>
+                )}
                 <Field
                   label="Model"
                   value={detail.model_id ? `${detail.provider ?? ''}/${detail.model_id}` : '—'}

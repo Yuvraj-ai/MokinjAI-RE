@@ -616,6 +616,9 @@ class TestOpenuiRepair:
         assert rows[chat.id]["trigger_type"] == "chat"
         detail = (await client.get(f"{url}/{repair.id}", headers=auth_headers)).json()
         assert detail["trigger_type"] == "openui_repair"
+        assert detail["repair"] == {"message_id": "m", "session_id": "s"}
+        assert rows[repair.id]["repair"] == {"message_id": "m", "session_id": "s"}
+        assert rows[chat.id]["repair"] is None
 
     @pytest.mark.asyncio
     async def test_sessions_requests_exclude_repair(
