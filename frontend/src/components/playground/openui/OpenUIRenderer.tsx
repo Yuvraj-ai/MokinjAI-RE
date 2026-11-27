@@ -1,11 +1,15 @@
 import './noDevtools'
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { Renderer, type ActionEvent } from '@openuidev/react-lang'
 import { ThemeProvider } from '@openuidev/react-ui'
 import '@openuidev/react-ui/components.css'
 import { useThemeStore } from '../../../store/themeStore'
 import { playgroundLibrary } from './library'
-import { dropMalformed, inspectOpenUI, placeOrphans, splitLeadIn } from './inspect'
+import { inspectOpenUI, prepareOpenUI, splitLeadIn, type PreparedOpenUI } from './inspect'
+import type { UseOpenUIRepairResult } from './useOpenUIRepair'
+
+/** The repair hook's result plus whether this reply may be repaired without a click. */
+export type OpenUIRepairControl = UseOpenUIRepairResult & { auto: boolean }
 
 export interface OpenUIRendererProps {
   content: string
@@ -14,6 +18,8 @@ export interface OpenUIRendererProps {
   onFollowUp?: (message: string) => void
   /** Shown instead of the UI when the reply cannot be rendered. */
   onInvalid: (reason: string) => React.ReactNode
+  /** Model repair for a stored reply. Absent while streaming, for viewers and for other formats. */
+  repair?: OpenUIRepairControl
 }
 
 const SCOPE = 'mk-openui'
@@ -52,15 +58,26 @@ function flattenFormState(state: Record<string, unknown> | undefined): Record<st
  * model: a follow-up message (sent through the normal chat path, and only
  * when idle) and opening an http(s) link after the user confirms it.
  */
-export default function OpenUIRenderer({ content, streaming, onFollowUp, onInvalid }: OpenUIRendererProps) {
+export default function OpenUIRenderer({ content, streaming, onFollowUp, onInvalid, repair }: OpenUIRendererProps) {
   const dark = useThemeStore((state) => state.dark)
-  const { leadIn, program: written } = useMemo(() => splitLeadIn(content), [content])
-  const { program, placed, dropped } = useMemo(() => {
-    if (streaming) return { program: written, placed: [] as string[], dropped: [] as string[] }
-    const trimmed = dropMalformed(written)
-    return { ...placeOrphans(trimmed.program), dropped: trimmed.dropped }
-  }, [written, streaming])
-  const inspection = useMemo(() => inspectOpenUI(program, streaming, dropped), [program, streaming, dropped])
+  const statements = repair?.statements ?? null
+  const { leadIn, program, placed, repaired, inspection } = useMemo((): PreparedOpenUI => {
+    if (!streaming) return prepareOpenUI(content, statements)
+    const split = splitLeadIn(content)
+    return { ...split, placed: [], dropped: [], repaired: [], inspection: inspectOpenUI(split.program, true) }
+  }, [content, streaming, statements])
+
+  // The automatic attempt happens once per mount; the hook's own guard stops
+  // a second call across remounts and React strict mode.
+  const autoTried = useRef(false)
+  const issues = inspection.issues
+  useEffect(() => {
+    if (!repair || !repair.auto || streaming || autoTried.current) return
+    if (inspection.status !== 'ok' || issues.length === 0) return
+    if (repair.state !== 'idle' || repair.statements !== null) return
+    autoTried.current = true
+    repair.request(issues)
+  }, [repair, streaming, inspection.status, issues])
 
   if (inspection.status === 'invalid') return <>{onInvalid(inspection.reason ?? 'Invalid OpenUI.')}</>
 
@@ -112,6 +129,19 @@ export default function OpenUIRenderer({ content, streaming, onFollowUp, onInval
           </p>
         </details>
       )}
+      {repaired.length > 0 && (
+        <details className="mt-1 text-[11px] text-ink-subtle" data-testid="openui-repaired">
+          <summary className="cursor-pointer">
+            {repaired.length === 1
+              ? '1 part was repaired by Mokinjay'
+              : `${repaired.length} parts were repaired by Mokinjay`}
+          </summary>
+          <p className="mt-1 text-ink-muted">
+            The model rewrote these parts of the reply: {repaired.join(', ')}. The Raw view shows the reply as
+            written.
+          </p>
+        </details>
+      )}
       {inspection.issues.length > 0 && (
         <details className="mt-1 text-[11px] text-status-warning">
           <summary className="cursor-pointer">
@@ -125,6 +155,20 @@ export default function OpenUIRenderer({ content, streaming, onFollowUp, onInval
             ))}
           </ul>
         </details>
+      )}
+      {repair && inspection.issues.length > 0 && repair.state === 'running' && (
+        <p className="mt-1 text-[11px] text-ink-subtle" data-testid="openui-repairing">
+          {inspection.issues.length === 1 ? 'Fixing 1 part…' : `Fixing ${inspection.issues.length} parts…`}
+        </p>
+      )}
+      {repair && inspection.issues.length > 0 && (repair.state === 'idle' || repair.state === 'failed') && (
+        <button
+          type="button"
+          className="mt-1 text-[11px] text-ink-muted underline underline-offset-2 hover:text-ink"
+          onClick={() => repair.request(inspection.issues)}
+        >
+          Retry repair
+        </button>
       )}
     </div>
   )

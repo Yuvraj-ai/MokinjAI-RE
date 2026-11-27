@@ -253,3 +253,125 @@ function describe(error: { message?: string; component?: string; statementId?: s
   const where = error.statementId ? `"${error.statementId}"` : error.component ?? 'a component'
   return `${where}: ${error.message ?? 'invalid'}`
 }
+
+/**
+ * The statements a model returned for repair: each statement's own lines only.
+ * Prose or code fences around them are ignored, because a statement ends at
+ * the first line where its quotes and brackets balance.
+ */
+function repairStatementsOf(statements: string): Array<{ name: string; text: string }> {
+  const found: Array<{ name: string; text: string }> = []
+  for (const statement of statementsOf(statements)) {
+    const lines = statement.text.split('\n')
+    for (let count = 1; count <= lines.length; count++) {
+      const text = lines.slice(0, count).join('\n').trimEnd()
+      if (!isMalformed(text)) {
+        found.push({ name: statement.name, text })
+        break
+      }
+    }
+  }
+  return found
+}
+
+/**
+ * Merge corrected statements into a program by name. A statement with an
+ * existing name replaces it in place; a new one goes after the last statement
+ * it references (or at the end). Identical and unbalanced statements are
+ * skipped. Returns the names that changed the program.
+ */
+export function mergeStatements(program: string, statements: string): { program: string; merged: string[] } {
+  let current = program
+  const merged: string[] = []
+  for (const incoming of repairStatementsOf(statements)) {
+    const existing = statementsOf(current)
+    const lines = current.split('\n')
+    const target = existing.find((statement) => statement.name === incoming.name)
+    if (target) {
+      if (target.text.trimEnd() === incoming.text) continue
+      lines.splice(target.line, target.text.split('\n').length, ...incoming.text.split('\n'))
+    } else {
+      const used = namesUsedIn(incoming.text.slice(incoming.text.indexOf('=') + 1))
+      let at = lines.length
+      for (let index = existing.length - 1; index >= 0; index--) {
+        if (used.has(existing[index].name)) {
+          at = existing[index].line + existing[index].text.split('\n').length
+          break
+        }
+      }
+      lines.splice(at, 0, ...incoming.text.split('\n'))
+    }
+    current = lines.join('\n')
+    merged.push(incoming.name)
+  }
+  return { program: current, merged }
+}
+
+export interface PreparedOpenUI {
+  leadIn: string
+  program: string
+  placed: string[]
+  dropped: string[]
+  repaired: string[]
+  inspection: OpenUIInspection
+}
+
+interface Pipeline extends PreparedOpenUI {
+  /** Statements that render as written (reachable from root before orphans are placed). */
+  rendered: Set<string>
+  /** Statements that render after orphans are placed. */
+  renderedFinal: Set<string>
+}
+
+function renderedNames(program: string): Set<string> {
+  try {
+    const result = parser.parse(program)
+    if (!result.root) return new Set()
+    const orphaned = new Set(result.meta.orphaned)
+    return new Set(statementsOf(program).map((statement) => statement.name).filter((name) => !orphaned.has(name)))
+  } catch {
+    return new Set()
+  }
+}
+
+function runPipeline(content: string, merge: string | null): Pipeline {
+  const { leadIn, program: written } = splitLeadIn(content)
+  const base = merge ? mergeStatements(written, merge) : { program: written, merged: [] as string[] }
+  const trimmed = dropMalformed(base.program)
+  const placed = placeOrphans(trimmed.program)
+  return {
+    leadIn,
+    program: placed.program,
+    placed: placed.placed,
+    dropped: trimmed.dropped,
+    repaired: base.merged,
+    inspection: inspectOpenUI(placed.program, false, trimmed.dropped),
+    rendered: renderedNames(trimmed.program),
+    renderedFinal: renderedNames(placed.program),
+  }
+}
+
+/**
+ * Everything the renderer needs for a finished reply. Repair statements from
+ * the model are used only if the result has fewer issues and nothing that
+ * rendered before stops rendering (a "fix" that deletes a section is refused).
+ */
+export function prepareOpenUI(content: string, repairStatements: string | null): PreparedOpenUI {
+  const plain = runPipeline(content, null)
+  const strip = (p: Pipeline): PreparedOpenUI => ({
+    leadIn: p.leadIn,
+    program: p.program,
+    placed: p.placed,
+    dropped: p.dropped,
+    repaired: p.repaired,
+    inspection: p.inspection,
+  })
+  if (!repairStatements) return strip(plain)
+
+  const fixed = runPipeline(content, repairStatements)
+  if (fixed.repaired.length === 0 || fixed.inspection.status !== 'ok') return strip(plain)
+  if (fixed.inspection.issues.length >= plain.inspection.issues.length) return strip(plain)
+  for (const name of plain.rendered) if (!fixed.rendered.has(name)) return strip(plain)
+  for (const name of plain.renderedFinal) if (!fixed.renderedFinal.has(name)) return strip(plain)
+  return strip(fixed)
+}

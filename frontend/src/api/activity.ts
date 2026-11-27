@@ -86,6 +86,8 @@ export interface LogRow {
   created_at: string
   status: string
   source: ActivitySource
+  /** 'openui_repair' marks a Playground reply repair (tokens and cost count, not a request). */
+  trigger_type: string | null
   agent_id: string | null
   agent_name: string | null
   api_key_id: string | null

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Bot, Send, Square, StopCircle, User, CircleAlert } from 'lucide-react'
 import type { AgentCapabilities, OutputFormat } from '../../api/agents'
 import {
@@ -11,6 +11,8 @@ import ActivityCard from './ActivityCard'
 import AgentResponseRenderer from './AgentResponseRenderer'
 import OutputFormatSelector from './OutputFormatSelector'
 import ThinkingCard from './ThinkingCard'
+import type { OpenUIRepairControl } from './openui/OpenUIRenderer'
+import { useOpenUIRepair } from './openui/useOpenUIRepair'
 
 interface ThreadPaneProps {
   workspaceId: string | null
@@ -68,10 +70,12 @@ const AssistantTurn = memo(function AssistantTurn({
   turn,
   streaming,
   onFollowUp,
+  repair,
 }: {
   turn: RenderedAssistant
   streaming: boolean
   onFollowUp?: (message: string) => void
+  repair?: OpenUIRepairControl
 }) {
   const events = collapseEvents(turn.events)
   return (
@@ -86,6 +90,7 @@ const AssistantTurn = memo(function AssistantTurn({
           content={turn.content}
           streaming={streaming}
           onFollowUp={onFollowUp}
+          repair={repair}
         />
       ) : streaming ? (
         <p className="px-1 py-1 text-[13px] text-ink-subtle">
@@ -120,11 +125,33 @@ const AssistantTurn = memo(function AssistantTurn({
 const PersistedTurn = memo(function PersistedTurn({
   message,
   onFollowUp,
+  workspaceId,
+  canRepair,
+  autoRepair,
 }: {
   message: PlaygroundMessage
   onFollowUp?: (message: string) => void
+  workspaceId: string | null
+  /** False for viewers: the hook then makes no requests and no repair controls show. */
+  canRepair: boolean
+  /** True only for the reply that arrived after a message sent in this browser. */
+  autoRepair: boolean
 }) {
-  return <AssistantTurn turn={fromPersisted(message)} streaming={false} onFollowUp={onFollowUp} />
+  const repairable =
+    canRepair && !!workspaceId && message.output_format === 'openui' && message.status === 'completed'
+  const { statements, state, request } = useOpenUIRepair({
+    workspaceId: workspaceId ?? '',
+    message,
+    auto: autoRepair,
+    enabled: repairable,
+  })
+  const auto = autoRepair && !message.openui_repair
+  const repair = useMemo<OpenUIRepairControl | undefined>(
+    () => (repairable ? { statements, state, request, auto } : undefined),
+    [repairable, statements, state, request, auto]
+  )
+  const turn = useMemo(() => fromPersisted(message), [message])
+  return <AssistantTurn turn={turn} streaming={false} onFollowUp={onFollowUp} repair={repair} />
 })
 
 export default function ThreadPane({
@@ -143,6 +170,9 @@ export default function ThreadPane({
   const [inflight, setInflight] = useState<RenderedAssistant | null>(null)
   const [error, setError] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+  // The assistant row of the last turn sent from this browser: only that reply
+  // is repaired without a click. Rows from reopened sessions get a button.
+  const [autoRepairId, setAutoRepairId] = useState<string | null>(null)
   const bottomRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -164,6 +194,7 @@ export default function ThreadPane({
     setError(null)
     setInput('')
     setSending(false)
+    setAutoRepairId(null)
   }, [session?.id])
 
   const send = async (followUp?: string) => {
@@ -229,7 +260,9 @@ export default function ThreadPane({
         outputFormat,
         controller.signal
       )) {
-        if (event.type === 'queued') {
+        if (event.type === 'message') {
+          setAutoRepairId(event.assistant_message_id)
+        } else if (event.type === 'queued') {
           queued = true
           setInflight((current) =>
             current ? { ...current, queuedPosition: event.position } : current
@@ -324,7 +357,13 @@ export default function ThreadPane({
           ) : (
             <div key={message.id} className="flex justify-start gap-2">
               <Bot className="mt-1 h-4 w-4 shrink-0 text-ink-subtle" aria-hidden />
-              <PersistedTurn message={message} onFollowUp={canFollowUp ? followUp : undefined} />
+              <PersistedTurn
+                message={message}
+                onFollowUp={canFollowUp ? followUp : undefined}
+                workspaceId={workspaceId}
+                canRepair={!readOnly}
+                autoRepair={message.id === autoRepairId}
+              />
             </div>
           )
         )}

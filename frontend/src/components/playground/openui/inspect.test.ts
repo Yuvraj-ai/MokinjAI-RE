@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { dropMalformed, inspectOpenUI, MAX_OPENUI_CHARS, placeOrphans, splitLeadIn } from './inspect'
+import {
+  dropMalformed,
+  inspectOpenUI,
+  MAX_OPENUI_CHARS,
+  mergeStatements,
+  placeOrphans,
+  prepareOpenUI,
+  splitLeadIn,
+} from './inspect'
 
 const VALID = 'root = Card([t])\nt = TextContent("Hello")'
 
@@ -203,5 +211,97 @@ describe('dropMalformed', () => {
     const issues = inspectOpenUI(dropMalformed(BROKEN).program, false, ['t2']).issues
     expect(issues).toContain('"t2" was malformed and left out')
     expect(issues).not.toContain('"t2" is referenced but never defined')
+  })
+})
+
+describe('mergeStatements', () => {
+  const PROGRAM = [
+    'root = Card([header, list])',
+    'header = CardHeader("Title", "Sub")',
+    'list = ListBlock([t1, t2])',
+    't1 = ListItem("One", "first")',
+    't2 = ListItem("Two", "second")',
+  ].join('\n')
+
+  it('replaces a statement in place', () => {
+    const result = mergeStatements(PROGRAM, 't2 = ListItem("Two", "fixed")')
+    expect(result.merged).toEqual(['t2'])
+    expect(result.program).toBe(PROGRAM.replace('"second"', '"fixed"'))
+  })
+
+  it('appends a new statement after the last statement it references', () => {
+    const result = mergeStatements(PROGRAM, 't9 = ListItem("Nine", "x")\nnote = TextContent(t1)')
+    expect(result.merged).toEqual(['t9', 'note'])
+    const lines = result.program.split('\n')
+    expect(lines.findIndex((l) => l.startsWith('note'))).toBe(lines.findIndex((l) => l.startsWith('t1')) + 1)
+    expect(lines[lines.length - 1]).toMatch(/^t9 /)
+  })
+
+  it('ignores prose and fences around the statements', () => {
+    const result = mergeStatements(
+      PROGRAM,
+      'Here is the fix:\n```\nt2 = ListItem("Two", "fixed")\n```\nHope that helps.'
+    )
+    expect(result.merged).toEqual(['t2'])
+    expect(result.program).toBe(PROGRAM.replace('"second"', '"fixed"'))
+  })
+
+  it('skips identical and malformed statements', () => {
+    const result = mergeStatements(PROGRAM, 't1 = ListItem("One", "first")\nt2 = ListItem("Two", "oops')
+    expect(result).toEqual({ program: PROGRAM, merged: [] })
+  })
+})
+
+describe('prepareOpenUI', () => {
+  const BROKEN = [
+    'root = Card([header, list, tail])',
+    'header = CardHeader("Title", "Sub")',
+    'list = ListBlock([t1, t2, t3])',
+    't1 = ListItem("One", "first")',
+    't2 = Strong cheap releases let companies self-host — the layer stops being scarce.")',
+    't3 = ListItem("Three", "third")',
+    'tail = TextContent("End")',
+  ].join('\n')
+
+  const RIEMANN = [
+    'root = Card([header, statementSec, whySec])',
+    'header = CardHeader("Title", "Sub")',
+    'statementSec = Card([secWhy])',
+    'secWhy = TextContent("Why", "default")',
+  ].join('\n')
+
+  it('merges a repaired statement and clears the issue', () => {
+    const result = prepareOpenUI(BROKEN, 't2 = ListItem("Two", "second")')
+    expect(result.repaired).toEqual(['t2'])
+    expect(result.dropped).toEqual([])
+    expect(result.inspection.issues).toEqual([])
+  })
+
+  it('returns the unrepaired result when there are no statements', () => {
+    const result = prepareOpenUI(BROKEN, null)
+    expect(result.repaired).toEqual([])
+    expect(result.dropped).toEqual(['t2'])
+  })
+
+  it('accepts a root that drops an undefined name while every section still renders', () => {
+    expect(prepareOpenUI(RIEMANN, null).inspection.issues.join(' ')).toMatch(/whySec/)
+    const result = prepareOpenUI(RIEMANN, 'root = Card([header, statementSec])')
+    expect(result.repaired).toEqual(['root'])
+    expect(result.inspection.issues).toEqual([])
+    expect(result.program).toMatch(/statementSec = Card\(\[secWhy\]\)/)
+  })
+
+  it('rejects a repair that deletes a rendered section', () => {
+    const result = prepareOpenUI(RIEMANN, 'root = Card([header])')
+    expect(result.repaired).toEqual([])
+    expect(result.program).toBe(RIEMANN)
+    expect(result.inspection.issues.join(' ')).toMatch(/whySec/)
+  })
+
+  it('merges a whole-program answer statement by statement', () => {
+    const whole = BROKEN.replace(/^t2 = .*$/m, 't2 = ListItem("Two", "second")')
+    const result = prepareOpenUI(BROKEN, whole)
+    expect(result.repaired).toEqual(['t2'])
+    expect(result.inspection.issues).toEqual([])
   })
 })

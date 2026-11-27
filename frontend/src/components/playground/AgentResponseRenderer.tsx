@@ -5,6 +5,7 @@ import { OUTPUT_FORMAT_LABELS } from '../../lib/outputFormat'
 import { cn } from '../../lib/utils'
 import MarkdownRenderer from './MarkdownRenderer'
 import RenderBoundary from './RenderBoundary'
+import type { OpenUIRepairControl } from './openui/OpenUIRenderer'
 
 // OpenUI ships about 1 MB gzipped, so it loads only when a reply needs it.
 const OpenUIRenderer = lazy(() => import('./openui/OpenUIRenderer'))
@@ -14,6 +15,8 @@ interface AgentResponseRendererProps {
   content: string
   streaming: boolean
   onFollowUp?: (message: string) => void
+  /** Model repair for a stored OpenUI reply (see OpenUIRenderer). */
+  repair?: OpenUIRepairControl
 }
 
 function RawText({ content }: { content: string }) {
@@ -34,6 +37,7 @@ export default function AgentResponseRenderer({
   content,
   streaming,
   onFollowUp,
+  repair,
 }: AgentResponseRendererProps) {
   const [raw, setRaw] = useState(false)
   const [asMarkdown, setAsMarkdown] = useState(false)
@@ -67,6 +71,7 @@ export default function AgentResponseRenderer({
             streaming={streaming}
             onFollowUp={onFollowUp}
             onInvalid={failure}
+            repair={repair}
           />
         </Suspense>
       </RenderBoundary>

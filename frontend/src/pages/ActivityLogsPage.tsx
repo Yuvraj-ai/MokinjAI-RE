@@ -34,6 +34,11 @@ const STATUS_TONE: Record<string, BadgeTone> = {
 
 const SOURCE_LABEL: Record<string, string> = { api: 'API', playground: 'Playground', workflow: 'Workflow' }
 
+/** A repair of a Playground reply is its own row, labelled Repair. */
+function sourceLabel(row: Pick<LogRow, 'source' | 'trigger_type'>): string {
+  return row.trigger_type === 'openui_repair' ? 'Repair' : SOURCE_LABEL[row.source]
+}
+
 function when(iso: string): string {
   return new Date(iso).toLocaleString([], {
     month: 'short',
@@ -143,7 +148,7 @@ function DetailDrawer({
                   label="API key"
                   value={detail.api_key_name ? `${detail.api_key_name} (${detail.api_key_prefix?.slice(-3)})` : '—'}
                 />
-                <Field label="Source" value={SOURCE_LABEL[detail.source]} />
+                <Field label="Source" value={sourceLabel(detail)} />
                 <Field
                   label="Model"
                   value={detail.model_id ? `${detail.provider ?? ''}/${detail.model_id}` : '—'}
@@ -397,7 +402,7 @@ export default function ActivityLogsPage() {
                       <Td className="whitespace-nowrap text-ink-muted">
                         {row.api_key_name ?? '—'}
                       </Td>
-                      <Td className="text-ink-muted">{SOURCE_LABEL[row.source]}</Td>
+                      <Td className="text-ink-muted">{sourceLabel(row)}</Td>
                       <Td mono className="whitespace-nowrap text-ink-muted">
                         <span
                           title={

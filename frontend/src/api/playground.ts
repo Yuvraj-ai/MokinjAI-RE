@@ -31,6 +31,14 @@ export interface ActivityEvent {
   names?: string[]
 }
 
+export interface OpenUIRepair {
+  attempts: number
+  status: 'running' | 'returned' | 'failed'
+  statements: string | null
+  error: string | null
+  execution_id: string
+}
+
 export interface PlaygroundMessage {
   id: string
   session_id: string
@@ -45,6 +53,8 @@ export interface PlaygroundMessage {
   execution_id: string | null
   /** How the reply was generated; older rows come back as 'markdown'. */
   output_format?: OutputFormat
+  /** Model-written corrections for an OpenUI reply; null until a repair was tried. */
+  openui_repair: OpenUIRepair | null
   created_at: string
 }
 
@@ -248,4 +258,21 @@ export async function* streamSessionChat(
         }
     }
   }
+}
+
+/**
+ * Ask the model for corrected OpenUI statements for one reply. A failed model
+ * call still answers 200 with status 'failed'. A 409 carries one of
+ * 'repair_in_progress', 'repair_attempts_exhausted' or 'not_repairable'.
+ */
+export async function repairOpenUI(
+  workspaceId: string,
+  messageId: string,
+  issues: string[]
+): Promise<OpenUIRepair> {
+  const response = await apiClient.post<OpenUIRepair>(
+    `/api/workspaces/${workspaceId}/playground/messages/${messageId}/openui-repair`,
+    { issues }
+  )
+  return response.data
 }
