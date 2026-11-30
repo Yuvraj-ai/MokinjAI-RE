@@ -64,12 +64,21 @@ from app.services.chat_files import (
     GeneratedFileInput,
     delivered_payload,
     link_attachments,
+    load_history_files,
     persist_generated_files,
     prepare_attachments,
 )
 from app.services.file_switches import FileSwitches, resolve_file_switches
 from app.services.model_inputs import accepts_image, tool_images_enabled
-from app.services.media_history import NOTE_NO_MESSAGE, load_image_blocks, normalise_content
+from app.services.media_history import (
+    NOTE_NO_MESSAGE,
+    build_history,
+    compaction_threshold,
+    fit_media_to_threshold,
+    image_token_estimate,
+    load_image_blocks,
+    normalise_content,
+)
 from app.services.connector_runtime import load_connector_tools
 from app.services.output_formats import (
     DEFAULT_OUTPUT_FORMAT,
@@ -1042,6 +1051,9 @@ async def stream_turn(
     assistant_message_id: str | None = None
     # Uploads this turn names, in upload order (only with file features on).
     attached_rows: list[Any] = []
+    # Image uploads of earlier user messages, by message id (file features only).
+    history_files: dict[str, list[Any]] = {}
+    model_supports_image = False
 
     def _remember(event: dict[str, Any]) -> None:
         if len(activity) < ACTIVITY_EVENT_CAP:
@@ -1135,6 +1147,11 @@ async def stream_turn(
                     ids=attachment_ids,
                 )
 
+            if file_features:
+                history_files = await load_history_files(
+                    db, session_id, [row.id for row in history_rows if row.role == "user"]
+                )
+
             # Both rows exist before any failure can happen: the message event
             # carries real ids, and an error turn deletes the empty assistant
             # row rather than leaving a phantom bubble.
@@ -1186,6 +1203,11 @@ async def stream_turn(
             # Only the Playground opts in; `/v1` and subagents never reach the resolver.
             file_switches = resolve_file_switches(agent) if file_features else None
             persist_output = file_switches is not None and file_switches.document_output
+            model_supports_image = (
+                file_switches is not None
+                and file_switches.media_upload
+                and accepts_image(validated.profile.input_modalities)
+            )
             session_created_by = chat_session.created_by
             sandbox_config, slot = _plan_slot(
                 workspace_id, validated, persist_output=persist_output
@@ -1272,15 +1294,32 @@ async def stream_turn(
             await _flush_activity(assistant_message_id, activity)
             yield {"event": "activity", "data": unavailable_event}
 
-        history = [
-            HumanMessage(content=row.content)
-            if row.role == "user"
-            else AIMessage(content=row.content)
-            for row in history_rows
-        ]
+        if file_features:
+            history = await build_history(
+                history_rows,
+                history_files,
+                model_supports_image=model_supports_image,
+                storage=get_storage(),
+            )
+        else:
+            history = [
+                HumanMessage(content=row.content)
+                if row.role == "user"
+                else AIMessage(content=row.content)
+                for row in history_rows
+            ]
         history.append(
             await _new_turn_message(content, attached_rows, file_features=file_features)
         )
+        if file_features and any(
+            isinstance(message.content, list) for message in history[:-1]
+        ):
+            history = fit_media_to_threshold(
+                history,
+                compaction_threshold(validated.profile),
+                tokens_per_image=image_token_estimate(validated.profile.provider),
+                protected_tail=1,
+            )
 
         streamed = False
         final_text = ""

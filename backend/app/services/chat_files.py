@@ -481,6 +481,37 @@ async def prepare_attachments(
     return rows
 
 
+async def load_history_files(
+    db: AsyncSession, session_id: str, user_message_ids: Sequence[str]
+) -> dict[str, list[ChatFile]]:
+    """Image uploads linked to earlier user messages, in upload order, any status.
+
+    Expired and deleted rows are included on purpose: history shows them as a note.
+    """
+    if not user_message_ids:
+        return {}
+    rows = (
+        (
+            await db.execute(
+                select(ChatFile)
+                .where(
+                    ChatFile.session_id == session_id,
+                    ChatFile.message_id.in_(list(user_message_ids)),
+                    ChatFile.origin == "chat_upload",
+                    ChatFile.category == "image",
+                )
+                .order_by(ChatFile.created_at, ChatFile.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    grouped: dict[str, list[ChatFile]] = {}
+    for row in rows:
+        grouped.setdefault(row.message_id, []).append(row)
+    return grouped
+
+
 async def link_attachments(
     db: AsyncSession,
     *,

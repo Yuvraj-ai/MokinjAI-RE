@@ -582,3 +582,29 @@ def test_require_active_raises_gone_for_expired_and_deleted():
         with pytest.raises(GoneException) as exc:
             chat_files.require_active(row, NOW)
         assert exc.value.status_code == 410
+
+
+async def test_load_history_files_returns_only_user_images_in_order(db_session, test_workspace, test_user):
+    from app.models.chat import ChatMessage
+
+    _, session = await _session(db_session, test_workspace.id, test_user.id)
+    _, other_session = await _session(db_session, test_workspace.id, test_user.id, name="Other")
+    user = ChatMessage(session_id=session.id, role="user", content="u")
+    assistant = ChatMessage(session_id=session.id, role="assistant", content="a")
+    other_user = ChatMessage(session_id=other_session.id, role="user", content="o")
+    db_session.add_all([user, assistant, other_user])
+    await db_session.commit()
+    base = datetime.now(timezone.utc)
+    common = dict(session_id=session.id, category="image", mime_type="image/png")
+    second = await make_chat_file(db_session, test_workspace.id, message_id=user.id, created_at=base + timedelta(seconds=2), **common)
+    first = await make_chat_file(db_session, test_workspace.id, message_id=user.id, created_at=base + timedelta(seconds=1), **common)
+    expired = await make_chat_file(db_session, test_workspace.id, message_id=user.id, created_at=base + timedelta(seconds=3), expires_at=base - timedelta(days=1), **common)
+    deleted = await make_chat_file(db_session, test_workspace.id, message_id=user.id, created_at=base + timedelta(seconds=4), deleted_at=base, **common)
+    await make_chat_file(db_session, test_workspace.id, message_id=user.id, session_id=session.id)  # a document
+    await make_chat_file(db_session, test_workspace.id, message_id=assistant.id, **common)  # an assistant row
+    await make_chat_file(db_session, test_workspace.id, message_id=other_user.id, session_id=other_session.id, category="image", mime_type="image/png")
+
+    found = await chat_files.load_history_files(db_session, session.id, [user.id])
+    assert list(found) == [user.id]
+    assert [row.id for row in found[user.id]] == [first.id, second.id, expired.id, deleted.id]
+    assert await chat_files.load_history_files(db_session, session.id, []) == {}
