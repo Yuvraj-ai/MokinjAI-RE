@@ -58,6 +58,7 @@ from app.services.agent_tools import (
     subagent_tool,
     user_tool,
 )
+from app.services.chat_files import GeneratedFileInput, delivered_payload, persist_generated_files
 from app.services.file_switches import FileSwitches, resolve_file_switches
 from app.services.model_inputs import tool_images_enabled
 from app.services.connector_runtime import load_connector_tools
@@ -863,6 +864,61 @@ async def _flush_activity(assistant_message_id: str, activity: list[dict]) -> No
             await db.commit()
 
 
+async def _deliver_run_files(
+    *,
+    sandbox: Any,
+    workspace_id: str,
+    session_id: str,
+    message_id: str | None,
+    execution_id: str,
+    created_by: str | None,
+    now: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Persist the run's valid output files and describe the outcome as activity events.
+
+    Called at most once per run, before the assistant message is written. Never raises:
+    a failure is logged and becomes `files_not_delivered` with `storage_error`.
+    """
+    delivered: list[dict[str, Any]] = []
+    failed: list[dict[str, str]] = []
+    names: list[str] = []
+    try:
+        outputs = await asyncio.to_thread(sandbox.collect_run_outputs)
+        if outputs.lost:
+            logger.warning(f"Sandbox lost; {len(outputs.lost)} announced files not delivered")
+            failed.extend({"name": name, "reason": "container_lost"} for name in outputs.lost)
+        names = [item.name for item in outputs.files]
+        if outputs.files:
+            async with async_session() as db:
+                result = await persist_generated_files(
+                    db,
+                    get_storage(),
+                    workspace_id=workspace_id,
+                    session_id=session_id,
+                    message_id=message_id,
+                    execution_id=execution_id,
+                    created_by=created_by,
+                    files=[GeneratedFileInput(item.name, item.data) for item in outputs.files],
+                    now=now,
+                )
+                delivered = delivered_payload(result.rows)
+            for name, reason in result.failed:
+                if reason != "storage_error":
+                    logger.warning(f"Generated file {name} not delivered: {reason}")
+                failed.append({"name": name, "reason": reason})
+    except Exception:
+        logger.exception(f"Delivering the files of run {execution_id} failed")
+        delivered = []
+        failed = [item for item in failed if item["reason"] == "container_lost"]
+        failed.extend({"name": name, "reason": "storage_error"} for name in names)
+    events: list[dict[str, Any]] = []
+    if delivered:
+        events.append({"type": "files_delivered", "files": delivered})
+    if failed:
+        events.append({"type": "files_not_delivered", "files": failed})
+    return events
+
+
 async def stream_turn(
     workspace_id: str,
     session_id: str,
@@ -888,6 +944,7 @@ async def stream_turn(
     file_switches: FileSwitches | None = None
     persist_output = False
     session_created_by: str | None = None  # the delivery step stamps generated files with it
+    files_delivered_once = False
 
     content_parts: list[str] = []
     reasoning_parts: list[str] = []
@@ -934,6 +991,24 @@ async def stream_turn(
         else:
             keys = [only] if only in pending_errors else []
         return [_finish_tool(key, pending_errors.pop(key)) for key in keys]
+
+    async def _deliver_once() -> list[dict[str, Any]]:
+        """Persist the run's files (persist mode only) and remember the events, once."""
+        nonlocal files_delivered_once
+        if files_delivered_once or sandbox is None or not persist_output:
+            return []
+        files_delivered_once = True
+        events = await _deliver_run_files(
+            sandbox=sandbox,
+            workspace_id=workspace_id,
+            session_id=session_id,
+            message_id=assistant_message_id,
+            execution_id=execution_id,
+            created_by=session_created_by,
+        )
+        for event in events:
+            _remember(event)
+        return events
 
     try:
         async with async_session() as db:
@@ -1223,6 +1298,9 @@ async def stream_turn(
         if not streamed and text:
             yield {"event": "token", "data": {"delta": text}}
 
+        for file_event in await _deliver_once():
+            yield {"event": "activity", "data": file_event}
+
         cost = _cost(validated.profile, usage)
         await _write_assistant_message(
             assistant_message_id,
@@ -1257,6 +1335,7 @@ async def stream_turn(
         _release_pending()
         if assistant_message_id is not None:
             partial = "".join(content_parts)
+            await _deliver_once()
             await _write_assistant_message(
                 assistant_message_id,
                 content=partial,
@@ -1342,6 +1421,7 @@ async def stream_turn(
         if assistant_message_id is not None and not content_parts and not reasoning_parts and not activity:
             await _delete_assistant_message(assistant_message_id)
         else:
+            file_events = await _deliver_once()
             await _write_assistant_message(
                 assistant_message_id,
                 content="".join(content_parts),
@@ -1352,6 +1432,8 @@ async def stream_turn(
                 usage=usage,
                 cost=None,
             )
+            for file_event in file_events:
+                yield {"event": "activity", "data": file_event}
         yield {"event": "error", "data": {"detail": detail}}
 
     finally:
