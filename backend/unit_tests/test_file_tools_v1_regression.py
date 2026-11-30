@@ -119,3 +119,48 @@ def test_public_router_never_opts_in():
     text = router.read_text()
     assert "file_features" not in text
     assert "persist_output" not in text
+
+
+@pytest.mark.asyncio
+async def test_v1_style_turn_with_persisted_switches_gets_no_file_features(
+    db_session, session_factory, test_workspace, monkeypatch, encryption_key
+):
+    agent, chat_session, execution = await setup_agent(
+        db_session,
+        test_workspace,
+        attach=["handbook.txt"],
+        files={"media_upload": ["image"], "document_upload": True, "document_output": True},
+    )
+    spy = _Spy()
+    monkeypatch.setattr("app.services.agent_runtime.resolve_file_switches", spy, raising=False)
+    capture = Capture()
+    install_runtime(monkeypatch, session_factory, capture=capture)
+
+    events = [
+        event
+        async for event in stream_turn(test_workspace.id, chat_session.id, "hi", execution.id)
+    ]
+
+    assert events
+    assert [tool.name for tool in capture.tools] == ["execute_python"]
+    assert capture.tools[0].description == legacy_python_description("none")
+    assert getattr(capture.sessions[0], "persist_output", False) is False
+    prompt = capture.prompts[-1]
+    for banned in ("read_file", "write_file", "[fileops", "not delivered", "cannot process images"):
+        assert banned not in prompt
+    count = (await db_session.execute(select(func.count()).select_from(ChatFile))).scalar_one()
+    assert count == 0
+    assert all(isinstance(message.content, str) for message in capture.payloads[-1]["messages"])
+    assert spy.calls == []
+
+
+def test_public_router_untouched_by_agent_files():
+    text = (Path(__file__).resolve().parents[1] / "app" / "routers" / "public.py").read_text()
+    for name in (
+        "resolve_file_switches",
+        "media_notice",
+        "AgentFiles",
+        "check_upload_allowed",
+        "normalise_files",
+    ):
+        assert name not in text
