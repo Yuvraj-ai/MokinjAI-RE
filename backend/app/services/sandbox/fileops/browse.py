@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from datetime import datetime, timezone
 
 from . import kinds, render
@@ -53,6 +54,12 @@ def _mtime(entry: Entry) -> str:
 def _type(entry: Entry) -> str:
     if entry.is_dir:
         return "directory"
+    try:
+        regular = stat.S_ISREG(os.lstat(entry.real).st_mode)
+    except OSError:
+        return "unknown"
+    if not regular:
+        return "special"
     ext = os.path.splitext(entry.virtual)[1].lower()
     if ext in _EXTENSION_TYPES:
         return _EXTENSION_TYPES[ext]

@@ -208,6 +208,27 @@ def test_list_files_recursive_walks_data_subdirectories(state):
     assert "sub/one.csv\t" in deep and "sub/deep/two.md\t" in deep
 
 
+def test_list_files_does_not_open_a_fifo(state):
+    import signal
+
+    os.mkfifo(f"{state.output_dir}/pipe")
+    put_output(state, "ok.txt", "fine")
+
+    def _hang(*_):
+        raise AssertionError("list_files blocked on a FIFO")
+
+    old = signal.signal(signal.SIGALRM, _hang)
+    signal.alarm(3)
+    try:
+        out = browse.list_files(state, {"path": "."})
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old)
+    rows = {line.split("\t")[0]: line.split("\t") for line in out["text"].split("\n") if "\t" in line}
+    assert rows["pipe"][2] == "special"
+    assert rows["ok.txt"][2] == "text/plain"
+
+
 def test_list_files_on_a_missing_path_says_what_to_do(state):
     out = browse.list_files(state, {"path": "nope"})
     assert out["ok"] is False
