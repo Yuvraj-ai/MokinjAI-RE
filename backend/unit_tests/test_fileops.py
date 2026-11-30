@@ -162,6 +162,38 @@ def test_zip_entry_count_requires_the_walk_to_end_at_the_end_record():
     assert zip_entry_count(bytes(data)) is None
 
 
+def _zip64_locator_zip(n_entries: int) -> bytes:
+    """Zip whose plain end record is all zero but a Zip64 locator holds the truth."""
+    base = zip_bytes({f"e{i}": b"x" for i in range(n_entries)})
+    pos = _eocd_pos(base)
+    total, size_cd, cd_offset = struct.unpack_from("<HII", base, pos + 10)
+    z64 = struct.pack(
+        "<4sQHHIIQQQQ", b"PK\x06\x06", 44, 45, 45, 0, 0, total, total, size_cd, cd_offset
+    )
+    locator = struct.pack("<4sIQI", b"PK\x06\x07", 0, pos, 1)
+    zero_eocd = struct.pack("<4sHHHHIIH", EOCD, 0, 0, 0, 0, 0, 0, 0)
+    return base[:pos] + z64 + locator + zero_eocd
+
+
+def test_zip_entry_count_treats_a_zip64_locator_as_too_many():
+    assert zip_entry_count(_zip64_locator_zip(3)) > MAX_ZIP_ENTRIES
+
+
+def test_zip_precheck_rejects_a_zip64_locator_before_building_a_zipfile(monkeypatch):
+    data = _zip64_locator_zip(3)
+    _no_zipfile(monkeypatch)
+    with pytest.raises(FileOpsError) as exc:
+        zip_precheck(data)
+    assert exc.value.code == "zip_too_many_entries"
+
+
+def test_zip_entry_count_handles_data_prepended_to_the_archive():
+    base = zip_bytes({f"e{i}": b"x" for i in range(5)})
+    # prepended bytes make the stored cd_offset wrong; zipfile reads the
+    # directory at eocd_pos - size_cd, and so must the count
+    assert zip_entry_count(b"JUNK" * 10 + base) == 5
+
+
 def test_is_encrypted_detects_cfb_with_encryption_info():
     assert is_encrypted(cfb_encrypted()) is True
     enc_pkg = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + "EncryptedPackage".encode("utf-16-le")

@@ -19,6 +19,8 @@ _EOCD_SIG = b"PK\x05\x06"
 _EOCD_LEN = 22
 _EOCD_SEARCH = 65_535 + _EOCD_LEN
 _CD_SIG = b"PK\x01\x02"
+_ZIP64_LOCATOR_SIG = b"PK\x06\x07"
+_ZIP64_LOCATOR_LEN = 20
 _CD_HEADER_LEN = 46
 _CONTENT_TYPES_CAP = 1024 * 1024
 _CFB_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
@@ -50,6 +52,11 @@ def zip_entry_count(data: bytes) -> int | None:
     (total,) = struct.unpack_from("<H", data, idx + 10)
     size_cd, cd_offset = struct.unpack_from("<II", data, idx + 12)
     if total == 0xFFFF or size_cd == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF:
+        return MAX_ZIP_ENTRIES + 1
+    # zipfile prefers the Zip64 end record whenever a locator precedes the end
+    # record, whatever the plain record says, so a locator means "too many".
+    loc = idx - _ZIP64_LOCATOR_LEN
+    if loc >= 0 and data[loc : loc + 4] == _ZIP64_LOCATOR_SIG:
         return MAX_ZIP_ENTRIES + 1
     pos = idx - size_cd
     if pos < 0:
