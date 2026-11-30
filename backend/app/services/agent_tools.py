@@ -10,10 +10,10 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Literal
 
 from langchain_core.tools import BaseTool, StructuredTool
-from pydantic import BaseModel, Field, create_model
+from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from app.crypto import decrypt_api_key
 from app.models.external_database import ExternalDatabaseConnection
@@ -90,6 +90,177 @@ TRUNCATION_MARKER = "\n… [truncated]"
 
 def _truncate(text: str) -> str:
     return text if len(text) <= STDOUT_LIMIT else text[:STDOUT_LIMIT] + TRUNCATION_MARKER
+
+
+# ---------------------------------------------------------------------------
+# File tools: thin wrappers over the sandbox `fileop` job. The guards live in the
+# kernel; a guard refusal comes back as normal text so it never counts as a tool failure.
+
+RESERVED_TOOL_NAMES = frozenset(
+    {
+        "inspect_file",
+        "list_files",
+        "find_files",
+        "grep_files",
+        "read_file",
+        "write_file",
+        "edit_file",
+        "file_format_guide",
+        "office_recalculate",
+        "office_render",
+        "office_convert",
+        "execute_python",
+        "read_skill",
+    }
+)
+FILEOP_TIMEOUT_S = 30.0
+GREP_TIMEOUT_S = 10.0
+GREP_TIMEOUT_TEXT = (
+    "the search took too long; simplify the pattern or use literal=true"
+)
+
+
+class InspectFileInput(BaseModel):
+    path: str = Field(description="File path, relative to the sandbox root (library files and your outputs).")
+
+
+class ListFilesInput(BaseModel):
+    path: str = Field(default=".", description="Folder to list.")
+    recursive: bool = Field(default=False, description="Also list sub-folders.")
+    limit: int = Field(default=200, description="Most entries to return.")
+    offset: int = Field(default=0, description="Entries to skip (for the next page).")
+
+
+class FindFilesInput(BaseModel):
+    pattern: str = Field(description="Glob such as '*.csv' or '**/*.md'.")
+    path: str = Field(default=".", description="Folder to search from.")
+    limit: int = Field(default=100, description="Most matches to return.")
+
+
+class GrepFilesInput(BaseModel):
+    pattern: str = Field(description="Regular expression (or plain text with literal=true).")
+    path: str = Field(default=".", description="File or folder to search.")
+    glob: str | None = Field(default=None, description="Only files whose name matches this glob.")
+    literal: bool = Field(default=False, description="Treat the pattern as plain text.")
+    output: Literal["files", "content", "count"] = Field(
+        default="files", description="'files' lists matching files, 'content' shows lines, 'count' counts."
+    )
+    context: int = Field(default=0, description="Lines of context around each match (content only).")
+    limit: int = Field(default=100, description="Most results to return.")
+
+
+class ReadFileInput(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    path: str = Field(description="File to read.")
+    offset: int = Field(default=1, description="First line, row, paragraph or slide to show (1-based).")
+    limit: int = Field(default=200, description="How many lines, rows, paragraphs or slides to show.")
+    pages: str | None = Field(default=None, description="PDF pages such as '3-4'.")
+    sheet: str | None = Field(default=None, description="Spreadsheet sheet name.")
+    range: str | None = Field(default=None, description="Spreadsheet cell range such as 'A1:F20'.")
+    as_: Literal["auto", "images"] = Field(
+        default="auto", alias="as", description="'images' shows PDF pages or a picture as images."
+    )
+
+
+class WriteFileInput(BaseModel):
+    path: str = Field(description="Plain file name for the new file (.txt .md .csv .json .html .svg .py).")
+    content: str = Field(description="The whole file content.")
+    overwrite: bool = Field(default=False, description="Replace the file if it exists (read it first).")
+
+
+class EditFileInput(BaseModel):
+    path: str = Field(description="Text file to edit (read it first).")
+    old_string: str = Field(description="Exact text to replace.")
+    new_string: str = Field(description="Replacement text.")
+    replace_all: bool = Field(default=False, description="Replace every match, not just a unique one.")
+
+
+def _fileop_tool(
+    session: SandboxSession,
+    *,
+    name: str,
+    op: str,
+    description: str,
+    schema: type[BaseModel],
+    tool_images: bool = False,
+    timeout: float = FILEOP_TIMEOUT_S,
+) -> BaseTool:
+    async def call(**kwargs: Any) -> Any:
+        args = {key: value for key, value in kwargs.items() if value is not None}
+        if "as_" in args:
+            args["as"] = args.pop("as_")
+        if op == "read" and not tool_images:
+            args["images"] = False
+        try:
+            result = await asyncio.wait_for(
+                asyncio.to_thread(session.execute_fileop, op, args, timeout),
+                timeout=TOOL_TIMEOUT_S,
+            )
+        except asyncio.TimeoutError:
+            return f"Tool error (timeout): '{name}' did not finish within {TOOL_TIMEOUT_S:g}s."
+        if result.error is not None:
+            if op == "grep" and result.error.kind == "timeout":
+                return GREP_TIMEOUT_TEXT
+            return f"Tool error ({result.error.kind}): {result.error.message}"
+        if tool_images and result.images:
+            return [
+                {"type": "text", "text": result.text},
+                *(
+                    {"type": "image", "base64": image["base64"], "mime_type": image["mime_type"]}
+                    for image in result.images
+                ),
+            ]
+        return result.text
+
+    return StructuredTool(name=name, description=description, args_schema=schema, coroutine=call)
+
+
+def file_read_tools(session: SandboxSession, *, tool_images: bool) -> list[BaseTool]:
+    """inspect, list, find, grep and read over the sandbox's files."""
+    footer = "Results end with a [fileops: ...] line giving the exact next call."
+    return [
+        _fileop_tool(
+            session, name="inspect_file", op="inspect", schema=InspectFileInput,
+            description="Show a file's type, size and structure (sheets, pages, dimensions) without reading its content. " + footer,
+        ),
+        _fileop_tool(
+            session, name="list_files", op="list", schema=ListFilesInput,
+            description="List the files available to you: attached library files and files you wrote. " + footer,
+        ),
+        _fileop_tool(
+            session, name="find_files", op="find", schema=FindFilesInput,
+            description="Find files by name with a glob pattern. " + footer,
+        ),
+        _fileop_tool(
+            session, name="grep_files", op="grep", schema=GrepFilesInput, timeout=GREP_TIMEOUT_S,
+            description="Search text files for a pattern. " + footer,
+        ),
+        _fileop_tool(
+            session, name="read_file", op="read", schema=ReadFileInput, tool_images=tool_images,
+            description=(
+                "Read a file: text, CSV, Excel, Word, PowerPoint, PDF or an image. "
+                "Read a file before editing it. " + footer
+            ),
+        ),
+    ]
+
+
+def file_write_tools(session: SandboxSession) -> list[BaseTool]:
+    """write_file and edit_file for text files in the run's output."""
+    return [
+        _fileop_tool(
+            session, name="write_file", op="write", schema=WriteFileInput,
+            description=(
+                "Create a text file (.txt .md .csv .json .html .svg .py) that is delivered to the user. "
+                "Use execute_python for other formats."
+            ),
+        ),
+        _fileop_tool(
+            session, name="edit_file", op="edit", schema=EditFileInput,
+            description="Replace exact text in a text file you have read. The result shows the diff.",
+        ),
+    ]
 
 
 def sandbox_python_tool(session: SandboxSession, filenames: list[str]) -> BaseTool:
