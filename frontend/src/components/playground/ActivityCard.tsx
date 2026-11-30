@@ -13,6 +13,7 @@ import {
   Wrench,
 } from 'lucide-react'
 import type { ActivityEvent } from '../../api/playground'
+import { notDeliveredLabel } from '../../lib/filePreview'
 
 const KIND_META: Record<
   string,
@@ -88,6 +89,27 @@ function UnavailableCard({ names }: { names: string[] }) {
   )
 }
 
+/** Files the agent made that could not be delivered, with the reason in plain words. */
+function NotDeliveredCard({ event }: { event: ActivityEvent }) {
+  const lines = (Array.isArray(event.files) ? event.files : []).map((item) => {
+    const name = typeof item?.name === 'string' ? item.name : 'file'
+    const reason = typeof item?.reason === 'string' ? item.reason : 'unknown'
+    return `${name}: ${notDeliveredLabel(reason)}`
+  })
+  return (
+    <div className="mb-1.5 rounded-lg border border-line bg-status-warning-soft px-3 py-1.5 text-[11.5px] text-status-warning">
+      <p className="flex items-center gap-1.5 font-medium">
+        <TriangleAlert className="h-3 w-3 shrink-0" aria-hidden /> Some files were not delivered
+      </p>
+      <ul className="mt-1 list-disc pl-6">
+        {lines.map((line, index) => (
+          <li key={index}>{line}</li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 /**
  * One collapsible activity card (spec P3). Live tool_start rows show a
  * spinner feel via the "Calling —" label; tool_end swaps in the result and
@@ -95,6 +117,9 @@ function UnavailableCard({ names }: { names: string[] }) {
  */
 export default memo(function ActivityCard({ event }: { event: ActivityEvent }) {
   const [open, setOpen] = useState(false)
+  // Delivered files show as chips under the reply; a card would repeat them.
+  if (event.type === 'files_delivered') return null
+  if (event.type === 'files_not_delivered') return <NotDeliveredCard event={event} />
   if (event.type === 'unavailable') return <UnavailableCard names={event.names ?? []} />
   const isFiles = event.type === 'files_staged'
   const Icon = isFiles ? FolderOpen : (KIND_META[event.kind ?? 'tool'] ?? KIND_META.tool).icon

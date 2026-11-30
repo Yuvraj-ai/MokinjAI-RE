@@ -1,6 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Bot, Send, Square, StopCircle, User, CircleAlert } from 'lucide-react'
 import type { AgentCapabilities, OutputFormat } from '../../api/agents'
+import type { ChatFile } from '../../api/chatFiles'
+import { attachmentsForTurn } from '../../lib/filePreview'
 import {
   streamSessionChat,
   type ActivityEvent,
@@ -9,6 +11,7 @@ import {
 } from '../../api/playground'
 import ActivityCard from './ActivityCard'
 import AgentResponseRenderer from './AgentResponseRenderer'
+import AttachmentChips from './AttachmentChips'
 import OutputFormatSelector from './OutputFormatSelector'
 import ThinkingCard from './ThinkingCard'
 import type { OpenUIRepairControl } from './openui/OpenUIRenderer'
@@ -36,6 +39,8 @@ interface RenderedAssistant {
   usage: PlaygroundMessage['usage']
   cost_usd: number | null
   format: OutputFormat
+  /** Persisted chat files of the reply; a live turn has none and reads its events. */
+  attachments?: ChatFile[]
   /** Position in the sandbox wait line; set only while the run is queued. */
   queuedPosition?: number | null
 }
@@ -49,6 +54,7 @@ function fromPersisted(message: PlaygroundMessage): RenderedAssistant {
     usage: message.usage,
     cost_usd: message.cost_usd,
     format: message.output_format ?? 'markdown',
+    attachments: message.attachments,
   }
 }
 
@@ -71,13 +77,18 @@ const AssistantTurn = memo(function AssistantTurn({
   streaming,
   onFollowUp,
   repair,
+  workspaceId,
+  canSave,
 }: {
   turn: RenderedAssistant
   streaming: boolean
   onFollowUp?: (message: string) => void
   repair?: OpenUIRepairControl
+  workspaceId: string | null
+  canSave: boolean
 }) {
   const events = collapseEvents(turn.events)
+  const files = attachmentsForTurn(turn.attachments, turn.events)
   return (
     <div className="flex min-w-0 max-w-[85%] flex-col">
       {turn.reasoning && <ThinkingCard reasoning={turn.reasoning} live={streaming && !turn.content} />}
@@ -97,6 +108,9 @@ const AssistantTurn = memo(function AssistantTurn({
           {turn.queuedPosition ? `Waiting for a sandbox slot (position ${turn.queuedPosition})…` : '…'}
         </p>
       ) : null}
+      {workspaceId && files.length > 0 && (
+        <AttachmentChips workspaceId={workspaceId} files={files} canSave={canSave} layout="chips" />
+      )}
       {turn.status === 'stopped' && (
         <span className="mx-1 flex items-center gap-1 text-[10.5px] text-ink-subtle">
           <StopCircle className="h-3 w-3" aria-hidden /> stopped
@@ -128,6 +142,7 @@ const PersistedTurn = memo(function PersistedTurn({
   workspaceId,
   canRepair,
   autoRepair,
+  canSave,
 }: {
   message: PlaygroundMessage
   onFollowUp?: (message: string) => void
@@ -136,6 +151,8 @@ const PersistedTurn = memo(function PersistedTurn({
   canRepair: boolean
   /** True only for the reply that arrived after a message sent in this browser. */
   autoRepair: boolean
+  /** Editors and above may save a chat file to the library. */
+  canSave: boolean
 }) {
   const repairable =
     canRepair && !!workspaceId && message.output_format === 'openui' && message.status === 'completed'
@@ -151,7 +168,16 @@ const PersistedTurn = memo(function PersistedTurn({
     [repairable, statements, state, request, auto]
   )
   const turn = useMemo(() => fromPersisted(message), [message])
-  return <AssistantTurn turn={turn} streaming={false} onFollowUp={onFollowUp} repair={repair} />
+  return (
+    <AssistantTurn
+      turn={turn}
+      streaming={false}
+      onFollowUp={onFollowUp}
+      repair={repair}
+      workspaceId={workspaceId}
+      canSave={canSave}
+    />
+  )
 })
 
 export default function ThreadPane({
@@ -349,9 +375,19 @@ export default function ThreadPane({
         {messages.map((message) =>
           message.role === 'user' ? (
             <div key={message.id} className="flex justify-end gap-2">
-              <p className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-surface-muted px-3.5 py-2 text-[13px] text-ink">
-                {message.content}
-              </p>
+              <div className="flex min-w-0 max-w-[80%] flex-col items-end gap-1">
+                <p className="max-w-full whitespace-pre-wrap rounded-2xl rounded-br-md bg-surface-muted px-3.5 py-2 text-[13px] text-ink">
+                  {message.content}
+                </p>
+                {workspaceId && message.attachments && message.attachments.length > 0 && (
+                  <AttachmentChips
+                    workspaceId={workspaceId}
+                    files={message.attachments}
+                    canSave={!readOnly}
+                    layout="thumbnails"
+                  />
+                )}
+              </div>
               <User className="mt-1 h-4 w-4 shrink-0 text-ink-subtle" aria-hidden />
             </div>
           ) : (
@@ -363,6 +399,7 @@ export default function ThreadPane({
                 workspaceId={workspaceId}
                 canRepair={!readOnly}
                 autoRepair={message.id === autoRepairId}
+                canSave={!readOnly}
               />
             </div>
           )
@@ -370,7 +407,12 @@ export default function ThreadPane({
         {inflight && (
           <div className="flex justify-start gap-2">
             <Bot className="mt-1 h-4 w-4 shrink-0 text-ink-subtle" aria-hidden />
-            <AssistantTurn turn={inflight} streaming={sending} />
+            <AssistantTurn
+              turn={inflight}
+              streaming={sending}
+              workspaceId={workspaceId}
+              canSave={!readOnly}
+            />
           </div>
         )}
         {error && (
