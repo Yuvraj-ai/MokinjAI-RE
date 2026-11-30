@@ -196,3 +196,36 @@ async def test_daemon_passes_fileop_jobs_and_the_files_field_through(daemon, mon
     assert response.status_code == 200
     assert seen[0].kind == "fileop"
     assert response.json()["files"] == files
+
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_dockerfile_copies_fileops_beside_the_kernel():
+    text = (_REPO_ROOT / "docker" / "Dockerfile.sandbox").read_text()
+    kernel_line = "COPY backend/app/services/sandbox/kernel.py /app/kernel.py"
+    fileops_line = "COPY backend/app/services/sandbox/fileops /app/fileops"
+    assert kernel_line in text
+    assert fileops_line in text
+    assert text.index(fileops_line) > text.index(kernel_line)
+
+
+def test_requirements_file_is_fully_pinned():
+    import re
+
+    from packaging.version import Version
+
+    lines = [
+        line.strip()
+        for line in (_REPO_ROOT / "docker" / "sandbox-requirements.txt").read_text().splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    assert lines
+    pins = {}
+    for line in lines:
+        assert re.match(r"^[A-Za-z0-9_.-]+==[^=\s]+$", line), line
+        name, version = line.split("==")
+        pins[name.lower()] = version
+    for name in ("reportlab", "pillow", "pypdfium2", "pdfplumber", "python-pptx", "defusedxml"):
+        assert name in pins, name
+    assert Version(pins["reportlab"]) >= Version("5.1.0")
