@@ -34,6 +34,7 @@ class ListedModel:
     context_window: int | None
     max_output_tokens: int | None
     chat: bool | None
+    image_input: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,14 @@ def _int(value: Any) -> int | None:
 
 def _str(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
+
+
+def _anthropic_image_input(item: dict[str, Any]) -> bool | None:
+    """`capabilities.image_input.supported`; any other shape means the provider did not say."""
+    caps = item.get("capabilities")
+    image = caps.get("image_input") if isinstance(caps, dict) else None
+    supported = image.get("supported") if isinstance(image, dict) else None
+    return supported if isinstance(supported, bool) else None
 
 
 def _first_params(provider: str) -> dict[str, str]:
@@ -101,6 +110,7 @@ def _parse_page(provider: str, body: dict[str, Any]) -> tuple[list[ListedModel],
                     context_window=_int(item.get("max_input_tokens")),
                     max_output_tokens=_int(item.get("max_tokens")),
                     chat=None,
+                    image_input=_anthropic_image_input(item),
                 )
             )
         else:

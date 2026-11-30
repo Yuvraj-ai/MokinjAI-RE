@@ -193,3 +193,69 @@ async def test_pagination_capped_at_20_pages():
 async def test_unsupported_provider_raises():
     with pytest.raises(ValueError):
         await list_provider_models(provider="custom", api_key=KEY)
+
+
+# --- image input ----------------------------------------------------------------------
+
+
+def _anthropic_items(*capabilities):
+    items = []
+    for i, caps in enumerate(capabilities):
+        item = {"id": f"claude-{i}", "lifecycle": "active"}
+        if caps != "absent":
+            item["capabilities"] = caps
+        items.append(item)
+    return items
+
+
+async def _anthropic(items):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"data": items, "has_more": False})
+
+    return await list_provider_models(provider="anthropic", api_key=KEY, transport=_transport(handler))
+
+
+async def test_anthropic_reads_image_input_support():
+    result = await _anthropic(
+        _anthropic_items(
+            {"image_input": {"supported": True}}, {"image_input": {"supported": False}}
+        )
+    )
+    assert [m.image_input for m in result.models] == [True, False]
+
+
+async def test_anthropic_malformed_capabilities_give_unknown_and_never_fail():
+    result = await _anthropic(
+        _anthropic_items(
+            "absent",
+            None,
+            "x",
+            {"image_input": None},
+            {"image_input": {"supported": "yes"}},
+        )
+    )
+    assert result.ok
+    assert [m.image_input for m in result.models] == [None] * 5
+
+
+async def test_openai_and_gemini_pages_have_no_image_field():
+    def openai(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"data": [{"id": "gpt-4o"}]})
+
+    def gemini(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "models": [
+                    {
+                        "name": "models/gemini-2.5-pro",
+                        "supportedGenerationMethods": ["generateContent"],
+                    }
+                ]
+            },
+        )
+
+    first = await list_provider_models(provider="openai", api_key=KEY, transport=_transport(openai))
+    second = await list_provider_models(provider="gemini", api_key=KEY, transport=_transport(gemini))
+    assert first.models == [ListedModel("gpt-4o", None, None, None, None)]
+    assert second.models[0].image_input is None
