@@ -6,7 +6,7 @@ with one plain sentence. Only an unknown op name is a programming error.
 
 from __future__ import annotations
 
-from . import browse, readers, render
+from . import browse, readers, render, textedit
 
 READ_OPS = frozenset({"inspect", "list", "find", "grep", "read"})
 MUTATING_OPS = frozenset({"write", "edit"})
@@ -17,6 +17,8 @@ _HANDLERS = {
     "find": browse.find,
     "grep": browse.grep,
     "inspect": browse.inspect,
+    "write": textedit.write,
+    "edit": textedit.edit,
 }
 
 

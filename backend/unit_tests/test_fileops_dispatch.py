@@ -58,3 +58,14 @@ def test_escaping_path_is_a_sentence_not_an_exception(state):
 def test_package_exports_run_op_not_dispatch():
     assert fileops.run_op is dispatch_module.dispatch
     assert fileops.dispatch is dispatch_module
+
+
+def test_write_and_edit_are_refused_when_persist_is_off(state):
+    state.persist_output = False
+    for op, args in (
+        ("write", {"path": "a.md", "content": "x"}),
+        ("edit", {"path": "a.md", "old_string": "a", "new_string": "b"}),
+    ):
+        result = dispatch_module.dispatch(op, args, state)
+        assert result["ok"] is False
+        assert result["text"] == "document output is not enabled for this run"
