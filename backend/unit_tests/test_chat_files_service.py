@@ -1,0 +1,291 @@
+"""Chat file service core (file store spec R8, R9, R10, R15, R16)."""
+
+import hashlib
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import select
+
+from app.config import get_settings
+from app.models.agent import Agent
+from app.models.chat import ChatSession
+from app.models.chat_file import ChatFile
+from app.services import chat_files
+from app.services.chat_files import (
+    category_for,
+    check_upload_allowed,
+    chat_upload_ceiling,
+    file_status,
+    max_bytes_for,
+    preview_kind_for,
+    safe_display_filename,
+    store_chat_upload,
+)
+from app.services.file_sniff import DOCX, PPTX, XLSX
+from app.utils.errors import AppException, BadRequestException
+from unit_tests import file_samples as fs
+from unit_tests.fakes_storage import MemoryStorage
+
+NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+async def _session(db, workspace_id, user_id=None):
+    agent = Agent(workspace_id=workspace_id, name="Helper", llm_profile_id=None, system_prompt="", params={})
+    db.add(agent)
+    await db.commit()
+    await db.refresh(agent)
+    session = ChatSession(workspace_id=workspace_id, agent_id=agent.id, created_by=user_id)
+    db.add(session)
+    await db.commit()
+    await db.refresh(session)
+    return agent, session
+
+
+async def make_chat_file(db, workspace_id, **overrides) -> ChatFile:
+    values = dict(
+        workspace_id=workspace_id,
+        origin="chat_upload",
+        category="document",
+        filename="a.csv",
+        mime_type="text/csv",
+        size=3,
+        sha256="0" * 64,
+        storage_key="chat-uploads/x/y",
+        expires_at=datetime.now(timezone.utc) + timedelta(days=30),
+    )
+    values.update(overrides)
+    row = ChatFile(**values)
+    db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return row
+
+
+def _row(**kw) -> ChatFile:
+    values = dict(expires_at=NOW + timedelta(days=1), deleted_at=None, purged_at=None)
+    values.update(kw)
+    return ChatFile(**values)
+
+
+@pytest.mark.parametrize(
+    "mime,expected",
+    [
+        ("image/png", "image"),
+        ("image/jpeg", "image"),
+        ("image/webp", "image"),
+        ("image/gif", "image"),
+        (DOCX, "document"),
+        (XLSX, "document"),
+        (PPTX, "document"),
+        ("application/pdf", "document"),
+        ("text/csv", "document"),
+        ("text/plain", "document"),
+        ("text/markdown", "document"),
+        ("application/json", "document"),
+        ("application/zip", "other"),
+    ],
+)
+def test_category_for_mime(mime, expected):
+    assert category_for(mime) == expected
+
+
+@pytest.mark.parametrize(
+    "mime,expected",
+    [
+        ("image/png", "image"),
+        ("image/gif", "image"),
+        ("application/pdf", "pdf"),
+        ("text/plain", "text"),
+        ("text/markdown", "text"),
+        ("application/json", "text"),
+        ("text/csv", "table"),
+        (XLSX, "table"),
+        (DOCX, None),
+        (PPTX, None),
+        ("image/svg+xml", None),
+        ("text/html", None),
+    ],
+)
+def test_previewable_kind_for_mime(mime, expected):
+    assert preview_kind_for(mime) == expected
+
+
+def test_file_status_active_expired_deleted():
+    assert file_status(_row(), NOW) == "active"
+    assert file_status(_row(expires_at=NOW), NOW) == "expired"
+    assert file_status(_row(expires_at=NOW - timedelta(seconds=1)), NOW) == "expired"
+    assert file_status(_row(purged_at=NOW), NOW) == "expired"
+    # deleted wins over expired
+    assert file_status(_row(deleted_at=NOW, expires_at=NOW - timedelta(days=1)), NOW) == "deleted"
+
+
+def test_safe_display_filename_strips_paths_and_controls():
+    name = safe_display_filename("../../a\r\nb.txt", "fallback")
+    assert "/" not in name and "\\" not in name and ".." not in name
+    assert not any(ord(c) < 0x20 or ord(c) == 0x7F for c in name)
+    assert safe_display_filename("  spaced.txt  ", "fb") == "spaced.txt"
+    assert len(safe_display_filename("a" * 300, "fb")) == 255
+    assert safe_display_filename("", "the-id") == "the-id"
+    assert safe_display_filename("   ", "the-id") == "the-id"
+    assert safe_display_filename(None, "the-id") == "the-id"
+    assert safe_display_filename("C:\\x\\y\\z.docx", "fb") == "z.docx"
+
+
+def test_max_bytes_for_each_type(monkeypatch):
+    s = get_settings()
+    monkeypatch.setattr(s, "CHAT_DOCUMENT_MAX_BYTES_OOXML", 11)
+    monkeypatch.setattr(s, "CHAT_DOCUMENT_MAX_BYTES_PDF", 22)
+    monkeypatch.setattr(s, "CHAT_DOCUMENT_MAX_BYTES_TEXT", 33)
+    for mime in (DOCX, XLSX, PPTX):
+        assert max_bytes_for(mime) == 11
+    assert max_bytes_for("application/pdf") == 22
+    for mime in ("text/csv", "text/plain", "text/markdown", "application/json"):
+        assert max_bytes_for(mime) == 33
+    assert chat_upload_ceiling() == 33
+
+
+def test_check_upload_allowed_allows_by_default():
+    assert check_upload_allowed(object(), object(), "document") is None
+
+
+@pytest.mark.asyncio
+async def test_store_chat_upload_writes_bytes_then_inserts_the_row(db_session, test_workspace, test_user):
+    agent, session = await _session(db_session, test_workspace.id)
+    storage = MemoryStorage()
+    data = fs.minimal_docx()
+    row = await store_chat_upload(
+        db_session, storage, session=session, agent=agent, profile=None,
+        user_id=test_user.id, filename="../r.docx", data=data,
+    )
+    assert storage.objects[f"chat-uploads/{test_workspace.id}/{row.id}"] == data
+    assert row.origin == "chat_upload"
+    assert row.message_id is None
+    assert row.session_id == session.id
+    assert row.created_by == test_user.id
+    assert row.filename == "r.docx"
+    assert row.mime_type == DOCX
+    assert row.category == "document"
+    assert row.size == len(data)
+    assert row.sha256 == hashlib.sha256(data).hexdigest()
+    assert abs((row.expires_at - row.created_at) - timedelta(days=30)) < timedelta(seconds=5)
+
+
+@pytest.mark.asyncio
+async def test_store_chat_upload_image_is_refused_until_area_i(db_session, test_workspace, test_user):
+    agent, session = await _session(db_session, test_workspace.id)
+    storage = MemoryStorage()
+    with pytest.raises(BadRequestException) as exc:
+        await store_chat_upload(
+            db_session, storage, session=session, agent=agent, profile=None,
+            user_id=test_user.id, filename="a.png", data=fs.png_bytes(),
+        )
+    assert exc.value.detail == "media_type_not_supported"
+    assert storage.objects == {}
+    assert (await db_session.execute(select(ChatFile))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_store_chat_upload_checks_the_seam_before_storing(db_session, test_workspace, test_user, monkeypatch):
+    agent, session = await _session(db_session, test_workspace.id)
+    seen = []
+
+    def seam(a, p, category):
+        seen.append((a, p, category))
+        raise BadRequestException("media_upload_off")
+
+    monkeypatch.setattr(chat_files, "check_upload_allowed", seam)
+    storage = MemoryStorage()
+    profile = object()
+    with pytest.raises(BadRequestException) as exc:
+        await store_chat_upload(
+            db_session, storage, session=session, agent=agent, profile=profile,
+            user_id=test_user.id, filename="a.docx", data=fs.minimal_docx(),
+        )
+    assert exc.value.detail == "media_upload_off"
+    assert storage.objects == {}
+    assert seen == [(agent, profile, "document")]
+
+
+@pytest.mark.asyncio
+async def test_store_chat_upload_enforces_the_per_type_cap(db_session, test_workspace, test_user, monkeypatch):
+    agent, session = await _session(db_session, test_workspace.id)
+    monkeypatch.setattr(get_settings(), "CHAT_DOCUMENT_MAX_BYTES_TEXT", 10)
+    storage = MemoryStorage()
+    with pytest.raises(BadRequestException) as exc:
+        await store_chat_upload(
+            db_session, storage, session=session, agent=agent, profile=None,
+            user_id=test_user.id, filename="a.csv", data=b"a,b\n" * 10,
+        )
+    assert exc.value.detail == "file_too_large"
+    assert storage.objects == {}
+
+
+@pytest.mark.asyncio
+async def test_store_chat_upload_rejects_an_empty_file(db_session, test_workspace, test_user):
+    agent, session = await _session(db_session, test_workspace.id)
+    with pytest.raises(BadRequestException) as exc:
+        await store_chat_upload(
+            db_session, MemoryStorage(), session=session, agent=agent, profile=None,
+            user_id=test_user.id, filename="a.csv", data=b"",
+        )
+    assert exc.value.detail == "The uploaded file is empty"
+
+
+@pytest.mark.asyncio
+async def test_store_chat_upload_runs_the_strict_rules(db_session, test_workspace, test_user):
+    agent, session = await _session(db_session, test_workspace.id)
+    storage = MemoryStorage()
+    with pytest.raises(BadRequestException) as exc:
+        await store_chat_upload(
+            db_session, storage, session=session, agent=agent, profile=None,
+            user_id=test_user.id, filename="a.csv", data="caf\xe9,1\n".encode("latin-1"),
+        )
+    assert exc.value.detail == "invalid_file: not_utf8"
+    assert storage.objects == {}
+
+
+@pytest.mark.asyncio
+async def test_store_chat_upload_removes_the_object_when_the_insert_fails(
+    db_session, test_workspace, test_user, monkeypatch
+):
+    agent, session = await _session(db_session, test_workspace.id)
+    workspace_id = test_workspace.id  # the rollback expires loaded rows
+    storage = MemoryStorage()
+
+    async def boom():
+        raise RuntimeError("commit failed")
+
+    monkeypatch.setattr(db_session, "commit", boom)
+    with pytest.raises(RuntimeError):
+        await store_chat_upload(
+            db_session, storage, session=session, agent=agent, profile=None,
+            user_id=test_user.id, filename="a.docx", data=fs.minimal_docx(),
+        )
+    deletes = [c for c in storage.calls if c[0] == "delete_all_versions"]
+    assert len(deletes) == 1
+    assert deletes[0][1].startswith(f"chat-uploads/{workspace_id}/")
+    assert storage.objects == {}
+
+
+@pytest.mark.asyncio
+async def test_store_chat_upload_storage_failure_is_a_500_and_no_row(db_session, test_workspace, test_user):
+    agent, session = await _session(db_session, test_workspace.id)
+    storage = MemoryStorage()
+    storage.fail_all_uploads = True
+    with pytest.raises(AppException) as exc:
+        await store_chat_upload(
+            db_session, storage, session=session, agent=agent, profile=None,
+            user_id=test_user.id, filename="a.docx", data=fs.minimal_docx(),
+        )
+    assert exc.value.status_code == 500
+    assert (await db_session.execute(select(ChatFile))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_html_text_is_stored_as_text_plain_through_an_upload(db_session, test_workspace, test_user):
+    agent, session = await _session(db_session, test_workspace.id)
+    row = await store_chat_upload(
+        db_session, MemoryStorage(), session=session, agent=agent, profile=None,
+        user_id=test_user.id, filename="a.html", data=b"<html><body>x</body></html>",
+    )
+    assert row.mime_type == "text/plain"
