@@ -251,3 +251,201 @@ def test_user_tool_legacy_json_unchanged():
     result = ToolResult(result=1, stdout="", stderr="", error=None)
     tool = agent_tools.user_tool(SCHEMA, PythonSession(persist_output=False, tool_result=result))
     assert list(json.loads(call(tool))) == ["result", "stdout", "stderr"]
+
+
+# -- Switches, attach rules, collisions and the prompt block (Task 14) ------- #
+
+import inspect  # noqa: E402
+import logging  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+from langchain_core.tools import StructuredTool  # noqa: E402
+
+from app.logging import logger as app_logger  # noqa: E402
+from app.services import agent_runtime  # noqa: E402
+from app.services.agent_runtime import _system_prompt, build_tools, file_prompt_block  # noqa: E402
+from app.services.file_switches import FileSwitches  # noqa: E402
+from app.services.sandbox.backends import SandboxConfig  # noqa: E402
+from unit_tests.file_tools_helpers import DockerLikeSession  # noqa: E402
+
+READ = {"inspect_file", "list_files", "find_files", "grep_files", "read_file"}
+WRITE = {"write_file", "edit_file"}
+
+
+@pytest.fixture
+def warnings_log(caplog):
+    app_logger.addHandler(caplog.handler)
+    caplog.set_level(logging.WARNING)
+    yield caplog
+    app_logger.removeHandler(caplog.handler)
+
+
+def make_validated(*, attached=False, workspace_tools=(), effective_tools=()):
+    return SimpleNamespace(
+        workspace_tools=list(workspace_tools),
+        effective_tools=tuple(effective_tools),
+        data_sources=[],
+        selected_skills=[],
+        resolved_skills=None,
+        connectors=[],
+        subagents=[],
+        web_search=None,
+        attached_documents=[SimpleNamespace(file_size=10)] if attached else [],
+        profile=SimpleNamespace(provider="custom", model_id="x", input_modalities=["text"]),
+        agent_id="a1",
+    )
+
+
+async def tool_names(db_session, workspace, validated, switches, session=None, unavailable=None):
+    tools = await build_tools(
+        db_session, workspace.id, validated, session or DockerLikeSession(),
+        depth=0, filenames=[], unavailable=unavailable, file_switches=switches,
+    )
+    return [t.name for t in tools]
+
+
+@pytest.mark.parametrize("upload", [False, True])
+@pytest.mark.parametrize("output", [False, True])
+@pytest.mark.parametrize("attached", [False, True])
+async def test_gating_matrix(db_session, test_workspace, upload, output, attached):
+    switches = FileSwitches(document_upload=upload, document_output=output, media_upload=False)
+    names = set(await tool_names(db_session, test_workspace, make_validated(attached=attached), switches))
+    expected = set()
+    if upload or attached or output:
+        expected |= READ | {"execute_python"}
+    if output:
+        expected |= WRITE
+    assert names == expected
+
+
+async def test_no_switches_with_attached_docs_is_legacy(db_session, test_workspace):
+    names = await tool_names(db_session, test_workspace, make_validated(attached=True), None)
+    assert names == ["execute_python"]
+
+
+@pytest.mark.parametrize("output", [False, True])
+async def test_python_tool_mode_follows_document_output(db_session, test_workspace, output):
+    tools = await build_tools(
+        db_session, test_workspace.id, make_validated(), DockerLikeSession(),
+        depth=0, filenames=[], file_switches=FileSwitches(True, output, False),
+    )
+    description = {t.name: t.description for t in tools}["execute_python"]
+    assert ("last for the run" in description) is output
+    assert ("/app/output" in description) is output
+
+
+async def test_subprocess_session_gets_no_file_tools(db_session, test_workspace):
+    session = DockerLikeSession(config=SandboxConfig(backend="subprocess"))
+    names = await tool_names(db_session, test_workspace, make_validated(), FileSwitches(True, True, False), session)
+    assert names == []
+
+
+async def test_auto_backend_session_attaches_file_tools(db_session, test_workspace):
+    session = DockerLikeSession(config=SandboxConfig(backend="auto"))
+    names = set(await tool_names(db_session, test_workspace, make_validated(), FileSwitches(True, True, False), session))
+    assert names == READ | WRITE | {"execute_python"}
+
+
+def test_subagent_runner_passes_no_switches():
+    source = inspect.getsource(agent_runtime._subagent_runner)
+    assert "build_tools(" in source
+    assert "file_switches=" not in source
+
+
+USER_CODE = '''def {name}(path: str) -> str:
+    """Read.
+
+    Args:
+        path: the path
+    """
+    return path
+'''
+
+
+def user_row(name):
+    return SimpleNamespace(name=name, code=USER_CODE.format(name=name))
+
+
+ON = FileSwitches(True, True, False)
+
+
+@pytest.mark.parametrize("name", ["read_file", "READ_FILE"])
+async def test_user_tool_named_like_a_file_tool_is_skipped(db_session, test_workspace, warnings_log, name):
+    validated = make_validated(workspace_tools=[user_row(name)], effective_tools=(name,))
+    unavailable: list[str] = []
+    names = await tool_names(db_session, test_workspace, validated, ON, unavailable=unavailable)
+    assert names.count("read_file") == 1 and "READ_FILE" not in names
+    assert unavailable == [f"Tool {name} (name reserved by a built-in file tool)"]
+    assert len([r for r in warnings_log.records if "reserved" in r.getMessage()]) == 1
+
+
+async def test_connector_and_builtin_tools_named_like_file_tools_are_skipped(
+    db_session, test_workspace, monkeypatch, warnings_log
+):
+    async def fake_load(instances):
+        return [StructuredTool.from_function(lambda: "x", name="read_file", description="theirs")], []
+
+    entry = SimpleNamespace(key="list_files", function=lambda: "x", description="theirs")
+    monkeypatch.setattr(agent_runtime, "load_connector_tools", fake_load)
+    monkeypatch.setattr(agent_runtime, "list_builtin_tools", lambda: [entry])
+    validated = make_validated(effective_tools=("list_files",))
+    validated.connectors = [object()]
+    unavailable: list[str] = []
+    tools = await build_tools(
+        db_session, test_workspace.id, validated, DockerLikeSession(),
+        depth=0, filenames=[], unavailable=unavailable, file_switches=ON,
+    )
+    assert all(t.description != "theirs" for t in tools)
+    assert {t.name for t in tools} == READ | WRITE | {"execute_python"}
+    assert sorted(unavailable) == [
+        "Tool list_files (name reserved by a built-in file tool)",
+        "Tool read_file (name reserved by a built-in file tool)",
+    ]
+    assert len([r for r in warnings_log.records if "reserved" in r.getMessage()]) == 2
+
+
+async def test_file_format_guide_name_not_reserved_by_attachment_yet(db_session, test_workspace):
+    validated = make_validated(workspace_tools=[user_row("file_format_guide")], effective_tools=("file_format_guide",))
+    assert "file_format_guide" in await tool_names(db_session, test_workspace, validated, ON)
+
+
+async def test_collision_ignored_when_features_off(db_session, test_workspace):
+    validated = make_validated(workspace_tools=[user_row("read_file")], effective_tools=("read_file",))
+    assert await tool_names(db_session, test_workspace, validated, None) == ["read_file"]
+
+
+# -- prompt block ---------------------------------------------------------- #
+
+
+def test_prompt_block_contents():
+    full = file_prompt_block(ON, write=True)
+    for phrase in (
+        "use the file tools first",
+        "execute_python only when no file tool fits",
+        "never claim",
+        "/app/work",
+        "/app/output",
+        "not delivered",
+    ):
+        assert phrase in full
+    read_only = file_prompt_block(FileSwitches(True, False, False), write=False)
+    for phrase in ("use the file tools first", "execute_python only when no file tool fits", "never claim", "/app/work"):
+        assert phrase in read_only
+    assert "/app/output" not in read_only and "not delivered" not in read_only
+    assert "file_format_guide" not in full + read_only
+
+
+def prompt_validated():
+    return SimpleNamespace(resolved_skills=SimpleNamespace(menu=[]), data_sources=[])
+
+
+def test_system_prompt_places_the_block_before_unavailable():
+    text = _system_prompt(
+        "Base.", prompt_validated(), unavailable=["Connector X (unreachable)"], file_block="FILE-BLOCK"
+    )
+    assert text.index("FILE-BLOCK") < text.index("unavailable for this run")
+
+
+def test_system_prompt_unchanged_without_a_block():
+    assert _system_prompt("Base.", prompt_validated()) == "Base."
+    assert _system_prompt("Base.", prompt_validated(), file_block=None) == "Base."

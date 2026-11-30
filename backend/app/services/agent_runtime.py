@@ -49,6 +49,8 @@ from app.services.agent_composition import (
 from app.services.agent_dependencies import DEFAULT_MAX_SUBAGENT_DEPTH
 from app.services.agent_tools import (
     describe_data_source_tool,
+    file_read_tools,
+    file_write_tools,
     query_data_source_tool,
     query_document_data_source_tool,
     read_skill_tool,
@@ -56,6 +58,8 @@ from app.services.agent_tools import (
     subagent_tool,
     user_tool,
 )
+from app.services.file_switches import FileSwitches
+from app.services.model_inputs import tool_images_enabled
 from app.services.connector_runtime import load_connector_tools
 from app.services.output_formats import (
     DEFAULT_OUTPUT_FORMAT,
@@ -217,6 +221,7 @@ async def build_tools(
     depth: int,
     filenames: list[str] | None = None,
     unavailable: list[str] | None = None,
+    file_switches: FileSwitches | None = None,
 ) -> list[BaseTool | dict[str, Any]]:
     """The run's tools. A component that fails to build is skipped and logged, and
     named in `unavailable` so the model can be told; it never fails the turn."""
@@ -330,7 +335,10 @@ async def build_tools(
 
     # Files reach the model as data it can read with code, not as pre-extracted text.
     # The subprocess fallback cannot honour the mount contract, so it gets no tool.
-    if validated.attached_documents and session.uses_docker:
+    if file_switches is not None:
+        if session.uses_docker:
+            _attach_file_tools(tools, session, validated, file_switches, filenames or [], unavailable)
+    elif validated.attached_documents and session.uses_docker:
         tools.append(sandbox_python_tool(session, filenames or []))
 
     unique: list[BaseTool | dict[str, Any]] = []
@@ -349,6 +357,61 @@ async def build_tools(
     return unique
 
 
+def _attach_file_tools(
+    tools: list[BaseTool | dict[str, Any]],
+    session: SandboxSession,
+    validated: ValidatedAgent,
+    switches: FileSwitches,
+    filenames: list[str],
+    unavailable: list[str],
+) -> None:
+    """Add the file tools the switches allow; the built-ins win any name collision.
+
+    Read tools attach for Document upload, attached library files, or Document output (a stale
+    edit tells the model to read again, so output needs the readers). Python attaches with them.
+    """
+    write = switches.document_output
+    if not (switches.document_upload or validated.attached_documents or write):
+        return
+    file_tools: list[BaseTool] = file_read_tools(
+        session, tool_images=tool_images_enabled(validated.profile)
+    )
+    if write:
+        file_tools.extend(file_write_tools(session))
+    file_tools.append(
+        sandbox_python_tool(session, filenames, mode="persist" if write else "files")
+    )
+    reserved = {tool.name.lower() for tool in file_tools}
+    kept: list[BaseTool | dict[str, Any]] = []
+    for tool in tools:
+        if not isinstance(tool, dict) and tool.name.lower() in reserved:
+            logger.warning(
+                f"Tool {tool.name!r} skipped for this run: its name is reserved by a built-in file tool"
+            )
+            unavailable.append(f"Tool {tool.name} (name reserved by a built-in file tool)")
+            continue
+        kept.append(tool)
+    tools[:] = [*kept, *file_tools]
+
+
+FILE_PROMPT_READ = (
+    "Files: use the file tools first (list_files, find_files, grep_files, inspect_file, "
+    "read_file) and execute_python only when no file tool fits. Read a file before you edit "
+    "it. Scratch work goes in /app/work; never claim a file was read, written or edited "
+    "unless a tool result shows it."
+)
+FILE_PROMPT_OUTPUT = (
+    " Save deliverables in /app/output under new names. After each call the result lists "
+    "which files were delivered; a file listed as not delivered did not reach the user, so "
+    "fix it and write it again."
+)
+
+
+def file_prompt_block(switches: FileSwitches, *, write: bool) -> str:
+    """The system-prompt paragraph that goes with the file tools."""
+    return FILE_PROMPT_READ + (FILE_PROMPT_OUTPUT if write else "")
+
+
 def build_graph(
     validated: ValidatedAgent,
     agent: Agent,
@@ -357,12 +420,15 @@ def build_graph(
     streaming: bool,
     output_format: str | None = None,
     unavailable: list[str] | None = None,
+    file_block: str | None = None,
 ):
     model = build_chat_model(validated.profile, validated.params, streaming=streaming)
     return create_agent(
         model,
         tools,
-        system_prompt=_system_prompt(agent.system_prompt, validated, output_format, unavailable),
+        system_prompt=_system_prompt(
+            agent.system_prompt, validated, output_format, unavailable, file_block
+        ),
         response_format=(
             ToolStrategy(validated.structured_schema)
             if validated.structured_schema is not None
@@ -378,6 +444,7 @@ def _system_prompt(
     validated: ValidatedAgent,
     output_format: str | None = None,
     unavailable: list[str] | None = None,
+    file_block: str | None = None,
 ) -> str:
     sections: list[str] = []
     menu = validated.resolved_skills.menu
@@ -419,6 +486,8 @@ def _system_prompt(
                 "the list, and a JSON filter object (find() semantics, read-only); call "
                 f"describe_data_source to discover fields.\n{lines}"
             )
+    if file_block:
+        sections.append(file_block)
     if unavailable:
         sections.append(
             f"These are unavailable for this run: {'; '.join(unavailable)}. "

@@ -29,5 +29,5 @@ def tool_images_enabled(llm_profile) -> bool:
     """
     from app.services.model_profiles import lookup_profile
 
-    profile = lookup_profile(llm_profile.provider, llm_profile.model_id)
+    profile = lookup_profile(llm_profile.provider, getattr(llm_profile, "model_id", ""))
     return model_accepts_tool_images(getattr(llm_profile, "input_modalities", None), profile)
