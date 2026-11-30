@@ -13,6 +13,7 @@ import { toast } from '../../lib/toast'
 import Button from '../ui/Button'
 import Modal from '../ui/Modal'
 import ImageViewer from './preview/ImageViewer'
+import PdfViewer from './preview/PdfViewer'
 import ProblemNotice from './preview/ProblemNotice'
 
 interface FilePreviewDialogProps {
@@ -115,6 +116,8 @@ function Body({
   switch (file.previewable) {
     case 'image':
       return <ImageViewer {...viewer} />
+    case 'pdf':
+      return <PdfViewer {...viewer} />
     default:
       return <ProblemNotice problem="no_preview" />
   }
