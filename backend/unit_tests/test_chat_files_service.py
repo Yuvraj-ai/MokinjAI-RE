@@ -289,3 +289,146 @@ async def test_html_text_is_stored_as_text_plain_through_an_upload(db_session, t
         user_id=test_user.id, filename="a.html", data=b"<html><body>x</body></html>",
     )
     assert row.mime_type == "text/plain"
+
+
+# ---- persist_generated_files and delivered_payload (R15) ----
+
+
+async def _persist(db, storage, ws_id, session_id, user_id, files, **kw):
+    return await chat_files.persist_generated_files(
+        db, storage, workspace_id=ws_id, session_id=session_id, message_id=None,
+        execution_id=None, created_by=user_id, files=files, **kw,
+    )
+
+
+@pytest.mark.asyncio
+async def test_persist_generated_files_writes_bytes_then_rows(db_session, test_workspace, test_user):
+    agent, session = await _session(db_session, test_workspace.id)
+    storage = MemoryStorage()
+    files = [
+        chat_files.GeneratedFileInput("a.docx", fs.minimal_docx()),
+        chat_files.GeneratedFileInput("b.csv", b"x,y\n1,2\n"),
+    ]
+    result = await _persist(db_session, storage, test_workspace.id, session.id, test_user.id, files)
+    assert result.failed == []
+    assert len(result.rows) == 2
+    for row, f in zip(result.rows, files):
+        assert storage.objects[f"generated/{test_workspace.id}/{row.id}"] == f.data
+        assert row.origin == "generated"
+        assert row.created_by == test_user.id
+        assert row.session_id == session.id
+        assert row.sha256 == hashlib.sha256(f.data).hexdigest()
+    stored = (await db_session.execute(select(ChatFile))).scalars().all()
+    assert len(stored) == 2
+
+
+@pytest.mark.asyncio
+async def test_persist_generated_files_links_the_message(db_session, test_workspace, test_user):
+    from app.models.chat import ChatMessage
+
+    agent, session = await _session(db_session, test_workspace.id)
+    message = ChatMessage(session_id=session.id, role="assistant", content="x")
+    db_session.add(message)
+    await db_session.commit()
+    message_id = message.id
+    result = await chat_files.persist_generated_files(
+        db_session, MemoryStorage(), workspace_id=test_workspace.id, session_id=session.id,
+        message_id=message_id, execution_id=None, created_by=test_user.id,
+        files=[chat_files.GeneratedFileInput("a.csv", b"a\n1\n")],
+    )
+    assert result.rows[0].message_id == message_id
+
+
+@pytest.mark.asyncio
+async def test_persist_generated_files_stores_the_sniffed_type_not_the_given_one(
+    db_session, test_workspace, test_user
+):
+    agent, session = await _session(db_session, test_workspace.id)
+    result = await _persist(
+        db_session, MemoryStorage(), test_workspace.id, session.id, test_user.id,
+        [
+            chat_files.GeneratedFileInput("report.docx", fs.pdf_bytes()),
+            chat_files.GeneratedFileInput("data.json", b'{"a": 1}'),
+        ],
+    )
+    assert [r.mime_type for r in result.rows] == ["application/pdf", "application/json"]
+    assert result.rows[1].category == "document"
+
+
+@pytest.mark.asyncio
+async def test_persist_generated_files_refuses_a_type_off_the_allow_list(db_session, test_workspace, test_user):
+    agent, session = await _session(db_session, test_workspace.id)
+    storage = MemoryStorage()
+    result = await _persist(
+        db_session, storage, test_workspace.id, session.id, test_user.id,
+        [
+            chat_files.GeneratedFileInput("a.bin", fs.exe_bytes()),
+            chat_files.GeneratedFileInput("b.csv", "caf\xe9,1\n".encode("latin-1")),
+        ],
+    )
+    assert result.rows == []
+    assert result.failed == [("a.bin", "type_not_allowed"), ("b.csv", "invalid_file")]
+    assert storage.objects == {}
+    assert (await db_session.execute(select(ChatFile))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_html_text_is_stored_as_text_plain(db_session, test_workspace, test_user):
+    agent, session = await _session(db_session, test_workspace.id)
+    result = await _persist(
+        db_session, MemoryStorage(), test_workspace.id, session.id, test_user.id,
+        [chat_files.GeneratedFileInput("a.html", b"<html><body>x</body></html>")],
+    )
+    assert result.rows[0].mime_type == "text/plain"
+
+
+@pytest.mark.asyncio
+async def test_persist_generated_files_reports_a_failed_write_and_keeps_the_others(
+    db_session, test_workspace, test_user
+):
+    agent, session = await _session(db_session, test_workspace.id)
+    storage = MemoryStorage()
+    storage.fail_upload_nth = 1
+    result = await _persist(
+        db_session, storage, test_workspace.id, session.id, test_user.id,
+        [
+            chat_files.GeneratedFileInput("a.docx", fs.minimal_docx()),
+            chat_files.GeneratedFileInput("b.csv", b"a\n1\n"),
+        ],
+    )
+    assert result.failed == [("a.docx", "storage_error")]
+    assert [r.filename for r in result.rows] == ["b.csv"]
+
+
+@pytest.mark.asyncio
+async def test_persist_generated_files_removes_objects_when_the_commit_fails(
+    db_session, test_workspace, test_user, monkeypatch
+):
+    agent, session = await _session(db_session, test_workspace.id)
+    ws_id, session_id, user_id = test_workspace.id, session.id, test_user.id
+    storage = MemoryStorage()
+
+    async def boom():
+        raise RuntimeError("commit failed")
+
+    monkeypatch.setattr(db_session, "commit", boom)
+    with pytest.raises(RuntimeError):
+        await _persist(
+            db_session, storage, ws_id, session_id, user_id,
+            [
+                chat_files.GeneratedFileInput("a.docx", fs.minimal_docx()),
+                chat_files.GeneratedFileInput("b.csv", b"a\n1\n"),
+            ],
+        )
+    assert storage.objects == {}
+    assert len([c for c in storage.calls if c[0] == "delete_all_versions"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_delivered_payload_shape(db_session, test_workspace):
+    row = await make_chat_file(db_session, test_workspace.id, origin="generated", filename="r.csv")
+    payload = chat_files.delivered_payload([row])
+    assert len(payload) == 1
+    assert set(payload[0]) == {"id", "filename", "mime_type", "size", "category", "expires_at"}
+    assert payload[0]["id"] == row.id
+    assert payload[0]["expires_at"] == row.expires_at.isoformat()

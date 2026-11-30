@@ -9,6 +9,8 @@ import hashlib
 import logging
 import re
 import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
@@ -23,10 +25,12 @@ from app.services.file_sniff import (
     DOCX,
     PPTX,
     XLSX,
+    FileInvalidError,
+    FileTypeError,
     sniff_family,
     strict_validate,
 )
-from app.services.storage import StorageError, build_chat_upload_key
+from app.services.storage import StorageError, build_chat_upload_key, build_generated_key
 from app.utils.errors import AppException, BadRequestException
 
 logger = logging.getLogger(__name__)
@@ -186,3 +190,106 @@ async def store_chat_upload(
         raise
     await db.refresh(row)
     return row
+
+
+@dataclass(frozen=True)
+class GeneratedFileInput:
+    """A file an agent produced. The type is never taken from the caller: it is sniffed."""
+
+    filename: str
+    data: bytes
+
+
+@dataclass
+class PersistResult:
+    rows: list[ChatFile] = field(default_factory=list)
+    failed: list[tuple[str, str]] = field(default_factory=list)
+
+
+_GENERATED_MIME_TYPES = CHAT_UPLOAD_MIME_TYPES | {"application/json"}
+
+
+async def persist_generated_files(
+    db: AsyncSession,
+    storage,
+    *,
+    workspace_id: str,
+    session_id: str | None,
+    message_id: str | None,
+    execution_id: str | None,
+    created_by: str | None,
+    files: Sequence[GeneratedFileInput],
+    now: datetime | None = None,
+) -> PersistResult:
+    now = now or _now()
+    expires_at = now + timedelta(days=get_settings().FILES_EXPIRY_DAYS)
+    result = PersistResult()
+    keys: list[str] = []
+    for item in files:
+        try:
+            mime = sniff_family(item.data, _GENERATED_MIME_TYPES, filename=item.filename)
+            strict_validate(item.data, mime)
+        except FileInvalidError:
+            result.failed.append((item.filename, "invalid_file"))
+            continue
+        except FileTypeError:
+            result.failed.append((item.filename, "type_not_allowed"))
+            continue
+        file_id = str(uuid.uuid4())
+        key = build_generated_key(workspace_id, file_id)
+        try:
+            await storage.upload_file(key, item.data, content_type=mime)
+        except StorageError:
+            logger.exception(f"Generated file write failed for workspace {workspace_id}")
+            result.failed.append((item.filename, "storage_error"))
+            continue
+        keys.append(key)
+        result.rows.append(
+            ChatFile(
+                id=file_id,
+                workspace_id=workspace_id,
+                session_id=session_id,
+                message_id=message_id,
+                execution_id=execution_id,
+                created_by=created_by,
+                origin="generated",
+                category=category_for(mime),
+                filename=safe_display_filename(item.filename, file_id),
+                mime_type=mime,
+                size=len(item.data),
+                sha256=hashlib.sha256(item.data).hexdigest(),
+                storage_key=key,
+                expires_at=expires_at,
+            )
+        )
+    if not result.rows:
+        return result
+    try:
+        db.add_all(result.rows)
+        await db.commit()
+    except BaseException:
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Rollback failed after a failed generated file insert")
+        for key in keys:
+            await _remove_quietly(storage, key)
+        raise
+    for row in result.rows:
+        await db.refresh(row)
+    return result
+
+
+def delivered_payload(rows: Sequence[ChatFile]) -> list[dict]:
+    """The `files_delivered` event payload for freshly persisted files."""
+    return [
+        {
+            "id": row.id,
+            "filename": row.filename,
+            "mime_type": row.mime_type,
+            "size": row.size,
+            "category": row.category,
+            "expires_at": row.expires_at.isoformat(),
+        }
+        for row in rows
+    ]
