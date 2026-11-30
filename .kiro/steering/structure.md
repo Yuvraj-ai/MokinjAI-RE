@@ -56,7 +56,8 @@ backend/
 
 frontend/src/
   App.tsx            route tree
-  api/               Axios wrappers per resource (activity.ts for the dashboard and logs)
+  api/               Axios wrappers per resource (activity.ts for the dashboard and logs; chatFiles.ts for chat file
+                     metadata, preview bytes, table preview, download, Save to library)
   pages/             Activity (dashboard), ActivityLogs, Agents, Playground, ApiKeys(+Detail), Dashboard(workflows), WorkflowEditor,
                      ExecutionHistory (retired, replaced by ActivityLogs, kept unrouted),
                      Prompts, StructuredOutputs, Files, DataSources, Skills, ModelsPage (route /models; LlmProfilesPage retired, unrouted), Tools, Connectors, Login
@@ -65,12 +66,14 @@ frontend/src/
                      execution/, auth/, layout/, dashboard/ (legacy workflow list)
   store/             Zustand (auth, workflow, execution, theme)
   lib/               activityFilters (URL-held filter state), chartColors, format, agentAccess, outputFormat,
-                     repairLink (Activity Logs link to a repaired reply's session), googlePicker, constants, utils
-  components/playground/  ThreadPane (live stream, queued line, auto-repair eligibility), ActivityCard (tool cards with attempts,
-                     unavailable card), AgentResponseRenderer (Markdown | lazy OpenUI, Raw/Rendered), MarkdownRenderer,
+                     repairLink (Activity Logs link to a repaired reply's session), googlePicker, constants, utils,
+                     filePreview (preview and library type lists mirrored from the server, pinned by test_preview_type_parity.py)
+  components/playground/  ThreadPane (live stream, queued line, auto-repair eligibility, file chips and thumbnails), ActivityCard (tool cards with attempts,
+                     unavailable card, files-not-delivered card), AttachmentChips, FilePreviewDialog and preview/ (image, PDF, text, table viewers), AgentResponseRenderer (Markdown | lazy OpenUI, Raw/Rendered), MarkdownRenderer,
                      OutputFormatSelector, RenderBoundary, openui/ (library, inspect: lead-in, malformed lines, orphans,
                      merge and prepareOpenUI; useOpenUIRepair hook; renderer; prompt drift test)
-  hooks/ types/
+  hooks/             useBlobUrl (authenticated object URLs, revoked on close, lazy option) and older hooks
+  types/
 
 docker/              Dockerfile.backend, Dockerfile.frontend, Dockerfile.sandbox, sandbox-requirements.txt (fully pinned image libraries)
 scripts/             generate_fernet_key.py, generate_jwt_secret.py

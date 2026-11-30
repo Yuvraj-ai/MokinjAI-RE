@@ -27,7 +27,7 @@ inclusion: always
 
 ## Security patterns in force
 
-- Model output is untrusted. Markdown renders without raw HTML, with unsafe link schemes blanked and remote images replaced by a label. OpenUI renders only the trimmed component library, gets no `toolProvider`, and forwards only follow-up messages and user-confirmed http(s) links. A CSP meta tag limits `img-src` to self, data: and blob:. Every renderer sits behind an error boundary and keeps the raw reply.
+- Model output is untrusted. Markdown renders without raw HTML, with unsafe link schemes blanked and remote images replaced by a label. OpenUI renders only the trimmed component library, gets no `toolProvider`, and forwards only follow-up messages and user-confirmed http(s) links. A CSP meta tag limits `img-src` to self, data: and blob:, and `frame-src` to blob: plus the three Google Picker origins (docs.google.com, content.googleapis.com, accounts.google.com). Chat file previews render file content as React text nodes only (Markdown through the unchanged renderer); the PDF iframe has no `sandbox` attribute and is used only for an exact `application/pdf` response; blob URLs are revoked when a viewer closes and requests are aborted; nothing is cached in IndexedDB, the Cache API or web storage. Every renderer sits behind an error boundary and keeps the raw reply.
 - OpenUI eligibility (context window >= 200,000) is enforced in the chat router and again in the runtime. The frontend only reads `capabilities.output_formats`.
 - Secrets (LLM keys, connector auth, external DB URIs) are Fernet-encrypted at rest via `app/crypto.py`. API responses expose only `has_api_key`-style booleans. A blank key on retest keeps the existing ciphertext.
 - Public API keys are SHA-256 hashed; plaintext is shown once.
