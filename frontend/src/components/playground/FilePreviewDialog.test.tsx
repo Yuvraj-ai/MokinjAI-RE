@@ -179,3 +179,41 @@ describe('FilePreviewDialog shell and image', () => {
     expect(spies.create).not.toHaveBeenCalled()
   })
 })
+
+describe('FilePreviewDialog browser storage', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('test_no_browser_storage_is_used', async () => {
+    const idbOpen = vi.fn()
+    const cachesOpen = vi.fn()
+    vi.stubGlobal('indexedDB', { open: idbOpen })
+    vi.stubGlobal('caches', { open: cachesOpen })
+    const setItem = vi.spyOn(Storage.prototype, 'setItem')
+    vi.mocked(api.fetchTablePreview).mockResolvedValue({
+      sheets: [{ name: 'S', columns: ['a'], rows: [['1']], truncated: false }],
+      note: null,
+    })
+    const kinds = [
+      makeFile({ previewable: 'image' }),
+      makeFile({ id: 'f2', previewable: 'text', mime_type: 'text/plain', filename: 't.txt' }),
+      makeFile({ id: 'f3', previewable: 'table', mime_type: 'text/csv', filename: 'c.csv' }),
+      makeFile({ id: 'f4', previewable: 'pdf', mime_type: 'application/pdf', filename: 'p.pdf' }),
+    ]
+    fetchBlob.mockImplementation(async (_w, id) => ({
+      blob: new Blob(['x']),
+      contentType: id === 'f4' ? 'application/pdf' : id === 'f2' ? 'text/plain' : 'image/png',
+    }))
+    for (const file of kinds) {
+      const view = open({ file })
+      await screen.findByRole('dialog')
+      await waitFor(() => expect(screen.queryByText(/could not be loaded/)).toBeNull())
+      view.unmount()
+    }
+    expect(idbOpen).not.toHaveBeenCalled()
+    expect(cachesOpen).not.toHaveBeenCalled()
+    expect(setItem).not.toHaveBeenCalled()
+  })
+})

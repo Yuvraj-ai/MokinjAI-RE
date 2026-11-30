@@ -15,6 +15,7 @@ import Modal from '../ui/Modal'
 import ImageViewer from './preview/ImageViewer'
 import PdfViewer from './preview/PdfViewer'
 import ProblemNotice from './preview/ProblemNotice'
+import TableViewer from './preview/TableViewer'
 import TextViewer from './preview/TextViewer'
 
 interface FilePreviewDialogProps {
@@ -121,6 +122,8 @@ function Body({
       return <PdfViewer {...viewer} />
     case 'text':
       return <TextViewer {...viewer} />
+    case 'table':
+      return <TableViewer {...viewer} />
     default:
       return <ProblemNotice problem="no_preview" />
   }
