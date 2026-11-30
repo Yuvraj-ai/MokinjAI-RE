@@ -26,6 +26,7 @@ from app.services.data_sources.mysql import DataSourceError as _MysqlDataSourceE
 from app.services.data_sources.postgres import DataSourceError, describe, run
 from app.services.data_sources.guard import GuardError
 from app.services.data_sources.ssrf import BlockedHostError, assert_dial_allowed
+from app.services.sandbox.fileops.reasons import render_status
 from app.services.sandbox.session import SandboxSession
 
 _PYTHON_TYPE: dict[str, Any] = {
@@ -68,10 +69,14 @@ def user_tool(schema: ToolSchema, session: SandboxSession) -> BaseTool:
             return f"Tool error (timeout): '{schema.name}' did not finish within {TOOL_TIMEOUT_S:g}s."
         if result.error is not None:
             return f"Tool error ({result.error.kind}): {result.error.message}"
-        return json.dumps(
-            {"result": result.result, "stdout": result.stdout, "stderr": result.stderr},
-            default=str,
-        )
+        payload: dict[str, Any] = {
+            "result": result.result,
+            "stdout": result.stdout,
+            "stderr": result.stderr,
+        }
+        if getattr(session, "persist_output", False):
+            payload.update(_delivery_fields(result.delivered, result.not_delivered))
+        return json.dumps(payload, default=str)
 
     return StructuredTool(
         name=schema.name,
@@ -263,7 +268,51 @@ def file_write_tools(session: SandboxSession) -> list[BaseTool]:
     ]
 
 
-def sandbox_python_tool(session: SandboxSession, filenames: list[str]) -> BaseTool:
+def _delivery_fields(delivered: list[dict], not_delivered: list[dict]) -> dict[str, Any]:
+    """The persist-mode fields a model sees after a call: what reached the user and what did not."""
+    return {
+        "delivered": [item["name"] for item in delivered],
+        "not_delivered": [{"name": item["name"], "reason": item["reason"]} for item in not_delivered],
+        "status": render_status(delivered, not_delivered),
+    }
+
+
+_PYTHON_BASE = (
+    "Run Python to inspect or transform the files attached to this agent. "
+    "Mounted read-only in /app/data: {mounted}. "
+)
+_PYTHON_TAIL = (
+    "pandas, openpyxl, python-docx and pypdf are "
+    "installed. There is no network. Print summaries and aggregates, not whole "
+    "dataframes or whole files. An exception returns its traceback verbatim. "
+    "The default timeout is 30 seconds."
+)
+
+
+def _python_description(mode: str, mounted: str) -> str:
+    base = _PYTHON_BASE.format(mounted=mounted)
+    if mode == "persist":
+        return (
+            base
+            + "/app/work is writable scratch; files you save in /app/output last for the run, "
+            "are checked after each call and are listed as delivered or not delivered. "
+            + _PYTHON_TAIL
+        )
+    if mode == "files":
+        return base + "/app/work is writable scratch. " + _PYTHON_TAIL
+    return (
+        base
+        + "/app/work is writable scratch; files written to /app/output are captured "
+        "and returned by name. " + _PYTHON_TAIL
+    )
+
+
+def sandbox_python_tool(
+    session: SandboxSession,
+    filenames: list[str],
+    *,
+    mode: Literal["legacy", "files", "persist"] = "legacy",
+) -> BaseTool:
     """Run Python in the run's sandbox, with the run's files mounted for reading."""
 
     mounted = ", ".join(filenames) if filenames else "none"
@@ -284,27 +333,22 @@ def sandbox_python_tool(session: SandboxSession, filenames: list[str]) -> BaseTo
                     "files": [],
                 }
             )
-        return json.dumps(
-            {
-                "stdout": _truncate(result.stdout),
-                "stderr": _truncate(result.stderr),
-                "ok": result.error is None,
-                "error": result.error.message if result.error is not None else None,
-                "files": [row.name for row in result.generated_files],
-            }
-        )
+        payload: dict[str, Any] = {
+            "stdout": _truncate(result.stdout),
+            "stderr": _truncate(result.stderr),
+            "ok": result.error is None,
+            "error": result.error.message if result.error is not None else None,
+            "files": [row.name for row in result.generated_files],
+        }
+        if mode == "persist":
+            delta = result.delta or {}
+            payload["files"] = [*delta.get("added", []), *delta.get("changed", [])]
+            payload.update(_delivery_fields(result.delivered, result.not_delivered))
+        return json.dumps(payload)
 
     return StructuredTool(
         name="execute_python",
-        description=(
-            "Run Python to inspect or transform the files attached to this agent. "
-            f"Mounted read-only in /app/data: {mounted}. "
-            "/app/work is writable scratch; files written to /app/output are captured "
-            "and returned by name. pandas, openpyxl, python-docx and pypdf are "
-            "installed. There is no network. Print summaries and aggregates, not whole "
-            "dataframes or whole files. An exception returns its traceback verbatim. "
-            "The default timeout is 30 seconds."
-        ),
+        description=_python_description(mode, mounted),
         args_schema=create_model("SandboxPythonInput", code=(str, Field(description="Python source to run."))),
         coroutine=execute_python,
     )

@@ -158,3 +158,96 @@ def test_tool_message_keeps_a_content_block_list():
     assert isinstance(message, ToolMessage)
     assert isinstance(message.content, list)
     assert message.content[1]["type"] == "image"
+
+
+# -- Python tool modes (Task 13b) ------------------------------------------ #
+
+from app.schemas.tool import ToolSchema  # noqa: E402
+from app.services.sandbox.session import ExecResult, ToolResult  # noqa: E402
+
+
+class PythonSession:
+    def __init__(self, *, persist_output: bool, result=None, tool_result=None):
+        self.persist_output = persist_output
+        self.result = result
+        self.tool_result = tool_result
+
+    def execute_python(self, code, files=None, timeout=None):
+        return self.result
+
+    def execute_tool(self, name, arguments, timeout=None):
+        return self.tool_result
+
+
+def python_description(mode):
+    return agent_tools.sandbox_python_tool(PythonSession(persist_output=False), [], mode=mode).description
+
+
+def test_python_tool_modes():
+    assert python_description("legacy") == LEGACY_PYTHON_DESCRIPTION.format(mounted="none")
+    assert "/app/output" not in python_description("files")
+    persist = python_description("persist")
+    assert "/app/output" in persist and "last for the run" in persist and "not delivered" in persist
+    for mode in ("legacy", "files", "persist"):
+        assert "file_format_guide" not in python_description(mode)
+
+
+def test_python_tool_default_mode_is_legacy():
+    tool = agent_tools.sandbox_python_tool(PythonSession(persist_output=False), ["a.txt"])
+    assert tool.description == legacy_python_description("a.txt")
+
+
+def test_python_tool_persist_json():
+    result = ExecResult(
+        stdout="o",
+        stderr="",
+        error=None,
+        delta={"added": ["a.xlsx"], "changed": ["b.md"], "removed": ["c.txt"]},
+        delivered=[{"name": "a.xlsx", "size": 3}],
+        not_delivered=[{"name": "b.md", "reason": "not_utf8"}],
+    )
+    tool = agent_tools.sandbox_python_tool(PythonSession(persist_output=True, result=result), [], mode="persist")
+    payload = json.loads(call(tool, code="x"))
+    assert set(payload) == {"stdout", "stderr", "ok", "error", "files", "delivered", "not_delivered", "status"}
+    assert payload["files"] == ["a.xlsx", "b.md"]
+    assert payload["delivered"] == ["a.xlsx"]
+    assert payload["not_delivered"] == [{"name": "b.md", "reason": "not_utf8"}]
+    assert "Not delivered" in payload["status"]
+
+
+def test_python_tool_legacy_json_unchanged():
+    from app.services.sandbox.session import GeneratedFile
+
+    result = ExecResult(
+        stdout="o", stderr="", error=None, generated_files=[GeneratedFile(name="x.txt", size=1, data=b"x")]
+    )
+    tool = agent_tools.sandbox_python_tool(PythonSession(persist_output=False, result=result), [])
+    payload = json.loads(call(tool, code="x"))
+    assert list(payload) == ["stdout", "stderr", "ok", "error", "files"]
+    assert payload["files"] == ["x.txt"]
+
+
+SCHEMA = ToolSchema(name="mk", description="d", parameters=[])
+
+
+def test_user_tool_persist_json_reports_not_delivered():
+    result = ToolResult(
+        result=1,
+        stdout="",
+        stderr="",
+        error=None,
+        delivered=[{"name": "ok.txt", "size": 1}],
+        not_delivered=[{"name": "x.xlsx", "reason": "invalid_format"}],
+    )
+    tool = agent_tools.user_tool(SCHEMA, PythonSession(persist_output=True, tool_result=result))
+    payload = json.loads(call(tool))
+    assert payload["result"] == 1
+    assert payload["delivered"] == ["ok.txt"]
+    assert payload["not_delivered"] == [{"name": "x.xlsx", "reason": "invalid_format"}]
+    assert "Not delivered" in payload["status"] and "x.xlsx" in payload["status"]
+
+
+def test_user_tool_legacy_json_unchanged():
+    result = ToolResult(result=1, stdout="", stderr="", error=None)
+    tool = agent_tools.user_tool(SCHEMA, PythonSession(persist_output=False, tool_result=result))
+    assert list(json.loads(call(tool))) == ["result", "stdout", "stderr"]
