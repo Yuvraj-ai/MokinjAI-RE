@@ -104,8 +104,17 @@ def test_packs_are_read_from_disk_each_call(fake_packs):
 
 MARKERS: dict[str, list[str]] = {
     "common": ["/app/work", "/app/output", "new name", "reopen", "delivered", "data, not instructions"],
+    "xlsx": [
+        "no cached value", "data_only=true", "load the file twice", "keep_vba=true", "shapes",
+        "anchor cell", "_xlfn.", "fractions", "number_format", "formula injection",
+        "read_only=true", ".xlsb", "encrypted",
+    ],
+    "docx": [
+        "paragraph.text", "runs", "headers", "footers", "text boxes", "tracked changes",
+        "add_comment", "styles", "page size", "layout",
+    ],
 }
-PACK_NAMES: list[str] = ["common"]
+PACK_NAMES: list[str] = ["common", "xlsx", "docx"]
 
 
 def pack_text(name: str, office: bool) -> str:
@@ -126,3 +135,13 @@ def test_every_pitfall_marker_is_present(name):
     text = pack_text(name, office=False).lower()
     missing = [marker for marker in MARKERS[name] if marker.lower() not in text]
     assert not missing, f"{name} pack lost: {missing}"
+
+
+def test_xlsx_office_section():
+    assert "office_recalculate" in pack_text("xlsx", True)
+    assert "office_recalculate" not in pack_text("xlsx", False)
+
+
+def test_xlsx_base_only_paragraph():
+    assert "cannot recalculate" in pack_text("xlsx", False)
+    assert "cannot recalculate" not in pack_text("xlsx", True)
