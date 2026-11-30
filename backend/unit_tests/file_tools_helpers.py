@@ -84,16 +84,25 @@ class FakeGraph:
         }
 
 
-async def setup_agent(db_session, workspace, *, attach: list[str] = ()):
-    profile = build_model(workspace.id, name="Primary")
+async def setup_agent(
+    db_session,
+    workspace,
+    *,
+    attach: list[str] = (),
+    files: dict | None = None,
+    profile_fields: dict | None = None,
+    label: str = "",
+):
+    profile = build_model(workspace.id, name=f"Primary{label}", **(profile_fields or {}))
     db_session.add(profile)
     await db_session.flush()
     agent = Agent(
         workspace_id=workspace.id,
-        name="Filer",
+        name=f"Filer{label}",
         llm_profile_id=profile.id,
         system_prompt="Be brief.",
         params={},
+        files=files,
     )
     db_session.add(agent)
     await db_session.flush()

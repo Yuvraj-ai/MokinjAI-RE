@@ -60,7 +60,7 @@ from app.services.agent_tools import (
 )
 from app.services.chat_files import GeneratedFileInput, delivered_payload, persist_generated_files
 from app.services.file_switches import FileSwitches, resolve_file_switches
-from app.services.model_inputs import tool_images_enabled
+from app.services.model_inputs import accepts_image, tool_images_enabled
 from app.services.connector_runtime import load_connector_tools
 from app.services.output_formats import (
     DEFAULT_OUTPUT_FORMAT,
@@ -434,6 +434,24 @@ FILE_PROMPT_OUTPUT = (
     "which files were delivered; a file listed as not delivered did not reach the user, so "
     "fix it and write it again."
 )
+
+
+MEDIA_NOTICE_IMAGE = (
+    "This model cannot process images. Leave any image content alone and say so."
+)
+
+
+def media_notice(switches: FileSwitches | None, profile) -> str | None:
+    """The sentence for an agent that takes image uploads on a model that cannot read them.
+
+    Read from the current profile at every run start, so a model swapped after the agent
+    was saved is honoured with no stored state.
+    """
+    if switches is None or not switches.media_upload:
+        return None
+    if accepts_image(getattr(profile, "input_modalities", None)):
+        return None
+    return MEDIA_NOTICE_IMAGE
 
 
 def file_prompt_block(switches: FileSwitches, *, write: bool) -> str:
@@ -1159,14 +1177,22 @@ async def stream_turn(
                 output_format=output_format,
                 unavailable=unavailable,
                 file_block=(
-                    file_prompt_block(file_switches, write=persist_output)
-                    if file_switches is not None
-                    and (
-                        file_switches.document_upload
-                        or persist_output
-                        or validated.attached_documents
+                    "\n\n".join(
+                        part
+                        for part in (
+                            file_prompt_block(file_switches, write=persist_output)
+                            if file_switches is not None
+                            and (
+                                file_switches.document_upload
+                                or persist_output
+                                or validated.attached_documents
+                            )
+                            else None,
+                            media_notice(file_switches, validated.profile),
+                        )
+                        if part
                     )
-                    else None
+                    or None
                 ),
             )
             await _bump_run_usage(db, workspace_id, validated)
