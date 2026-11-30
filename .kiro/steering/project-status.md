@@ -54,6 +54,8 @@ Model repair: when a completed OpenUI reply still has issues after local repair,
 
 A failing tool or component does not end a run: transient tool errors are retried, other tool errors go back to the model, and components that cannot load are skipped and reported to the model and the activity stream. Sandbox contention queues per workspace (2 minutes, 20 waiting) and then fails with `sandbox_busy` (429 on buffered `/v1/chat`). A connector tool call that exceeds the 60 s ceiling is reported to the model and is not retried. A run refused as busy stores nothing: its user message, and the chat session when that turn created it, are removed. Fail-safe runs added no migration. Verified in a browser against a scratch database with a stub model (retry attempts, failed tool, missing file, queued run). Details are in conventions and product.
 
+Chat uploads and the generated-file store (server side): `chat_files` and `storage_purges` tables, chat upload route, `chat-files` router (metadata, download, table preview, Save to library, delete), session delete marks files, a background sweeper expires files after 30 days and purges every stored version, library and workspace deletes go through `storage_purges`, and a lifecycle CLI applies the B2 backstop rules. Pending areas: frontend, image processing, agent switches and tool wiring. Nothing in the agent runtime writes generated files yet.
+
 ## Known gaps (open)
 
 - A tool card that failed on every attempt reads "Called X after N attempts"; only its red icon marks the failure.
@@ -71,6 +73,7 @@ A failing tool or component does not end a run: transient tool errors are retrie
 - Agent duplication does not copy data-source attachments.
 - ChromaDB connections are creatable but not queryable.
 - Vector retrieval for files is undesigned and deferred.
+- File store: DOCX and PPTX have no preview (415); chat files expire after 30 days; a deleted or expired file keeps a tombstone row; files of a deleted workspace are purged by the sweeper and anything it misses relies on the B2 lifecycle rules. The B2 lifecycle shape and version deletes are verified against a fake client only, not a live bucket. Folder delete in the library still hides without removing old versions.
 
 ## Nothing is waiting on the user
 

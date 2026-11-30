@@ -14,11 +14,11 @@ backend/
     db_url.py          normalises libpq/Neon URLs for asyncpg (pooler hosts get no prepared-statement cache)
     logging.py         app logging (backend/logs/applog.log, daily rotation; the test suite writes there too)
     models/            agent, api_key, chat, cloud_connection, connector, execution, external_database,
-                       knowledge (file folders + documents), llm_profile, llm_provider, prompt, resource_usage,
-                       search_credential, session, skill, structured_output, tool, user, workflow, workspace
+                       chat_file, knowledge (file folders + documents), llm_profile, llm_provider, prompt, resource_usage,
+                       search_credential, session, skill, storage_purge, structured_output, tool, user, workflow, workspace
     schemas/           Pydantic request/response models
     routers/           agents, api_keys, auth, cloud_connections, connectors, executions, external_databases,
-                       files, imports, llm_profiles, llm_providers, playground, prompts, public, search_credentials,
+                       chat_files (metadata, download, preview, save to library, delete), files, imports, llm_profiles, llm_providers, playground, prompts, public, search_credentials,
                        skills, structured_outputs, tools, users, workflows, workspaces, activity
     services/          domain logic (see below)
     tools/             built-in @tool registry (builtin.py, registry.py)
@@ -41,7 +41,10 @@ backend/
     sandbox/       kernel.py (stdlib-only), protocol, backends (Docker, Subprocess, Instabox), session,
                    budget (per-workspace memory budget + FIFO wait queue, SlotRequest, SandboxBusy), daemon/
     data_sources/  guard (sqlglot), mongo_guard, postgres, mysql, mongo, ssrf, schema_cache
-    storage/       base, filesystem, s3
+    storage/       base, filesystem, s3, lifecycle (B2 backstop rules CLI)
+    chat_files (chat uploads + generated files: store, link, expire)   file_sniff (content type sniffing)   file_previews (table preview)
+    file_sweeper (expiry marking, purge of storage_purges rows; background loop in lifespan)   limited_worker (resource-limited subprocess launcher)
+    workers/table_preview (CSV/XLSX preview worker)   sandbox/fileops/ (stdlib-only validators: zip precheck, macro and entry-count checks)
     document_import / google_drive / onedrive / cloud_connections / uploads
   alembic/versions/  linear migration chain
   unit_tests/        ~97 test files (pytest); fakes.py holds ScriptedChatModel for tool-calling tests

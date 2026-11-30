@@ -22,7 +22,7 @@ Flow: build agent -> expose endpoint -> external app calls it with an API key.
 | Tools | Built-in (`@tool`, no sandbox) and user-defined Python (sandboxed). |
 | Skills | Markdown packs, `@Skill` and `/Tool` references, progressive disclosure. |
 | Connectors | Predefined MCP catalog (Slack, GitHub, Notion, PostgreSQL...). Users enable, never author. |
-| Files | Workspace file library (folders + loose files, 95 MiB uploads). Read by sandboxed Python. |
+| Files | Workspace file library (folders + loose files, 95 MiB uploads). Read by sandboxed Python. Library files are permanent. Files attached in a chat and files an agent generates are stored per session and expire after 30 days; a user can delete one earlier or Save it to the library, which copies it and keeps it permanently. |
 | Data sources | External DB connections. Postgres, MySQL and MongoDB are queryable (read-only). ChromaDB is creatable but not queryable. |
 
 ## Agents

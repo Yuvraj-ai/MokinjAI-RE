@@ -21,7 +21,7 @@ The full records live in the local-only `docs/reference/decisions.md`. Each deci
 | 008 | Structured outputs compose by `@Reference`, not inline nesting. |
 | 009 | References resolve when an agent is built or run, not at definition edit. Editing warns about dependents. |
 | 010 | Sandbox is a per-agent, lazy, per-run Docker capability (also a subprocess fallback). |
-| 011 | Object storage if configured, else filesystem; same API. |
+| 011 | Object storage if configured, else filesystem; same API. B2 buckets are versioned, so a plain delete only hides the object. The interface also offers `delete_all_versions` (removes every version, used by purges) and `copy_file` (server-side copy). Lifecycle rules on `generated/` and `chat-uploads/` are the backstop for anything a purge misses. |
 | 012 | External DBs are URI connection records. |
 | 013 | Connectors (predefined MCP) and Tools are separate sections. |
 | 014 | Number intentionally skipped. |
