@@ -240,7 +240,6 @@ describe('composer: sending', () => {
     fireEvent.click(send)
     await waitFor(() => expect(streamSessionChat).toHaveBeenCalledTimes(1))
     expect(streamSessionChat.mock.calls[0][5]).toEqual(['good'])
-    expect(screen.getByText('This image could not be processed.')).toBeTruthy()
   })
 
   it('sends a follow-up without attachment ids', async () => {
@@ -276,6 +275,158 @@ describe('composer: sending', () => {
     })
     expect(screen.getByText('chips:thumbnails:img1:save:true')).toBeTruthy()
     expect(container.querySelectorAll('p.rounded-2xl').length).toBe(0)
+  })
+})
+
+describe('composer: the strip across a send', () => {
+  const messageEvent = { type: 'message', user_message_id: 'u', assistant_message_id: 'a' } as const
+
+  function gated(events: { before: unknown[]; after: unknown[] }) {
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    streamSessionChat.mockImplementation(async function* () {
+      for (const event of events.before) yield event
+      await gate
+      for (const event of events.after) yield event
+    })
+    return () => release()
+  }
+
+  async function attachAndSend(text = 'look') {
+    chooseFiles([png('keep.png')])
+    await settle()
+    const box = screen.getByPlaceholderText(/Message Chat/)
+    fireEvent.change(box, { target: { value: text } })
+    fireEvent.click(screen.getByRole('button', { name: /Send/ }))
+    await waitFor(() => expect(streamSessionChat).toHaveBeenCalled())
+  }
+
+  const strip = () => screen.queryByRole('img', { name: 'keep.png' })
+
+  /** A stream that fails on its first read, like a refused request. */
+  function throwing(error: unknown) {
+    streamSessionChat.mockImplementation(() => ({
+      [Symbol.asyncIterator]() {
+        return this
+      },
+      next: async () => {
+        throw error
+      },
+    }))
+  }
+
+  it.each([
+    ['token', { type: 'token', delta: 'Hi' }],
+    ['reasoning', { type: 'reasoning', delta: 'hmm' }],
+    ['activity', { type: 'activity', payload: { type: 'files_staged', names: ['a.csv'] } }],
+    ['done', { type: 'done', usage: null, cost_usd: 0, status: 'completed' }],
+  ])('clears the strip at the first %s event, not at the message event', async (_name, event) => {
+    const release = gated({ before: [messageEvent], after: [event] })
+    pane()
+    await attachAndSend()
+    await waitFor(() => expect(streamSessionChat).toHaveBeenCalledTimes(1))
+    expect(strip()).toBeTruthy()
+    await act(async () => release())
+    await waitFor(() => expect(strip()).toBeNull())
+    expect(deleteChatFile).not.toHaveBeenCalled()
+  })
+
+  it('keeps the strip after a sandbox_busy refusal, shows the server text and resends the same ids', async () => {
+    const detail = 'The sandbox is busy. Try again in about 30 seconds.'
+    const release = gated({
+      before: [messageEvent],
+      after: [{ type: 'error', detail, code: 'sandbox_busy', retryAfterS: 30 }],
+    })
+    pane()
+    await attachAndSend()
+    await act(async () => release())
+    expect(await screen.findByText(detail)).toBeTruthy()
+    expect(strip()).toBeTruthy()
+    streamSessionChat.mockImplementation(async function* () {
+      yield { type: 'done', usage: null, cost_usd: 0, status: 'completed' }
+    })
+    const box = screen.getByPlaceholderText(/Message Chat/)
+    fireEvent.change(box, { target: { value: 'again' } })
+    fireEvent.click(screen.getByRole('button', { name: /Send/ }))
+    await waitFor(() => expect(streamSessionChat).toHaveBeenCalledTimes(2))
+    expect(streamSessionChat.mock.calls[1][5]).toEqual(['up-1'])
+  })
+
+  it('keeps the strip after an error that arrives before the message event', async () => {
+    streamSessionChat.mockImplementation(async function* () {
+      yield { type: 'error', detail: 'media_upload_off', code: 'media_upload_off' }
+    })
+    pane()
+    await attachAndSend()
+    expect(
+      await screen.findByText("Image upload is turned off in this agent's Files settings.")
+    ).toBeTruthy()
+    expect(strip()).toBeTruthy()
+    expect(screen.queryByText('media_upload_off')).toBeNull()
+  })
+
+  it('clears the strip after an error that follows the message event (the files are linked)', async () => {
+    streamSessionChat.mockImplementation(async function* () {
+      yield messageEvent
+      yield { type: 'error', detail: 'model: no model is set for this agent' }
+    })
+    pane()
+    await attachAndSend()
+    expect(await screen.findByText('model: no model is set for this agent')).toBeTruthy()
+    await waitFor(() => expect(strip()).toBeNull())
+  })
+
+  it('maps attachment_not_found from an error event and clears the strip', async () => {
+    streamSessionChat.mockImplementation(async function* () {
+      yield { type: 'error', detail: 'attachment_not_found', code: 'attachment_not_found' }
+    })
+    pane()
+    await attachAndSend()
+    expect(
+      await screen.findByText('Those attachments are no longer available. Attach them again.')
+    ).toBeTruthy()
+    await waitFor(() => expect(strip()).toBeNull())
+  })
+
+  it('maps a thrown attachment_not_found the same way and clears the strip', async () => {
+    throwing(new Error('attachment_not_found'))
+    pane()
+    await attachAndSend()
+    expect(
+      await screen.findByText('Those attachments are no longer available. Attach them again.')
+    ).toBeTruthy()
+    await waitFor(() => expect(strip()).toBeNull())
+  })
+
+  it.each([
+    ['too_many_attachments', 'You can attach up to 10 images and 10 documents per message.'],
+    ['file_too_large', 'This file is larger than the allowed size.'],
+    ['media_upload_off', "Image upload is turned off in this agent's Files settings."],
+  ])('shows a sentence for a thrown %s and keeps the strip', async (code, sentence) => {
+    throwing(new Error(code))
+    pane()
+    await attachAndSend()
+    expect(await screen.findByText(sentence)).toBeTruthy()
+    expect(screen.queryByText(code)).toBeNull()
+    expect(strip()).toBeTruthy()
+  })
+
+  it('clears the strip when the turn is stopped after the message was stored', async () => {
+    streamSessionChat.mockImplementation(async function* () {
+      yield messageEvent
+      throw new DOMException('aborted', 'AbortError')
+    })
+    pane()
+    await attachAndSend()
+    await waitFor(() => expect(strip()).toBeNull())
+  })
+
+  it('leaves the strip alone for a plain network failure before the message event', async () => {
+    throwing(new Error('Failed to fetch'))
+    pane()
+    await attachAndSend()
+    expect(await screen.findByText('Failed to fetch')).toBeTruthy()
+    expect(strip()).toBeTruthy()
   })
 })
 

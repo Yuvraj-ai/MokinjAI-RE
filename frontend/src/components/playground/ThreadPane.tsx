@@ -7,7 +7,10 @@ import {
   ACCEPT,
   ACCEPT_DOCUMENTS,
   ACCEPT_IMAGES,
+  ATTACHMENT_NOT_FOUND,
   classifyFile,
+  knownProblem,
+  problemCode,
   uploadAllowance,
 } from '../../lib/chatUploads'
 import { attachmentsForTurn } from '../../lib/filePreview'
@@ -310,6 +313,24 @@ export default function ThreadPane({
       if (flushTimer === null) flushTimer = window.setTimeout(flush, 50)
     }
 
+    // The files are linked to the stored message once its `message` event arrives, but a
+    // `sandbox_busy` refusal still unlinks them, so the strip is emptied only when the run
+    // has really started (first token, reasoning or activity, or done).
+    let messageSeen = false
+    let stripCleared = false
+    const clearStrip = () => {
+      if (stripCleared || sendIds.length === 0) return
+      stripCleared = true
+      attachments.clear()
+    }
+    // A refused send keeps the strip so a retry reuses the ids, except when the ids cannot
+    // work again: they are gone (`attachment_not_found`) or the message was stored with them.
+    const fail = (key: string | null, fallback: string) => {
+      const busy = key === 'sandbox_busy'
+      setError((!busy && key ? knownProblem(new Error(key)) : null) ?? fallback)
+      if (key === ATTACHMENT_NOT_FOUND || (messageSeen && !busy)) clearStrip()
+    }
+
     try {
       let queued = false
       const leaveQueue = () => {
@@ -326,6 +347,7 @@ export default function ThreadPane({
         sendIds
       )) {
         if (event.type === 'message') {
+          messageSeen = true
           setAutoRepairId(event.assistant_message_id)
         } else if (event.type === 'queued') {
           queued = true
@@ -334,6 +356,7 @@ export default function ThreadPane({
           )
         } else if (event.type === 'token') {
           leaveQueue()
+          clearStrip()
           pendingContent += event.delta
           scheduleFlush()
         } else if (event.type === 'content_reset') {
@@ -343,15 +366,18 @@ export default function ThreadPane({
           setInflight((current) => (current ? { ...current, content: '' } : current))
         } else if (event.type === 'reasoning') {
           leaveQueue()
+          clearStrip()
           pendingReasoning += event.delta
           scheduleFlush()
         } else if (event.type === 'activity') {
           leaveQueue()
+          clearStrip()
           flush()
           setInflight((current) =>
             current ? { ...current, events: [...current.events, event.payload] } : current
           )
         } else if (event.type === 'done') {
+          clearStrip()
           flush()
           setInflight((current) =>
             current
@@ -360,11 +386,15 @@ export default function ThreadPane({
           )
         } else if (event.type === 'error') {
           flush()
-          setError(event.detail)
+          fail(event.code ?? event.detail, event.detail)
         }
       }
     } catch (caught) {
-      if ((caught as Error).name !== 'AbortError') setError((caught as Error).message)
+      if ((caught as Error).name === 'AbortError') {
+        if (messageSeen) clearStrip()
+      } else {
+        fail(problemCode(caught), (caught as Error).message)
+      }
     } finally {
       flush()
       setSending(false)
