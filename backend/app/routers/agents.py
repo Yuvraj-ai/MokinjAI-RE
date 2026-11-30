@@ -1,5 +1,7 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from types import SimpleNamespace
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import and_, delete, func, literal, or_, select, union_all
@@ -34,6 +36,7 @@ from app.models.workspace import WorkspaceMember
 from app.schemas.agent import (
     AgentDataSourceItem,
     AgentDocumentItem,
+    AgentFiles,
     AgentCapabilitiesResponse,
     AgentListItem,
     AgentListResponse,
@@ -56,6 +59,7 @@ from app.services.agent_composition import (
     validate_agent,
 )
 from app.services.agent_dependencies import effective_tool_names, resolve_skills
+from app.services.file_switches import resolve_file_switches
 from app.services.agent_validation import AgentValidationError, normalise_params
 from app.services.skill import SkillDefinition, SkillError, extract_references
 from app.services.structured_output import (
@@ -79,6 +83,7 @@ def _input(request: AgentWriteRequest) -> AgentInput:
         params=request.params,
         structured_output_id=request.structured_output_id,
         web_search=request.web_search,
+        files=request.files,
         skill_ids=request.skill_ids,
         tool_ids=request.tool_ids,
         folders=[
@@ -92,6 +97,23 @@ def _input(request: AgentWriteRequest) -> AgentInput:
         ],
         connector_ids=request.connector_ids,
         subagent_ids=request.subagent_ids,
+    )
+
+
+def _files_response(value: Any) -> AgentFiles | None:
+    """The stored switches as the run reads them, so the dialog and the run agree.
+
+    A malformed stored value never fails a read: it reads like `resolve_file_switches`.
+    """
+    if not isinstance(value, dict):
+        return None
+    switches = resolve_file_switches(SimpleNamespace(files=value))
+    if not (switches.media_upload or switches.document_upload or switches.document_output):
+        return None
+    return AgentFiles(
+        media_upload=["image"] if switches.media_upload else [],
+        document_upload=switches.document_upload,
+        document_output=switches.document_output,
     )
 
 
@@ -497,6 +519,7 @@ def _build_response(agent: Agent, context: _ReadContext) -> AgentResponse:
         params=agent.params or {},
         structured_output_id=agent.structured_output_id,
         web_search=agent.web_search,
+        files=_files_response(agent.files),
         skill_ids=ids["skill_ids"],
         tool_ids=ids["tool_ids"],
         documents=[
@@ -716,6 +739,7 @@ async def create_agent(
             validated.structured_output.id if validated.structured_output else None
         ),
         web_search=validated.web_search,
+        files=validated.files,
         created_by=current_user.id,
     )
     db.add(agent)
@@ -771,6 +795,7 @@ async def update_agent(
         validated.structured_output.id if validated.structured_output else None
     )
     agent.web_search = validated.web_search
+    agent.files = validated.files
     await _replace_joins(db, agent.id, _ids_from_validated(validated))
     _add_attachments(db, agent.id, validated)
     _add_data_sources(db, agent.id, validated)

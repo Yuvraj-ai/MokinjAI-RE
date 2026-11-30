@@ -15,6 +15,14 @@ class AgentFolderRule(BaseModel):
     exclude_document_ids: list[str] = Field(default_factory=list)
 
 
+class AgentFiles(BaseModel):
+    """The three file switches as stored and returned. All off is stored as NULL."""
+
+    media_upload: list[Literal["image"]] = Field(default_factory=list)
+    document_upload: bool = False
+    document_output: bool = False
+
+
 class AgentWriteRequest(BaseModel):
     name: str = Field(min_length=1, max_length=AGENT_NAME_MAX)
     description: str | None = Field(default=None, max_length=AGENT_DESCRIPTION_MAX)
@@ -24,6 +32,7 @@ class AgentWriteRequest(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
     structured_output_id: str | None = None
     web_search: dict[str, Any] | None = None
+    files: dict[str, Any] | None = None
     skill_ids: list[str] = Field(default_factory=list)
     tool_ids: list[str] = Field(default_factory=list)
     folders: list[AgentFolderRule] = Field(default_factory=list)
@@ -120,6 +129,7 @@ class AgentResponse(BaseModel):
     params: dict[str, Any]
     structured_output_id: str | None
     web_search: dict[str, Any] | None
+    files: AgentFiles | None = None
     skill_ids: list[str] = Field(default_factory=list)
     tool_ids: list[str] = Field(default_factory=list)
     documents: list[AgentDocumentItem] = Field(default_factory=list)
