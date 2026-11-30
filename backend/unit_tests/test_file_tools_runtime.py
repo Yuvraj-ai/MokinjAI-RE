@@ -567,3 +567,23 @@ def test_activity_result_handles_plain_values_and_url_blocks():
         {"type": "image", "omitted": True, "mime_type": "image/png"}
     ]
 
+
+# -- Task 16d: the Playground router opts in --------------------------------- #
+
+
+@pytest.mark.asyncio
+async def test_playground_router_passes_file_features_true(
+    client, auth_headers, test_workspace, db_session, monkeypatch
+):
+    _, chat_session, _ = await setup_agent(db_session, test_workspace)
+    seen: list[dict] = []
+
+    async def recorder(workspace_id, session_id, content, execution_id, **kwargs):
+        seen.append(kwargs)
+        yield {"event": "done", "data": {"usage": {}, "cost_usd": 0.0, "status": "completed"}}
+
+    monkeypatch.setattr("app.routers.playground.stream_turn", recorder)
+    url = f"/api/workspaces/{test_workspace.id}/playground/sessions/{chat_session.id}/chat"
+    response = await client.post(url, json={"content": "hello"}, headers=auth_headers)
+    assert response.status_code == 200
+    assert seen and seen[0]["file_features"] is True
