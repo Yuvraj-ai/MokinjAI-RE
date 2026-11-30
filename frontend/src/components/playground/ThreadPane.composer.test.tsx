@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { AgentCapabilities, AgentFiles } from '../../api/agents'
 import { installBlobUrlSpies } from '../../test-utils/blobUrls'
 import { makeFile } from '../../test-utils/chatFileFixtures'
@@ -20,6 +20,18 @@ vi.mock('../../api/chatFiles', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api/chatFiles')>()),
   uploadChatFile: (...args: unknown[]) => uploadChatFile(...args),
   deleteChatFile: (...args: unknown[]) => deleteChatFile(...args),
+}))
+vi.mock('./AttachmentChips', () => ({
+  default: (props: { files: { id: string }[]; layout: string; canSave: boolean }) => (
+    <span>{`chips:${props.layout}:${props.files.map((f) => f.id).join(',')}:save:${props.canSave}`}</span>
+  ),
+}))
+vi.mock('./AgentResponseRenderer', () => ({
+  default: (props: { onFollowUp?: (message: string) => void }) => (
+    <button type="button" onClick={() => props.onFollowUp?.('next question')}>
+      follow up
+    </button>
+  ),
 }))
 
 const session = {
@@ -160,6 +172,110 @@ describe('composer: attach, paste and drop', () => {
     await settle()
     rerender(<ThreadPane {...props} session={{ ...session, id: 's2' }} />)
     expect(screen.queryByRole('img', { name: 'one.png' })).toBeNull()
+  })
+})
+
+describe('composer: sending', () => {
+  const messageEvent = { type: 'message', user_message_id: 'u', assistant_message_id: 'a' } as const
+  const done = { type: 'done', usage: null, cost_usd: 0, status: 'completed' } as const
+
+  function script(events: unknown[]) {
+    streamSessionChat.mockImplementation(async function* () {
+      for (const event of events) yield event
+    })
+  }
+
+  it('sends the ids with empty text when only images are attached', async () => {
+    script([messageEvent, done])
+    pane()
+    chooseFiles([png('one.png'), png('two.png')])
+    await settle()
+    const send = screen.getByRole('button', { name: /Send/ }) as HTMLButtonElement
+    expect(send.disabled).toBe(false)
+    fireEvent.click(send)
+    await waitFor(() => expect(streamSessionChat).toHaveBeenCalledTimes(1))
+    const args = streamSessionChat.mock.calls[0]
+    expect(args[2]).toBe('')
+    expect(args[5]).toEqual(['up-1', 'up-2'])
+  })
+
+  it('keeps send disabled with no text and no attachment', () => {
+    pane()
+    expect((screen.getByRole('button', { name: /Send/ }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('does not send while an upload runs, by button or by Enter', async () => {
+    script([messageEvent, done])
+    let finish: (file: ReturnType<typeof makeFile>) => void = () => undefined
+    uploadChatFile.mockImplementation(() => new Promise((resolve) => (finish = resolve)))
+    pane()
+    const box = screen.getByPlaceholderText(/Message Chat/)
+    fireEvent.change(box, { target: { value: 'look at this' } })
+    chooseFiles([png('slow.png')])
+    await waitFor(() => expect(uploadChatFile).toHaveBeenCalled())
+    const send = screen.getByRole('button', { name: /Send/ }) as HTMLButtonElement
+    expect(send.disabled).toBe(true)
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(streamSessionChat).not.toHaveBeenCalled()
+    await act(async () => finish(makeFile({ id: 'late', filename: 'slow.png' })))
+    await settle()
+    expect(send.disabled).toBe(false)
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(streamSessionChat).toHaveBeenCalledTimes(1))
+    expect(streamSessionChat.mock.calls[0][5]).toEqual(['late'])
+  })
+
+  it('does not send an errored item and is not blocked by it', async () => {
+    script([messageEvent, done])
+    uploadChatFile.mockImplementation(async (_w: string, _s: string, file: File) => {
+      if (file.name === 'bad.png') throw { response: { data: { detail: 'image_rejected' } } }
+      return makeFile({ id: 'good', filename: file.name })
+    })
+    pane()
+    chooseFiles([png('good.png'), png('bad.png')])
+    await settle()
+    expect(screen.getByText('This image could not be processed.')).toBeTruthy()
+    const send = screen.getByRole('button', { name: /Send/ }) as HTMLButtonElement
+    expect(send.disabled).toBe(false)
+    fireEvent.click(send)
+    await waitFor(() => expect(streamSessionChat).toHaveBeenCalledTimes(1))
+    expect(streamSessionChat.mock.calls[0][5]).toEqual(['good'])
+    expect(screen.getByText('This image could not be processed.')).toBeTruthy()
+  })
+
+  it('sends a follow-up without attachment ids', async () => {
+    script([messageEvent, done])
+    pane({
+      messages: [
+        {
+          id: 'm1', session_id: 's1', role: 'assistant', content: 'pick', reasoning: null, activity: null,
+          structured: null, status: 'completed', usage: null, cost_usd: null, execution_id: null,
+          output_format: 'openui', openui_repair: null, created_at: '',
+        },
+      ],
+    })
+    chooseFiles([png('keep.png')])
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: 'follow up' }))
+    await waitFor(() => expect(streamSessionChat).toHaveBeenCalledTimes(1))
+    expect(streamSessionChat.mock.calls[0][2]).toBe('next question')
+    expect(streamSessionChat.mock.calls[0][5]).toEqual([])
+    expect(screen.getByRole('img', { name: 'keep.png' })).toBeTruthy()
+  })
+
+  it('renders no empty bubble for an image-only message', () => {
+    const { container } = pane({
+      messages: [
+        {
+          id: 'u1', session_id: 's1', role: 'user', content: '', reasoning: null, activity: null,
+          structured: null, status: null, usage: null, cost_usd: null, execution_id: null,
+          output_format: 'markdown', openui_repair: null, created_at: '',
+          attachments: [makeFile({ id: 'img1', filename: 'photo.png' })],
+        },
+      ],
+    })
+    expect(screen.getByText('chips:thumbnails:img1:save:true')).toBeTruthy()
+    expect(container.querySelectorAll('p.rounded-2xl').length).toBe(0)
   })
 })
 

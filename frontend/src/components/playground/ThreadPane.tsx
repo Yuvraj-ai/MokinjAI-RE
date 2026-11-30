@@ -258,8 +258,12 @@ export default function ThreadPane({
   }, [session?.id])
 
   const send = async (followUp?: string) => {
+    // A follow-up from generated UI carries no attachments and leaves the strip alone.
+    const sendIds = followUp === undefined ? attachments.ids : []
     const content = (followUp ?? input).trim()
-    if (!content || !workspaceId || !session || sending || readOnly) return
+    if ((!content && sendIds.length === 0) || !workspaceId || !session || sending || readOnly) return
+    // A message must not silently leave out an image that is still uploading.
+    if (followUp === undefined && attachments.busy) return
 
     setSending(true)
     setError(null)
@@ -318,7 +322,8 @@ export default function ThreadPane({
         session.id,
         content,
         outputFormat,
-        controller.signal
+        controller.signal,
+        sendIds
       )) {
         if (event.type === 'message') {
           setAutoRepairId(event.assistant_message_id)
@@ -410,9 +415,11 @@ export default function ThreadPane({
           message.role === 'user' ? (
             <div key={message.id} className="flex justify-end gap-2">
               <div className="flex min-w-0 max-w-[80%] flex-col items-end gap-1">
-                <p className="max-w-full whitespace-pre-wrap rounded-2xl rounded-br-md bg-surface-muted px-3.5 py-2 text-[13px] text-ink">
-                  {message.content}
-                </p>
+                {message.content.trim() && (
+                  <p className="max-w-full whitespace-pre-wrap rounded-2xl rounded-br-md bg-surface-muted px-3.5 py-2 text-[13px] text-ink">
+                    {message.content}
+                  </p>
+                )}
                 {workspaceId && message.attachments && message.attachments.length > 0 && (
                   <AttachmentChips
                     workspaceId={workspaceId}
@@ -534,7 +541,12 @@ export default function ThreadPane({
           ) : (
             <button
               onClick={() => void send()}
-              disabled={readOnly || !input.trim() || !session}
+              disabled={
+                readOnly ||
+                (!input.trim() && attachments.ids.length === 0) ||
+                !session ||
+                attachments.busy
+              }
               className="flex items-center gap-1 rounded-lg bg-primary px-3 py-2 text-[12.5px] text-primary-fg disabled:opacity-50"
             >
               <Send className="h-3 w-3" aria-hidden /> Send
