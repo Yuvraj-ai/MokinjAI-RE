@@ -541,3 +541,36 @@ async def test_a_tool_that_cannot_describe_itself_needs_attention(
 
     listed = await client.get(url(test_workspace.id), headers=auth_headers)
     assert listed.json()["agents"][0]["status"] == "needs_attention"
+
+
+@pytest.mark.asyncio
+async def test_agent_capabilities_report_the_models_inputs(
+    client, test_workspace, auth_headers, db_session
+):
+    image = await make_profile(db_session, test_workspace.id, name="Vision")
+    image.input_modalities = ["text", "image"]
+    plain = await make_profile(db_session, test_workspace.id, name="Plain")
+    await db_session.commit()
+    base = url(test_workspace.id)
+
+    created = await client.post(base, json=payload(image.id), headers=auth_headers)
+    assert created.status_code == 201, created.text
+    assert created.json()["capabilities"]["input_modalities"] == ["text", "image"]
+
+    other = await client.post(
+        base, json=payload(plain.id, name="Plain agent"), headers=auth_headers
+    )
+    assert other.json()["capabilities"]["input_modalities"] == ["text"]
+
+
+@pytest.mark.asyncio
+async def test_options_list_carries_input_modalities(
+    client, test_workspace, auth_headers, db_session
+):
+    image = await make_profile(db_session, test_workspace.id, name="Vision")
+    image.input_modalities = ["text", "image"]
+    await db_session.commit()
+
+    response = await client.get(f"{url(test_workspace.id)}/options", headers=auth_headers)
+    assert response.status_code == 200
+    assert response.json()["llm_profiles"][0]["capabilities"]["input_modalities"] == ["text", "image"]

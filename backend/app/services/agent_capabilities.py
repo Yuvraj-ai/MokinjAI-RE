@@ -11,6 +11,7 @@ that touches LangChain.
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.services.model_inputs import normalise_input_modalities
 from app.services.model_profiles import lookup_profile
 from app.services.output_formats import MARKDOWN, get_supported_output_formats
 
@@ -60,11 +61,13 @@ class Capabilities:
     tool_calling: bool
     context_window: int | None = None
     output_formats: list[str] = field(default_factory=lambda: [MARKDOWN])
+    input_modalities: list[str] = field(default_factory=lambda: ["text"])
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "context_window": self.context_window,
             "output_formats": list(self.output_formats),
+            "input_modalities": list(self.input_modalities),
             "provider": self.provider,
             "model_id": self.model_id,
             "max_output_tokens": self.max_output_tokens,
@@ -97,11 +100,14 @@ def capabilities_for(
     profile: dict[str, Any] | None = None,
     max_output_tokens_override: int | None = None,
     context_window: int | None = None,
+    input_modalities: list[str] | None = None,
 ) -> Capabilities:
     """Resolve the controls the UI may show for one model.
 
     `profile` is injectable so tests and callers with cached metadata never touch
-    the network. When omitted, LangChain's profile is looked up.
+    the network. When omitted, LangChain's profile is looked up. `input_modalities` is
+    the stored row's value (the profile is not consulted for inputs: Custom models have
+    none, edits are honoured, unconfirmed rows are text only).
     """
     if provider not in PROVIDERS:
         raise ValueError(f"unknown provider: {provider!r}")
@@ -139,6 +145,7 @@ def capabilities_for(
         tool_calling=bool(data.get("tool_calling", True)),
         context_window=context_window,
         output_formats=get_supported_output_formats(context_window),
+        input_modalities=normalise_input_modalities(input_modalities),
     )
 
 

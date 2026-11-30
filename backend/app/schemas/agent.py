@@ -64,6 +64,7 @@ class AgentCapabilitiesResponse(BaseModel):
     tool_calling: bool
     context_window: int | None = None
     output_formats: list[str] = Field(default_factory=lambda: ["markdown"])
+    input_modalities: list[str] = Field(default_factory=lambda: ["text"])
 
 
 class ResolvedSkill(BaseModel):

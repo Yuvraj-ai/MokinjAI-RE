@@ -198,3 +198,24 @@ class TestProviderCapabilities:
             "anthropic", "claude", profile={"temperature": False, "reasoning_effort_levels": []}
         )
         assert supported_parameters(caps) == ["max_tokens", "streaming", "top_p", "stop"]
+
+
+# --- model Inputs ---------------------------------------------------------------------
+
+
+class TestInputModalities:
+    def test_inputs_default_to_text_only(self):
+        assert capabilities_for("openai", "m", profile={}).input_modalities == ["text"]
+
+    def test_inputs_come_from_the_stored_value_not_the_profile(self):
+        assert capabilities_for("openai", "m", profile={"image_inputs": True}).input_modalities == ["text"]
+        image = capabilities_for("openai", "m", profile={}, input_modalities=["text", "image"])
+        assert image.input_modalities == ["text", "image"]
+
+    def test_inputs_are_normalised(self):
+        caps = capabilities_for("openai", "m", profile={}, input_modalities=["image"])
+        assert caps.input_modalities == ["text", "image"]
+
+    def test_as_dict_carries_input_modalities(self):
+        caps = capabilities_for("openai", "m", profile={}, input_modalities=["text", "image"])
+        assert caps.as_dict()["input_modalities"] == ["text", "image"]

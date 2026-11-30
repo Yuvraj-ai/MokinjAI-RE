@@ -188,6 +188,7 @@ def _capabilities_response(profile: LlmProfile | None) -> AgentCapabilitiesRespo
             profile.model_id,
             max_output_tokens_override=profile.max_output_tokens,
             context_window=profile.context_window,
+            input_modalities=profile.input_modalities,
         )
     except ValueError:
         return None
