@@ -2,6 +2,7 @@
 
 import io
 import os
+import sys
 import zipfile
 
 import pytest
@@ -153,7 +154,9 @@ def test_every_reader_records_through_run_state(state, monkeypatch, kind):
     assert "_record" not in out
 
 
-def test_library_kinds_answer_that_the_image_is_needed_and_record_nothing(state):
+def test_library_kinds_answer_that_the_image_is_needed_and_record_nothing(state, monkeypatch):
+    for library in ("openpyxl", "docx", "pptx"):
+        monkeypatch.setitem(sys.modules, library, None)  # the venv may carry them; the kernel venv-less path may not
     name, content = SAMPLES["xlsx"]
     put(state, name, content, binary=True)
     out = readers.read(state, {"path": name})
@@ -397,7 +400,8 @@ def test_inspect_survives_unreadable_content_types(state):
     assert fields["macros"] == "unknown" and fields["encrypted"] == "unknown"
 
 
-def test_inspect_without_libraries_omits_library_fields(state):
+def test_inspect_without_libraries_omits_library_fields(state, monkeypatch):
+    monkeypatch.setitem(sys.modules, "openpyxl", None)
     put(state, "s.xlsx", _zip_bytes({"[Content_Types].xml": "<x/>", "xl/workbook.xml": "<w/>"}), binary=True)
     out = browse.inspect(state, {"path": "s.xlsx"})
     assert out["ok"] is True
@@ -425,3 +429,17 @@ def test_grep_content_limit_spans_files_with_context(state):
 def test_inspect_binary_file_reports_binary_encoding(state):
     put(state, "x.bin", b"\x00\x01\x02\x03" * 10, binary=True)
     assert _fields(browse.inspect(state, {"path": "x.bin"})["text"])["encoding"] == "binary"
+
+
+def test_read_of_a_zip_bomb_docx_is_refused_before_opening(state, monkeypatch):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_BZIP2) as archive:
+        archive.writestr("word/document.xml", b"\x00" * 20_000_000)
+    put(state, "bomb.docx", buffer.getvalue(), binary=True)
+    calls = []
+    monkeypatch.setattr(readers.office, "read_docx", lambda *a, **k: calls.append(a) or render.result(True, "x"))
+    out = readers.read(state, {"path": "bomb.docx"})
+    assert out["ok"] is False
+    assert out["text"] == "'bomb.docx' failed the archive safety check (zip_limits); it was not opened"
+    assert calls == []
+    assert state.ledger.get("bomb.docx") is None

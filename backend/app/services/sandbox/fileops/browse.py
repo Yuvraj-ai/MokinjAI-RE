@@ -260,7 +260,11 @@ _BOM = b"\xef\xbb\xbf"
 
 
 def _library_details(kind: str, real: str) -> list[str]:
-    """Sheets, pages and dimensions; the library-backed parts arrive with the image tasks."""
+    """Sheets, pages and dimensions; each part imports its library lazily."""
+    if kind == "xlsx":
+        from .readers import office
+
+        return [f"sheets: {', '.join(office.sheet_summaries(real))}"]
     return []
 
 
@@ -348,6 +352,6 @@ def inspect(state, args: dict) -> dict:
             lines.append(f"zip_ratio: {ratio}")
     try:
         lines.extend(_library_details(kind, resolved.real))
-    except ImportError:
+    except Exception:  # noqa: BLE001 - missing libraries or an unreadable file omit the field
         pass
     return render.result(True, "\n".join(lines))

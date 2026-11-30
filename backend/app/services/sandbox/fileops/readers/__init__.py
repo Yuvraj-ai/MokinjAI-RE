@@ -5,16 +5,63 @@ from __future__ import annotations
 import os
 
 from .. import kinds, render
-from . import text
+from ..validators import FileOpsError, is_encrypted, zip_precheck
+from . import office, text
 
 _LIBRARY_KINDS = frozenset({"docx", "xlsx", "pptx", "pdf", "png", "jpeg", "webp", "gif"})
 _SNIFF_BYTES = 64 * 1024
 _NEEDS_IMAGE = "this file type needs the sandbox image readers"
+_OOXML = ("docx", "xlsx", "pptx")
+_FORMAT = {"docx": "DOCX", "xlsx": "XLSX", "pptx": "PPTX"}
+_OPAQUE = frozenset({"zip", "ole", "binary"})
+
+
+def _library_reader(kind: str):
+    """Looked up at call time so a test can replace a reader."""
+    return {"docx": office.read_docx, "xlsx": office.read_xlsx, "pptx": office.read_pptx}.get(kind)
+
+
+def _reason(exc: Exception) -> str:
+    return (str(exc).splitlines() or [type(exc).__name__])[0][:200] or type(exc).__name__
 
 
 def library_read(state, resolved, args: dict, kind: str) -> dict:
-    """Office, PDF and image readers; the library-backed ones arrive with the image tasks."""
-    return render.result(False, _NEEDS_IMAGE)
+    """Office readers (PDF and image readers arrive with the next task).
+
+    The archive pre-check runs before any library opens an OOXML file, and any
+    exception from a library becomes one sentence: a reader never raises.
+    """
+    path = args["path"]
+    reader = _library_reader(kind)
+    if reader is None:
+        return render.result(False, _NEEDS_IMAGE)
+    label = _FORMAT[kind]
+    if kind in _OOXML:
+        with open(resolved.real, "rb") as handle:
+            data = handle.read()
+        if is_encrypted(data):
+            return render.result(
+                False,
+                f"could not open '{path}' as {label}: the file is encrypted (password-protected); "
+                "try inspect_file or read it as text",
+            )
+        try:
+            zip_precheck(data)
+        except FileOpsError as exc:
+            # A damaged archive is not a limit breach: the library names the damage below.
+            if exc.code != "zip_invalid":
+                return render.result(
+                    False, f"'{path}' failed the archive safety check (zip_limits); it was not opened"
+                )
+        del data
+    try:
+        return reader(state, resolved, args)
+    except ImportError:
+        return render.result(False, _NEEDS_IMAGE)
+    except Exception as exc:  # noqa: BLE001 - R19: a library failure is one sentence
+        return render.result(
+            False, f"could not open '{path}' as {label}: {_reason(exc)}; try inspect_file or read it as text"
+        )
 
 
 def _sniff(path: str) -> bytes:
@@ -32,7 +79,11 @@ def read(state, args: dict) -> dict:
         return render.result(False, f"'{path}' was not found. Use list_files to see the available files.")
     if resolved.is_dir:
         return render.result(False, f"'{path}' is a directory. Use list_files to see what it holds.")
-    kind = kinds.kind_of(_sniff(resolved.real), os.path.basename(resolved.real))
+    name = os.path.basename(resolved.real)
+    kind = kinds.kind_of(_sniff(resolved.real), name)
+    extension = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if kind in _OPAQUE and extension in _OOXML:
+        kind = extension  # a damaged or encrypted Office file is reported as one, not as a zip
     if kind == "text":
         result = text.read(state, resolved, args)
     elif kind == "zip":

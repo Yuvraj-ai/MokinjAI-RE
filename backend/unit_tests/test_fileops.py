@@ -295,18 +295,30 @@ def test_strict_json_accepts_valid_json():
 
 
 def test_fileops_imports_only_the_standard_library():
+    """Module-scope imports are stdlib or siblings; the image's libraries load lazily, inside functions."""
+    LAZY_LIBRARIES = {"openpyxl", "docx", "pptx", "pypdf", "pdfplumber", "pypdfium2", "PIL", "defusedxml"}
     root = Path(fileops.__file__).parent
     files = list(root.rglob("*.py"))
     siblings = {p.stem for p in root.glob("*.py")} | {p.name for p in root.iterdir() if p.is_dir()}
     assert files
     for path in files:
         tree = ast.parse(path.read_text())
+        inside_functions = {
+            id(inner)
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            for inner in ast.walk(node)
+        }
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
-                    assert alias.name.split(".")[0] in sys.stdlib_module_names, (path.name, alias.name)
+                    top = alias.name.split(".")[0]
+                    lazy = id(node) in inside_functions and top in LAZY_LIBRARIES
+                    assert top in sys.stdlib_module_names or lazy, (path.name, alias.name)
             elif isinstance(node, ast.ImportFrom):
                 if node.level == 0:
-                    assert node.module.split(".")[0] in sys.stdlib_module_names, (path.name, node.module)
+                    top = node.module.split(".")[0]
+                    lazy = id(node) in inside_functions and top in LAZY_LIBRARIES
+                    assert top in sys.stdlib_module_names or lazy, (path.name, node.module)
                 else:
                     assert node.module is None or node.module.split(".")[0] in siblings, (path.name, node.module)

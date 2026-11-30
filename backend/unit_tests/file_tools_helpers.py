@@ -54,7 +54,6 @@ class DockerLikeSession(SandboxSession):
         kwargs.setdefault("config", SandboxConfig(backend="docker"))
         kwargs.setdefault("tools", InMemoryToolSource({}))
         super().__init__(**kwargs)
-        self.persist_output = False
         self.started_specs: list[Any] = []
 
 
