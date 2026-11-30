@@ -19,6 +19,7 @@ from app.logging import logger
 from app.services.sandbox.backends import ContainerSpec, IsolationBackend
 from app.services.sandbox.docker_backend import DockerBackend
 from app.services.sandbox.errors import SandboxError
+from app.services.sandbox.output_caps import OutputCaps
 from app.services.sandbox.protocol import JobRequest
 
 SESSIONS_ROOT = Path("/data/sessions")
@@ -56,6 +57,7 @@ class RemoteSession:
     backend: IsolationBackend
     created_at: float
     max_run_seconds: int
+    output_caps: OutputCaps = field(default_factory=OutputCaps)
     jobs: dict[str, dict] = field(default_factory=dict)
     # Guards `jobs` only. The store's own lock guards the registry.
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -210,7 +212,8 @@ class SessionStore:
                 ipc.mkdir(parents=True, exist_ok=True)
                 _own_for_container(ipc, str(spec_fields.get("user") or "1000:1000"))
                 self._remove_container(session_id)
-                backend = DockerBackend(_container_spec(session_id, root, spec_fields))
+                spec = _container_spec(session_id, root, spec_fields)
+                backend = DockerBackend(spec)
                 backend.start()
             except Exception:
                 self._admission.release()
@@ -223,6 +226,7 @@ class SessionStore:
                 backend=backend,
                 created_at=time.time(),
                 max_run_seconds=max_run_seconds,
+                output_caps=spec.output_caps,
             )
             with self._lock:
                 self._sessions[session_id] = session

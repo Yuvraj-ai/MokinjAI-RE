@@ -28,6 +28,7 @@ from app.services.sandbox.daemon.store import (
     _extract_tar,
 )
 from app.services.sandbox.errors import SandboxError
+from app.services.sandbox.output_caps import cap_entries
 from app.services.sandbox.protocol import JobRequest
 
 UNAUTHENTICATED_PATHS = frozenset({"/health"})
@@ -294,6 +295,7 @@ async def collect_outputs(session_id: str) -> Response:
     if session is None:
         raise HTTPException(status_code=404, detail="unknown session")
     files = await run_in_threadpool(session.backend.collect_outputs)
+    files = sorted(cap_entries(files, session.output_caps, source="daemon"))
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w") as archive:
         for name, content in files:

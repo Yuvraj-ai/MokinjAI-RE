@@ -130,3 +130,23 @@ async def test_outputs_are_empty_when_nothing_was_generated(client):
 
     assert response.status_code == 200
     assert unpack(response.content) == {}
+
+
+@pytest.mark.asyncio
+async def test_outputs_are_capped(client):
+    request = client.build_request(
+        "POST",
+        "/sessions",
+        data={
+            "session_id": "run-1",
+            "spec": json.dumps({"max_run_seconds": 1800, "output_max_files": 2}),
+        },
+        files={"data": ("data.tar", tar_bytes())},
+    )
+    request.headers["X-Mokinjay-Signature"] = sign(SECRET, int(time.time()), request.read())
+    assert (await client.send(request)).status_code == 201
+    FakeBackend.outputs = [("a", b"1"), ("b", b"2"), ("c", b"3")]
+
+    response = await get_outputs(client)
+
+    assert unpack(response.content) == {"a": b"1", "b": b"2"}

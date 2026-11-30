@@ -291,3 +291,37 @@ def test_spec_fields_carry_the_hardening_fields(tmp_path):
         "office_tmpfs_mb": 5,
     }.items():
         assert fields[name] == value
+
+
+def _tar_of(members: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        for name, content in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            archive.addfile(info, io.BytesIO(content))
+    return buffer.getvalue()
+
+
+def test_collect_outputs_applies_caps_client_side(tmp_path):
+    from dataclasses import replace
+
+    payload = _tar_of({"a": b"1", "b": b"2", "c": b"3"})
+    capped = InstaboxBackend(
+        replace(make_spec(tmp_path), output_max_files=2),
+        base_url="http://daemon",
+        token=TOKEN,
+        secret=SECRET,
+        transport=MockTransport(lambda _r: Response(200, content=payload)),
+    )
+
+    assert capped.collect_outputs() == [("a", b"1"), ("b", b"2")]
+
+
+def test_collect_outputs_still_refuses_unsafe_paths(tmp_path):
+    payload = _tar_of({"../evil": b"x"})
+
+    with pytest.raises(SandboxError) as caught:
+        backend(tmp_path, lambda _r: Response(200, content=payload)).collect_outputs()
+
+    assert caught.value.info.kind == ErrorKind.CONTAINER_ERROR.value

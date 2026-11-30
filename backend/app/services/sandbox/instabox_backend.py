@@ -21,6 +21,7 @@ from app.logging import logger
 from app.services.sandbox.backends import ContainerSpec
 from app.services.sandbox.daemon.auth import sign
 from app.services.sandbox.errors import ErrorKind, SandboxError
+from app.services.sandbox.output_caps import UnsafeOutputPath, read_tar_capped
 from app.services.sandbox.protocol import JobRequest, KernelResponse
 
 TRANSPORT_FAILURES = (httpx.ConnectError, httpx.ReadError, httpx.RemoteProtocolError)
@@ -221,23 +222,18 @@ class InstaboxBackend:
                 with open(temporary, "wb") as sink:
                     for chunk in response.iter_bytes(1024 * 1024):
                         sink.write(chunk)
-            with tarfile.open(temporary, mode="r:*") as archive:
-                for member in archive.getmembers():
-                    name = member.name
-                    if name.startswith("/") or ".." in Path(name).parts:
-                        raise SandboxError(
-                            ErrorKind.CONTAINER_ERROR,
-                            "The sandbox host returned an unsafe output path.",
-                            name,
-                        )
-                    if not member.isfile():
-                        continue
-                    source = archive.extractfile(member)
-                    if source is not None:
-                        collected.append((name, source.read()))
+            try:
+                with tarfile.open(temporary, mode="r:*") as archive:
+                    collected = read_tar_capped(archive, self._spec.output_caps, source="instabox")
+            except UnsafeOutputPath as exc:
+                raise SandboxError(
+                    ErrorKind.CONTAINER_ERROR,
+                    "The sandbox host returned an unsafe output path.",
+                    str(exc),
+                ) from exc
         finally:
             Path(temporary).unlink(missing_ok=True)
-        return collected
+        return sorted(collected)
 
     # -- transport ---------------------------------------------------------- #
 
