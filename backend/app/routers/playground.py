@@ -10,7 +10,7 @@ import asyncio
 import json
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends, File, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,6 +24,7 @@ from app.models.chat import ChatMessage, ChatSession
 from app.models.execution import Execution
 from app.models.llm_profile import LlmProfile
 from app.models.workspace import WorkspaceMember
+from app.schemas.chat_file import ChatFileResponse
 from app.schemas.playground import (
     ChatSessionCreate,
     ChatSessionDetailResponse,
@@ -35,12 +36,22 @@ from app.schemas.playground import (
     PlaygroundChatRequest,
 )
 from app.services.agent_runtime import stream_turn
+from app.middleware.auth import get_current_user
+from app.models.user import User
+from app.services.chat_files import (
+    chat_upload_ceiling,
+    mark_session_files_deleted,
+    store_chat_upload,
+    to_response as chat_file_response,
+)
+from app.services.file_sweeper import purge_in_background
 from app.services.openui_repair import repair_openui_message
 from app.services.output_formats import (
     DEFAULT_OUTPUT_FORMAT,
     UnsupportedOutputFormat,
     require_supported,
 )
+from app.services.storage import get_storage
 from app.utils.errors import BadRequestException, NotFoundException
 
 router = APIRouter()
@@ -151,6 +162,51 @@ async def chat_in_session(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+_UPLOAD_READ_CHUNK = 1024 * 1024
+
+
+@router.post("/sessions/{session_id}/files", response_model=ChatFileResponse, status_code=201)
+async def upload_session_file(
+    workspace_id: str,
+    session_id: str,
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    _member: WorkspaceMember = Depends(require_workspace_role("editor")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Attach a document to a session before the next message. The agent and model come
+    from the session, never from the request. A session made through `/v1` is a 404."""
+    chat_session = await _load_session(db, workspace_id, session_id)
+    if chat_session.api_key_id is not None:
+        raise NotFoundException("Chat session")
+    agent = await _load_agent(db, workspace_id, chat_session.agent_id)
+    profile = (
+        await db.get(LlmProfile, agent.llm_profile_id, options=[selectinload(LlmProfile.connection)])
+        if agent.llm_profile_id
+        else None
+    )
+    ceiling = chat_upload_ceiling()
+    payload = bytearray()
+    while True:
+        chunk = await file.read(_UPLOAD_READ_CHUNK)
+        if not chunk:
+            break
+        payload.extend(chunk)
+        if len(payload) > ceiling:
+            raise BadRequestException("file_too_large")
+    row = await store_chat_upload(
+        db,
+        get_storage(),
+        session=chat_session,
+        agent=agent,
+        profile=profile,
+        user_id=current_user.id,
+        filename=file.filename or "",
+        data=bytes(payload),
+    )
+    return chat_file_response(row)
 
 
 @router.post("/messages/{message_id}/openui-repair")
@@ -328,11 +384,14 @@ async def rename_session(
 async def delete_session(
     workspace_id: str,
     session_id: str,
+    background: BackgroundTasks,
     _member: WorkspaceMember = Depends(require_workspace_role("editor")),
     db: AsyncSession = Depends(get_db),
 ):
     row = await _load_session(db, workspace_id, session_id)
+    await mark_session_files_deleted(db, session_id)
     await db.delete(row)
     await db.commit()
+    background.add_task(purge_in_background, get_storage())
     logger.info(f"Playground session {session_id} deleted")
     return {"success": True}
