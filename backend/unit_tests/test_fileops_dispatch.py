@@ -69,3 +69,63 @@ def test_write_and_edit_are_refused_when_persist_is_off(state):
         result = dispatch_module.dispatch(op, args, state)
         assert result["ok"] is False
         assert result["text"] == "document output is not enabled for this run"
+
+
+@pytest.fixture
+def persist_state(tmp_path):
+    for name in ("data", "output", "work"):
+        (tmp_path / name).mkdir()
+    return RunState(
+        str(tmp_path / "data"), str(tmp_path / "output"), str(tmp_path / "work"), persist_output=True
+    )
+
+
+def test_write_then_edit_without_a_read_succeeds(persist_state):
+    wrote = dispatch_module.dispatch("write", {"path": "a.md", "content": "one\ntwo\n"}, persist_state)
+    assert wrote["ok"] is True
+    edited = dispatch_module.dispatch(
+        "edit", {"path": "a.md", "old_string": "two", "new_string": "2"}, persist_state
+    )
+    assert edited["ok"] is True, edited["text"]
+
+
+def test_edit_then_edit_succeeds(persist_state):
+    dispatch_module.dispatch("write", {"path": "a.md", "content": "one\ntwo\nthree\n"}, persist_state)
+    first = dispatch_module.dispatch("edit", {"path": "a.md", "old_string": "one", "new_string": "1"}, persist_state)
+    second = dispatch_module.dispatch("edit", {"path": "a.md", "old_string": "two", "new_string": "2"}, persist_state)
+    assert first["ok"] is True and second["ok"] is True, second["text"]
+
+
+def test_read_then_edit_then_edit_succeeds(persist_state):
+    with open(persist_state.output_dir + "/a.md", "w") as handle:
+        handle.write("one\ntwo\nthree\n")
+    dispatch_module.dispatch("read", {"path": "a.md"}, persist_state)
+    first = dispatch_module.dispatch("edit", {"path": "a.md", "old_string": "one", "new_string": "1"}, persist_state)
+    second = dispatch_module.dispatch("edit", {"path": "a.md", "old_string": "two", "new_string": "2"}, persist_state)
+    assert first["ok"] is True and second["ok"] is True, second["text"]
+
+
+def test_python_rewrite_after_edit_makes_next_edit_stale(persist_state):
+    dispatch_module.dispatch("write", {"path": "a.md", "content": "one\ntwo\n"}, persist_state)
+    dispatch_module.dispatch("edit", {"path": "a.md", "old_string": "one", "new_string": "1"}, persist_state)
+    with open(persist_state.output_dir + "/a.md", "w") as handle:
+        handle.write("rewritten by python\n")
+    stale = dispatch_module.dispatch("edit", {"path": "a.md", "old_string": "two", "new_string": "2"}, persist_state)
+    assert stale["ok"] is False
+    assert "file changed since read" in stale["text"]
+
+
+def test_write_result_carries_delta_delivered_and_status_text(persist_state):
+    result = dispatch_module.dispatch("write", {"path": "a.md", "content": "hello\n"}, persist_state)
+    assert result["ok"] is True
+    assert result["delta"]["added"] == ["a.md"]
+    assert result["delivered"][0]["name"] == "a.md"
+    assert result["not_delivered"] == []
+    assert "Delivered" in result["text"]
+
+
+def test_failed_write_keeps_a_clean_text_but_the_shape(persist_state):
+    result = dispatch_module.dispatch("edit", {"path": "a.md", "old_string": "a", "new_string": "b"}, persist_state)
+    assert result["ok"] is False
+    assert "Delivered" not in result["text"]
+    assert set(result) == {"ok", "text", "images", "delta", "delivered", "not_delivered"}

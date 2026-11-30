@@ -112,6 +112,9 @@ class Ledger:
         self._entries[resolved.virtual] = entry
         return entry
 
+    def drop(self, virtual: str) -> None:
+        self._entries.pop(virtual, None)
+
     def apply_delta(self, delta: Delta) -> None:
         for name in delta.removed:
             self._entries.pop(name, None)

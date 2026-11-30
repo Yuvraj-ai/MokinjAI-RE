@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 
 from .ledger import Entry, Ledger
-from .manifest import FileInfo
+from .manifest import FileInfo, take_manifest
 from .paths import Resolved, VirtualRoot
 
 
@@ -39,3 +39,8 @@ class RunState:
 
     def delivered_list(self) -> list[dict]:
         return [self.valid[name] for name in sorted(self.valid)]
+
+    def begin_call(self) -> dict[str, FileInfo]:
+        """Snapshot /app/output before a job; the snapshot is also the hash cache."""
+        self.known = take_manifest(self.output_dir, self.known)
+        return dict(self.known)

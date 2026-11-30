@@ -170,7 +170,9 @@ def _write(state, args: dict) -> dict:
     _store(state.output_dir, target, data, exclusive=exclusive)
     state.ledger.record_write(_fresh_resolved(state, target), read_complete=True, ranges=[])
     verb = "Overwrote" if not exclusive else "Wrote"
-    return render.result(True, f"{verb} '{target}' ({len(data)} bytes).{note}")
+    out = render.result(True, f"{verb} '{target}' ({len(data)} bytes).{note}")
+    out["_own"] = target
+    return out
 
 
 write = _guarded(_write, "write")
@@ -320,7 +322,9 @@ def _edit(state, args: dict) -> dict:
     ranges = [] if complete else _new_ranges(previous, spans, new_n)
     state.ledger.record_write(_fresh_resolved(state, target), read_complete=complete, ranges=ranges)
     changes = len(starts) if replace_all else 1
-    return render.result(True, f"{lead} {changes} replacement(s).\n{_diff(body, updated, resolved.virtual)}")
+    out = render.result(True, f"{lead} {changes} replacement(s).\n{_diff(body, updated, resolved.virtual)}")
+    out["_own"] = target
+    return out
 
 
 edit = _guarded(_edit, "edit")
