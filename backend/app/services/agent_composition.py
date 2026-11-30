@@ -45,6 +45,7 @@ from app.services.agent_dependencies import (
 from app.services.agent_validation import (
     AgentValidationError,
     FieldError,
+    normalise_files,
     normalise_params,
     normalise_web_search,
 )
@@ -103,6 +104,8 @@ class AgentInput:
     connector_ids: list[str] = field(default_factory=list)
     subagent_ids: list[str] = field(default_factory=list)
     data_sources: list[DataSourceRule] = field(default_factory=list)
+    # Validated on write only; saved_input never carries it (area h).
+    files: dict[str, Any] | None = None
 
 
 @dataclass
@@ -125,6 +128,7 @@ class ValidatedAgent:
     data_sources: list[ValidatedDataSource]
     source_prompt: PromptTemplate | None
     agent_id: str | None = None
+    files: dict[str, Any] | None = None
 
 
 def _skill_definition(row: Skill) -> SkillDefinition:
@@ -198,6 +202,12 @@ async def validate_agent(
         except AgentValidationError as exc:
             errors.extend(exc.errors)
 
+    files: dict[str, Any] | None = None
+    try:
+        files = normalise_files(data.files)
+    except AgentValidationError as exc:
+        errors.extend(exc.errors)
+
     structured_output, structured_schema = await _load_structured_output(
         db, workspace_id, data.structured_output_id, errors
     )
@@ -241,6 +251,7 @@ async def validate_agent(
         data_sources=data_sources,
         source_prompt=source_prompt,
         agent_id=agent_id,
+        files=files,
     )
 
 
