@@ -1,6 +1,7 @@
 import apiClient from './client'
 import { handleAuthFailure, refreshAccessToken } from './authSession'
 import type { OutputFormat } from './agents'
+import type { ChatFile } from './chatFiles'
 
 /**
  * Playground chat: server-owned sessions. The client sends only the new
@@ -18,7 +19,13 @@ export interface PlaygroundSession {
 }
 
 export interface ActivityEvent {
-  type: 'tool_start' | 'tool_end' | 'files_staged' | 'unavailable'
+  type:
+    | 'tool_start'
+    | 'tool_end'
+    | 'files_staged'
+    | 'unavailable'
+    | 'files_delivered'
+    | 'files_not_delivered'
   id?: string
   /** Only present when a tool call needed more than one attempt. */
   attempts?: number
@@ -29,6 +36,8 @@ export interface ActivityEvent {
   error?: string
   duration_ms?: number | null
   names?: string[]
+  /** files_delivered / files_not_delivered payload; read defensively in lib/filePreview. */
+  files?: Array<Record<string, unknown>>
 }
 
 export interface OpenUIRepair {
@@ -55,6 +64,8 @@ export interface PlaygroundMessage {
   output_format?: OutputFormat
   /** Model-written corrections for an OpenUI reply; null until a repair was tried. */
   openui_repair: OpenUIRepair | null
+  /** Chat files linked to this message; absent on older responses. */
+  attachments?: ChatFile[]
   created_at: string
 }
 
