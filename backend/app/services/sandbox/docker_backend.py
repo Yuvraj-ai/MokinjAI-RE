@@ -32,6 +32,15 @@ SWEEP_LABEL = "mokinjay.sandbox=1"
 # Appended to every writable tmpfs: nothing in scratch space may be executed, run setuid
 # or act as a device node.
 TMPFS_HARDENING = "noexec,nosuid,nodev"
+# The kernel (and every job it runs) sees only these variables: the container image and
+# `docker exec` environment is not trusted to be empty.
+KERNEL_ENV = (
+    ("PATH", "/usr/local/bin:/usr/bin:/bin"),
+    ("HOME", "/app/work"),
+    ("LANG", "C.UTF-8"),
+    ("PYTHONUNBUFFERED", "1"),
+    ("PYTHONDONTWRITEBYTECODE", "1"),
+)
 
 
 class DockerBackend:
@@ -84,6 +93,7 @@ class DockerBackend:
             f"Sandbox container {self._container_id[:12]} up for {self._spec.name}"
         )
 
+        kernel_env = " ".join(f"{key}={value}" for key, value in KERNEL_ENV)
         exec_result = subprocess.run(
             [
                 self._docker_bin,
@@ -93,7 +103,7 @@ class DockerBackend:
                 "sh",
                 "-c",
                 (
-                    f"exec python {KERNEL_PATH_IN_IMAGE} "
+                    f"exec env -i {kernel_env} python {KERNEL_PATH_IN_IMAGE} "
                     f"--socket {IPC_DIR}/{self._spec.socket_name} "
                     f"--data-dir {DATA_DIR} "
                     f"--work-dir {WORK_DIR} "

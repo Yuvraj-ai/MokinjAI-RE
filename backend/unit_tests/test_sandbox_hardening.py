@@ -258,3 +258,30 @@ def test_command_never_weakens_isolation(tmp_path):
         assert "seccomp=unconfined" not in joined and "apparmor=unconfined" not in joined
         assert flag(command, "--network") == "none"
         assert "--read-only" in command
+
+
+def test_kernel_start_uses_env_i_with_the_allow_list(tmp_path, monkeypatch):
+    import subprocess
+
+    from app.services.sandbox import docker_backend
+    from app.services.sandbox.docker_backend import DockerBackend
+
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout="cid123\n", stderr="")
+
+    monkeypatch.setattr(docker_backend.subprocess, "run", fake_run)
+    monkeypatch.setattr(docker_backend, "sweep", lambda *a, **k: 0)
+    monkeypatch.setattr(DockerBackend, "_require_image", lambda self: None)
+    monkeypatch.setattr(DockerBackend, "_await_socket", lambda self, budget=30.0: None)
+
+    DockerBackend(make_spec(tmp_path)).start()
+
+    shell = next(c for c in calls if "exec" in c and "sh" in c)[-1]
+    assert shell.startswith(
+        "exec env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/app/work LANG=C.UTF-8 "
+        "PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 python /app/kernel.py --socket"
+    )
+    assert shell.endswith("> /app/ipc/kernel.log 2>&1")
