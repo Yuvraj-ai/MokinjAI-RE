@@ -29,8 +29,8 @@ from unit_tests.fakes_storage import MemoryStorage
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
-async def _session(db, workspace_id, user_id=None):
-    agent = Agent(workspace_id=workspace_id, name="Helper", llm_profile_id=None, system_prompt="", params={})
+async def _session(db, workspace_id, user_id=None, name="Helper"):
+    agent = Agent(workspace_id=workspace_id, name=name, llm_profile_id=None, system_prompt="", params={})
     db.add(agent)
     await db.commit()
     await db.refresh(agent)
@@ -432,3 +432,140 @@ async def test_delivered_payload_shape(db_session, test_workspace):
     assert set(payload[0]) == {"id", "filename", "mime_type", "size", "category", "expires_at"}
     assert payload[0]["id"] == row.id
     assert payload[0]["expires_at"] == row.expires_at.isoformat()
+
+
+# ---- link, mark deleted, lookup (R9, R10, R16) ----
+
+
+async def _message(db, session_id):
+    from app.models.chat import ChatMessage
+
+    message = ChatMessage(session_id=session_id, role="user", content="hi")
+    db.add(message)
+    await db.commit()
+    return message.id
+
+
+@pytest.mark.asyncio
+async def test_link_attachments_links_unsent_uploads_of_the_session(db_session, test_workspace):
+    agent, session = await _session(db_session, test_workspace.id)
+    message_id = await _message(db_session, session.id)
+    a = await make_chat_file(db_session, test_workspace.id, session_id=session.id)
+    b = await make_chat_file(db_session, test_workspace.id, session_id=session.id)
+    rows = await chat_files.link_attachments(
+        db_session, workspace_id=test_workspace.id, session_id=session.id,
+        message_id=message_id, ids=[a.id, b.id],
+    )
+    assert {r.id for r in rows} == {a.id, b.id}
+    assert all(r.message_id == message_id for r in rows)
+
+
+@pytest.mark.parametrize(
+    "case", ["unknown", "other_session", "other_workspace", "generated", "deleted", "expired", "linked"]
+)
+@pytest.mark.asyncio
+async def test_link_attachments_rejects_bad_ids(db_session, test_workspace, test_user, case):
+    from app.models.workspace import Workspace
+
+    agent, session = await _session(db_session, test_workspace.id)
+    _, other_session = await _session(db_session, test_workspace.id, name="Other agent")
+    message_id = await _message(db_session, session.id)
+    now = datetime.now(timezone.utc)
+    overrides = {"session_id": session.id}
+    if case == "other_session":
+        overrides["session_id"] = other_session.id
+    elif case == "other_workspace":
+        other = Workspace(name="Other", owner_id=test_user.id)
+        db_session.add(other)
+        await db_session.commit()
+        overrides["workspace_id"] = other.id
+    elif case == "generated":
+        overrides["origin"] = "generated"
+    elif case == "deleted":
+        overrides["deleted_at"] = now
+    elif case == "expired":
+        overrides["expires_at"] = now - timedelta(seconds=1)
+    elif case == "linked":
+        overrides["message_id"] = await _message(db_session, session.id)
+    ws = overrides.pop("workspace_id", test_workspace.id)
+    row = await make_chat_file(db_session, ws, **overrides)
+    file_id = "no-such-id" if case == "unknown" else row.id
+    with pytest.raises(BadRequestException) as exc:
+        await chat_files.link_attachments(
+            db_session, workspace_id=test_workspace.id, session_id=session.id,
+            message_id=message_id, ids=[file_id],
+        )
+    assert exc.value.detail == "attachment_not_found"
+
+
+@pytest.mark.asyncio
+async def test_link_attachments_is_all_or_nothing(db_session, test_workspace):
+    agent, session = await _session(db_session, test_workspace.id)
+    message_id = await _message(db_session, session.id)
+    good = await make_chat_file(db_session, test_workspace.id, session_id=session.id)
+    with pytest.raises(BadRequestException):
+        await chat_files.link_attachments(
+            db_session, workspace_id=test_workspace.id, session_id=session.id,
+            message_id=message_id, ids=[good.id, "missing"],
+        )
+    await db_session.refresh(good)
+    assert good.message_id is None
+
+
+@pytest.mark.asyncio
+async def test_link_attachments_counts_duplicate_ids_once(db_session, test_workspace):
+    agent, session = await _session(db_session, test_workspace.id)
+    message_id = await _message(db_session, session.id)
+    a = await make_chat_file(db_session, test_workspace.id, session_id=session.id)
+    rows = await chat_files.link_attachments(
+        db_session, workspace_id=test_workspace.id, session_id=session.id,
+        message_id=message_id, ids=[a.id, a.id],
+    )
+    assert [r.id for r in rows] == [a.id]
+
+
+@pytest.mark.asyncio
+async def test_mark_session_files_deleted_marks_pending_and_skips_purged(db_session, test_workspace):
+    agent, session = await _session(db_session, test_workspace.id)
+    now = datetime.now(timezone.utc)
+    live = await make_chat_file(db_session, test_workspace.id, session_id=session.id)
+    purged = await make_chat_file(db_session, test_workspace.id, session_id=session.id, purged_at=now)
+    already = await make_chat_file(
+        db_session, test_workspace.id, session_id=session.id, deleted_at=now - timedelta(hours=1)
+    )
+    already_deleted_at = already.deleted_at
+    count = await chat_files.mark_session_files_deleted(db_session, session.id, now=now)
+    await db_session.commit()
+    assert count == 1
+    for row in (live, purged, already):
+        await db_session.refresh(row)
+    assert live.deleted_at == now and live.purge_pending is True
+    assert purged.deleted_at is None and purged.purge_pending is False
+    assert already.deleted_at == already_deleted_at and already.purge_pending is False
+
+
+@pytest.mark.asyncio
+async def test_chat_file_or_404_scopes_to_the_workspace(db_session, test_workspace, test_user):
+    from app.models.workspace import Workspace
+    from app.utils.errors import NotFoundException
+
+    row = await make_chat_file(db_session, test_workspace.id)
+    assert (await chat_files.chat_file_or_404(db_session, test_workspace.id, row.id)).id == row.id
+    other = Workspace(name="Other", owner_id=test_user.id)
+    db_session.add(other)
+    await db_session.commit()
+    with pytest.raises(NotFoundException) as exc:
+        await chat_files.chat_file_or_404(db_session, other.id, row.id)
+    assert exc.value.detail == "File not found"
+    with pytest.raises(NotFoundException):
+        await chat_files.chat_file_or_404(db_session, test_workspace.id, "unknown")
+
+
+def test_require_active_raises_gone_for_expired_and_deleted():
+    from app.utils.errors import GoneException
+
+    chat_files.require_active(_row(), NOW)
+    for row in (_row(expires_at=NOW), _row(purged_at=NOW), _row(deleted_at=NOW)):
+        with pytest.raises(GoneException) as exc:
+            chat_files.require_active(row, NOW)
+        assert exc.value.status_code == 410

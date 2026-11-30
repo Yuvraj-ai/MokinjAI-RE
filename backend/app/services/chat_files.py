@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -31,7 +32,7 @@ from app.services.file_sniff import (
     strict_validate,
 )
 from app.services.storage import StorageError, build_chat_upload_key, build_generated_key
-from app.utils.errors import AppException, BadRequestException
+from app.utils.errors import AppException, BadRequestException, GoneException, NotFoundException
 
 logger = logging.getLogger(__name__)
 
@@ -293,3 +294,78 @@ def delivered_payload(rows: Sequence[ChatFile]) -> list[dict]:
         }
         for row in rows
     ]
+
+
+async def link_attachments(
+    db: AsyncSession,
+    *,
+    workspace_id: str,
+    session_id: str,
+    message_id: str,
+    ids: Sequence[str],
+    now: datetime | None = None,
+) -> list[ChatFile]:
+    """Attach unsent uploads of a session to a message; all or nothing, no commit."""
+    now = now or _now()
+    unique = list(dict.fromkeys(ids))
+    if not unique:
+        return []
+    rows = (
+        (
+            await db.execute(
+                select(ChatFile)
+                .where(
+                    ChatFile.id.in_(unique),
+                    ChatFile.workspace_id == workspace_id,
+                    ChatFile.session_id == session_id,
+                    ChatFile.origin == "chat_upload",
+                    ChatFile.deleted_at.is_(None),
+                    ChatFile.purged_at.is_(None),
+                    ChatFile.expires_at > now,
+                    ChatFile.message_id.is_(None),
+                )
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if len(rows) != len(unique):
+        raise BadRequestException("attachment_not_found")
+    for row in rows:
+        row.message_id = message_id
+    await db.flush()
+    return list(rows)
+
+
+async def mark_session_files_deleted(
+    db: AsyncSession, session_id: str, now: datetime | None = None
+) -> int:
+    """Hide a session's files and queue their bytes for purge; the caller commits."""
+    now = now or _now()
+    result = await db.execute(
+        update(ChatFile)
+        .where(
+            ChatFile.session_id == session_id,
+            ChatFile.deleted_at.is_(None),
+            ChatFile.purged_at.is_(None),
+        )
+        .values(deleted_at=now, purge_pending=True)
+    )
+    return result.rowcount or 0
+
+
+async def chat_file_or_404(db: AsyncSession, workspace_id: str, file_id: str) -> ChatFile:
+    row = (
+        await db.execute(
+            select(ChatFile).where(ChatFile.id == file_id, ChatFile.workspace_id == workspace_id)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise NotFoundException("File")
+    return row
+
+
+def require_active(row: ChatFile, now: datetime | None = None) -> None:
+    if file_status(row, now or _now()) != "active":
+        raise GoneException()
