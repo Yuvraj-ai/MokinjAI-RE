@@ -57,6 +57,7 @@ A failing tool or component does not end a run: transient tool errors are retrie
 - Three documents copied from the earlier repository's Supabase into Neon have no bytes in Neon storage (they exist only in that deployment's B2 bucket). Runs that attach them report them as unavailable.
 - The Playground's waiting line can linger briefly after Stop or an early error until the session refetches.
 - The sandbox queue is in-process; with several API workers each has its own queue.
+- Sandbox hardening flags (capabilities, pids and ulimits, hardened tmpfs, environment allow-list) and host-side output caps are shipped; the model-visible output caps arrive with the file tools. A remote sandbox host needs a Docker CLI that accepts these flags.
 - The public `/v1` buffered response concatenates text from every model step, including narration before a tool call; the persisted message keeps only the final step.
 - The OpenUI packages declare `zustand@^4` as a peer; a package.json override runs them on the app's zustand 5. Re-check after upgrading them.
 - Test suite is not fully green: a small number of `@tool` decorator tests in `test_builtin_tools.py` fail (reproduce when the file runs alone).
