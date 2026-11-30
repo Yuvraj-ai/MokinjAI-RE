@@ -69,6 +69,7 @@ from app.services.chat_files import (
 )
 from app.services.file_switches import FileSwitches, resolve_file_switches
 from app.services.model_inputs import accepts_image, tool_images_enabled
+from app.services.media_history import NOTE_NO_MESSAGE, load_image_blocks, normalise_content
 from app.services.connector_runtime import load_connector_tools
 from app.services.output_formats import (
     DEFAULT_OUTPUT_FORMAT,
@@ -976,6 +977,25 @@ async def _deliver_run_files(
     return events
 
 
+async def _new_turn_message(
+    content: str, attached_rows: Sequence[Any], *, file_features: bool
+) -> HumanMessage:
+    """The new turn as the model sees it.
+
+    Images become standard content blocks after the text; blank text (empty or only
+    whitespace, which Anthropic rejects) is left out and never stored differently. A turn
+    that would be empty gets a note instead. `/v1` (no file features) keeps `content` as is.
+    """
+    images = [row for row in attached_rows if row.category == "image"]
+    if images:
+        blocks: list[dict] = [{"type": "text", "text": content}] if content.strip() else []
+        blocks += await load_image_blocks(get_storage(), images)
+        return HumanMessage(content=normalise_content(blocks))
+    if file_features:
+        return HumanMessage(content=content if content.strip() else NOTE_NO_MESSAGE)
+    return HumanMessage(content=content)
+
+
 async def stream_turn(
     workspace_id: str,
     session_id: str,
@@ -1258,7 +1278,9 @@ async def stream_turn(
             else AIMessage(content=row.content)
             for row in history_rows
         ]
-        history.append(HumanMessage(content=content))
+        history.append(
+            await _new_turn_message(content, attached_rows, file_features=file_features)
+        )
 
         streamed = False
         final_text = ""
