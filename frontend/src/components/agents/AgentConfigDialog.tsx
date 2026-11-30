@@ -24,6 +24,8 @@ import {
   type SearchCredential,
 } from '../../api/searchCredentials'
 import SearchKeyControl from './SearchKeyControl'
+import AgentFileSwitches from './AgentFileSwitches'
+import { filesPayload } from '../../lib/agentFiles'
 import LlmPicker from './LlmPicker'
 import MultiSelect from './MultiSelect'
 import NumberSlider from './NumberSlider'
@@ -56,6 +58,7 @@ function blankInput(): AgentInput {
     params: { streaming: false },
     structured_output_id: null,
     web_search: null,
+    files: null,
     skill_ids: [],
     tool_ids: [],
     folders: [],
@@ -76,6 +79,7 @@ function toInput(agent: Agent): AgentInput {
     params: { ...agent.params },
     structured_output_id: agent.structured_output_id,
     web_search: agent.web_search,
+    files: agent.files ?? null,
     skill_ids: [...agent.skill_ids],
     tool_ids: [...agent.tool_ids],
     // Placeholder only: the resolved file set is hydrated asynchronously after mount.
@@ -278,6 +282,7 @@ export default function AgentConfigDialog({
       description: form.description?.trim() || null,
       params: pruneParams(form.params, capabilities),
       web_search: form.web_search?.enabled ? form.web_search : null,
+      files: filesPayload(form.files),
     }
 
     setSaving(true)
@@ -320,6 +325,9 @@ export default function AgentConfigDialog({
   }
 
   const fieldError = (field: string) => errors[field] || undefined
+  const filesError = Object.entries(errors).find(
+    ([key, text]) => text && (key === 'files' || key.startsWith('files.'))
+  )?.[1]
 
   return (
     <div className="fixed inset-0 z-40 flex bg-black/40 p-2 sm:p-4 dark:bg-black/60">
@@ -672,6 +680,13 @@ export default function AgentConfigDialog({
                 open={pickerOpen}
                 onClose={() => setPickerOpen(false)}
               />
+              <div className="mt-3 border-t border-line pt-3">
+                <AgentFileSwitches
+                  value={form.files}
+                  onChange={(next) => setField('files', next)}
+                  error={filesError}
+                />
+              </div>
             </div>
 
             <DataSourcePicker
