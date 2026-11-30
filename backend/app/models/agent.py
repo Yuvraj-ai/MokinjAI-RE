@@ -50,6 +50,8 @@ class Agent(Base):
         String(36), ForeignKey("structured_outputs.id", ondelete="SET NULL"), nullable=True, index=True
     )
     web_search: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    # NULL means all three file switches off (area h)
+    files: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     created_by: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
