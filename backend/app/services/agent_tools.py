@@ -10,14 +10,15 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from typing import Any, Awaitable, Callable, Literal
+from typing import Annotated, Any, Awaitable, Callable, Literal
 
 from langchain_core.tools import BaseTool, StructuredTool
-from pydantic import BaseModel, ConfigDict, Field, create_model
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, create_model
 
 from app.crypto import decrypt_api_key
 from app.models.external_database import ExternalDatabaseConnection
 from app.schemas.tool import ParameterType, ToolSchema
+from app.services import file_guides
 from app.services.agent_dependencies import ResolvedSkills
 from app.services.data_sources.mongo import describe as describe_mongo
 from app.services.data_sources.mongo import run_find
@@ -275,6 +276,36 @@ def _delivery_fields(delivered: list[dict], not_delivered: list[dict]) -> dict[s
         "not_delivered": [{"name": item["name"], "reason": item["reason"]} for item in not_delivered],
         "status": render_status(delivered, not_delivered),
     }
+
+
+def _coerce_format(value: object) -> str:
+    """A bad argument value is answered as text, so it must never fail validation."""
+    return "" if value is None else str(value)
+
+
+class FileFormatGuideInput(BaseModel):
+    format: Annotated[str, BeforeValidator(_coerce_format)] = Field(
+        description="One of: xlsx, docx, pptx, pdf."
+    )
+
+
+def file_format_guide_tool(*, office: bool = False) -> BaseTool:
+    """The instruction pack for one file format, read from disk on each call."""
+
+    def file_format_guide(format: str) -> str:
+        return file_guides.get_guide(format, office=office)
+
+    return StructuredTool.from_function(
+        func=file_format_guide,
+        name="file_format_guide",
+        description=(
+            "Return the instruction pack for a file format: how the installed Python libraries "
+            "behave and the mistakes to avoid. Call it for the format before writing code that "
+            "reads, edits or creates an xlsx, docx, pptx or pdf file. "
+            "Formats: xlsx, docx, pptx, pdf."
+        ),
+        args_schema=FileFormatGuideInput,
+    )
 
 
 _PYTHON_BASE = (

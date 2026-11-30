@@ -529,3 +529,52 @@ async def test_scripted_image_result_reaches_the_next_model_call(tmp_path, tool_
     else:
         assert isinstance(tool_message.content, str)
         assert session.calls[0][1]["images"] is False
+
+
+# -- file_format_guide (area c) --
+
+
+def test_file_format_guide_tool_shape():
+    tool = agent_tools.file_format_guide_tool()
+    assert tool.name == "file_format_guide"
+    schema = tool.args_schema.model_json_schema()
+    assert schema["required"] == ["format"]
+    assert schema["properties"]["format"]["type"] == "string"
+    assert "xlsx, docx, pptx, pdf" in tool.description
+
+
+def test_file_format_guide_returns_the_pack():
+    text = call(agent_tools.file_format_guide_tool(), format="docx")
+    assert isinstance(text, str)
+    assert text.startswith("# docx documents")
+    assert "# Common rules for files" in text
+
+
+def test_unknown_format_is_text_not_error():
+    text = call(agent_tools.file_format_guide_tool(), format="nope")
+    assert text == "Unknown format 'nope'. Valid formats: xlsx, docx, pptx, pdf."
+
+
+@pytest.mark.parametrize("value", [None, 5, ["xlsx"]])
+def test_non_string_format_is_text_not_error(value):
+    tool = agent_tools.file_format_guide_tool()
+    text = call(tool, format=value)
+    assert text.startswith("Unknown format ")
+    assert "xlsx, docx, pptx, pdf" in text
+    assert tool.args_schema.model_json_schema()["required"] == ["format"]
+
+
+def test_format_value_is_bounded_in_the_echo():
+    tool = agent_tools.file_format_guide_tool()
+    assert len(call(tool, format="z" * 5000)) < 120
+    assert call(tool, format="").startswith("Unknown format ''")
+
+
+def test_file_format_guide_office_flag():
+    assert "office_render" in call(agent_tools.file_format_guide_tool(office=True), format="docx")
+    assert "office_render" not in call(agent_tools.file_format_guide_tool(), format="docx")
+
+
+def test_file_format_guide_accepts_any_letter_case_and_dot():
+    tool = agent_tools.file_format_guide_tool()
+    assert call(tool, format=".XLSX") == call(tool, format="xlsx")
