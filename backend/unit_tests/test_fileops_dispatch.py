@@ -18,7 +18,13 @@ def state(tmp_path):
 
 @pytest.mark.parametrize(
     "op,args",
-    [("read", {"path": "a.txt"}), ("list", {"path": "."}), ("find", {"pattern": "*.txt"})],
+    [
+        ("read", {"path": "a.txt"}),
+        ("list", {"path": "."}),
+        ("find", {"pattern": "*.txt"}),
+        ("grep", {"pattern": "one", "path": "."}),
+        ("inspect", {"path": "a.txt"}),
+    ],
 )
 def test_read_op_returns_the_result_shape(state, op, args):
     out = dispatch_module.dispatch(op, args, state)

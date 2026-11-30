@@ -5,16 +5,21 @@ These operations never record a ledger entry: seeing a name is not reading a fil
 
 from __future__ import annotations
 
+import codecs
+import io
 import os
 import re
 import stat
+import zipfile
 from datetime import datetime, timezone
 
 from . import kinds, render
-from .limits import FIND_DEFAULT_LIMIT, LIST_DEFAULT_LIMIT
+from .limits import FIND_DEFAULT_LIMIT, GREP_DEFAULT_LIMIT, LEDGER_HASH_MAX_BYTES, LIST_DEFAULT_LIMIT
 from .paths import Entry
+from .validators import MAX_ZIP_ENTRIES, FileOpsError, is_encrypted, is_macro_enabled, zip_entry_count
 
 _HEAD_BYTES = 512
+_SNIFF_BYTES = 64 * 1024
 _EXTENSION_TYPES = {
     ".docx": kinds.DOCX,
     ".xlsx": kinds.XLSX,
@@ -133,3 +138,214 @@ def find(state, args: dict) -> dict:
     nxt = None if keep >= total else f'find_files(pattern="{pattern}", path="{path}", limit={total})'
     foot = render.footer(1, keep, total, "matches", next_call=nxt)
     return render.result(True, "\n".join([*rows[:keep], foot]))
+
+
+# -- grep ------------------------------------------------------------------ #
+
+_GREP_FILE_MAX_BYTES = 32 * 1024 * 1024
+_GREP_MODES = ("files", "content", "count")
+
+
+def _grep_targets(state, path: str, glob: str | None) -> list[Entry]:
+    resolved = state.root.resolve(path)
+    if resolved.is_dir:
+        entries = [e for e in state.root.entries(path, recursive=True) if not e.is_dir]
+    else:
+        try:
+            stat_result = os.stat(resolved.real)
+        except OSError:
+            return []
+        entries = [Entry(resolved.virtual, resolved.real, resolved.source, False, stat_result.st_size, stat_result.st_mtime_ns)]
+    if glob:
+        regex = glob_to_regex(glob)
+        entries = [
+            e for e in entries if regex.fullmatch(e.virtual) or ("/" not in glob and regex.fullmatch(os.path.basename(e.virtual)))
+        ]
+    return entries
+
+
+def _grep_lines(entry: Entry) -> list[str] | None:
+    """The decoded lines of a text file, or None when it is binary, not UTF-8 or too large."""
+    if entry.size > _GREP_FILE_MAX_BYTES:
+        return None
+    try:
+        if not stat.S_ISREG(os.lstat(entry.real).st_mode):
+            return None
+        with open(entry.real, "rb") as handle:
+            data = handle.read()
+        if b"\x00" in data:
+            return None
+        text = data.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    return text.splitlines()
+
+
+def _content_rows(entry: Entry, lines: list[str], hits: list[int], context: int) -> list[str]:
+    shown: set[int] = set()
+    for index in hits:
+        shown.update(range(max(index - context, 0), min(index + context, len(lines) - 1) + 1))
+    hit_set = set(hits)
+    rows: list[str] = []
+    previous = -2
+    for index in sorted(shown):
+        if context and previous >= 0 and index != previous + 1:
+            rows.append("--")
+        sep = ":" if index in hit_set else "-"
+        rows.append(f"{entry.virtual}{sep}{index + 1}{sep}{lines[index]}")
+        previous = index
+    return rows
+
+
+def grep(state, args: dict) -> dict:
+    pattern = args.get("pattern")
+    if not isinstance(pattern, str) or not pattern:
+        return render.result(False, "grep_files needs a pattern")
+    path = args.get("path") or "."
+    resolved = state.root.resolve(path)
+    if not resolved.exists:
+        return render.result(False, f"'{path}' was not found. Use list_files with path=\".\" to see the available files.")
+    mode = args.get("output") or "files"
+    if mode not in _GREP_MODES:
+        return render.result(False, "output must be one of: files, content, count")
+    try:
+        regex = re.compile(re.escape(pattern) if args.get("literal") else pattern)
+    except re.error as exc:
+        return render.result(False, f"invalid regular expression: {exc}")
+    context = _int(args.get("context"), 0, 0)
+    limit = _int(args.get("limit"), GREP_DEFAULT_LIMIT, 1)
+    skipped = 0
+    rows: list[str] = []
+    total = 0
+    for entry in _grep_targets(state, path, args.get("glob")):
+        lines = _grep_lines(entry)
+        if lines is None:
+            skipped += 1
+            continue
+        hits = [i for i, line in enumerate(lines) if regex.search(line)]
+        if not hits:
+            continue
+        if mode == "content":
+            for index in hits:
+                total += 1
+            if len(rows) < limit * (1 + 2 * context) + 1 and total <= limit + len(hits):
+                taken = hits[: max(limit - (total - len(hits)), 0)]
+                if taken:
+                    rows.extend(_content_rows(entry, lines, taken, context))
+        else:
+            total += 1
+            if len(rows) < limit:
+                rows.append(entry.virtual if mode == "files" else f"{entry.virtual}:{len(hits)}")
+    unit = "matches" if mode == "content" else "files"
+    suffix = f" {skipped} binary or non-UTF-8 files skipped." if skipped else ""
+    if total == 0:
+        return render.result(True, f"No matches for '{pattern}' under '{path}'.{suffix}")
+    keep = render.fit(rows)
+    shown = sum(1 for r in rows[:keep] if mode != "content" or r != "--" and r[len(r.split(":", 1)[0]) : len(r.split(":", 1)[0]) + 1] == ":")
+    if mode != "content":
+        shown = keep
+    nxt = None if shown >= total else f'grep_files(pattern="{pattern}", path="{path}", output="{mode}", limit={total})'
+    foot = render.footer(1, shown, total, unit, next_call=nxt)
+    if suffix:
+        foot = foot[:-1] + suffix + "]"
+    return render.result(True, "\n".join([*rows[:keep], foot]))
+
+
+# -- inspect --------------------------------------------------------------- #
+
+_ZIP_KINDS = frozenset({"zip", kinds.DOCX, kinds.XLSX, kinds.PPTX})
+_BOM = b"\xef\xbb\xbf"
+
+
+def _library_details(kind: str, real: str) -> list[str]:
+    """Sheets, pages and dimensions; the library-backed parts arrive with the image tasks."""
+    return []
+
+
+def _text_facts(real: str) -> list[str]:
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    newlines = 0
+    last = b""
+    size = 0
+    with open(real, "rb") as handle:
+        first = handle.read(len(_BOM))
+        bom = first == _BOM
+        chunk = b"" if bom else first
+        while True:
+            try:
+                decoder.decode(chunk)
+            except UnicodeDecodeError:
+                return ["encoding: not utf-8"]
+            newlines += chunk.count(b"\n")
+            size += len(chunk)
+            if chunk:
+                last = chunk[-1:]
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+    try:
+        decoder.decode(b"", final=True)
+    except UnicodeDecodeError:
+        return ["encoding: not utf-8"]
+    lines = newlines + (1 if size and last != b"\n" else 0)
+    return [f"encoding: {'utf-8 with BOM' if bom else 'utf-8'}", f"lines: {lines}"]
+
+
+def _zip_ratio(data: bytes) -> str | None:
+    count = zip_entry_count(data)
+    if count is None or count > MAX_ZIP_ENTRIES:
+        return None
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            infos = archive.infolist()
+    except (zipfile.BadZipFile, ValueError, OSError, NotImplementedError):
+        return None
+    packed = sum(i.compress_size for i in infos)
+    unpacked = sum(i.file_size for i in infos)
+    return f"{unpacked / max(packed, 1):.1f}"
+
+
+def inspect(state, args: dict) -> dict:
+    path = args.get("path")
+    if not isinstance(path, str) or not path:
+        return render.result(False, "inspect_file needs a path")
+    resolved = state.root.resolve(path)
+    if not resolved.exists:
+        return render.result(False, f"'{path}' was not found. Use list_files to see the available files.")
+    if resolved.is_dir:
+        return render.result(False, f"'{path}' is a directory. Use list_files to see what it holds.")
+    stat_result = os.lstat(resolved.real)
+    entry = Entry(resolved.virtual, resolved.real, resolved.source, False, stat_result.st_size, stat_result.st_mtime_ns)
+    type_name = _type(entry)
+    lines = [f"path: {resolved.virtual}", f"source: {resolved.source}", f"size: {stat_result.st_size}", f"type: {type_name}"]
+    if type_name == "special":
+        return render.result(True, "\n".join(lines))
+    with open(resolved.real, "rb") as handle:
+        head = handle.read(_SNIFF_BYTES)
+        if head.startswith(b"PK\x03\x04") and stat_result.st_size <= LEDGER_HASH_MAX_BYTES:
+            head += handle.read()
+    kind = kinds.kind_of(head, os.path.basename(resolved.real))
+    if kind == "text":
+        lines.extend(_text_facts(resolved.real))
+        lines.extend(["macros: no", "encrypted: no"])
+        return render.result(True, "\n".join(lines))
+    data = head
+    if len(head) < stat_result.st_size and stat_result.st_size <= LEDGER_HASH_MAX_BYTES:
+        with open(resolved.real, "rb") as handle:
+            data = handle.read()
+    readable = len(data) == stat_result.st_size
+    try:
+        macros = ("yes" if is_macro_enabled(data) else "no") if readable else "unknown"
+        encrypted = ("yes" if is_encrypted(data) else "no") if readable else "unknown"
+    except FileOpsError:
+        macros = encrypted = "unknown"
+    lines.extend([f"macros: {macros}", f"encrypted: {encrypted}"])
+    if kind in _ZIP_KINDS and readable:
+        ratio = _zip_ratio(data)
+        if ratio is not None:
+            lines.append(f"zip_ratio: {ratio}")
+    try:
+        lines.extend(_library_details(kind, resolved.real))
+    except ImportError:
+        pass
+    return render.result(True, "\n".join(lines))

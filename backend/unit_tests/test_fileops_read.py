@@ -286,3 +286,120 @@ def test_list_and_find_leave_no_ledger_entry(state):
     browse.list_files(state, {"path": "."})
     browse.find(state, {"pattern": "*"})
     assert state.ledger.get("a.txt") is None
+
+
+# -- grep ------------------------------------------------------------------ #
+
+
+def _grep_tree(state):
+    put(state, "a.md", "alpha\nbeta a.b\ngamma\ndelta\nalpha again\n")
+    put(state, "b.txt", "alpha in text\nnothing\n")
+    put(state, "bin.dat", b"alpha\x00binary", binary=True)
+    put(state, "bad.txt", b"alpha \xff\xfe broken", binary=True)
+
+
+def test_grep_modes(state):
+    _grep_tree(state)
+    files = browse.grep(state, {"pattern": "alpha", "path": "."})["text"]
+    body = files.split("[fileops:")[0]
+    assert "a.md" in body and "b.txt" in body
+    assert "bin.dat" not in body and "bad.txt" not in body
+    assert "2 binary or non-UTF-8 files skipped" in files
+    content = browse.grep(state, {"pattern": "gamma", "path": ".", "output": "content", "context": 1})["text"]
+    assert "a.md-2-beta a.b" in content
+    assert "a.md:3:gamma" in content
+    assert "a.md-4-delta" in content
+    count = browse.grep(state, {"pattern": "alpha", "path": ".", "output": "count"})["text"]
+    assert "a.md:2" in count and "b.txt:1" in count
+    literal = browse.grep(state, {"pattern": "a.b", "path": ".", "literal": True})["text"]
+    assert "a.md" in literal
+    exact = browse.grep(state, {"pattern": "axb", "path": ".", "literal": True})["text"]
+    assert "a.md" not in exact.split("[fileops:")[0]
+    only_md = browse.grep(state, {"pattern": "alpha", "path": ".", "glob": "*.md"})["text"]
+    assert "a.md" in only_md and "b.txt" not in only_md
+    limited = browse.grep(state, {"pattern": "alpha", "path": ".", "output": "content", "limit": 1})["text"]
+    assert limited.count(":alpha") == 1
+    assert "of 3 matches" in limited
+
+
+def test_grep_a_single_file_path(state):
+    _grep_tree(state)
+    out = browse.grep(state, {"pattern": "alpha", "path": "b.txt", "output": "content"})["text"]
+    assert "b.txt:1:alpha in text" in out and "a.md" not in out
+
+
+def test_grep_invalid_regex_returns_the_diagnostic(state):
+    _grep_tree(state)
+    out = browse.grep(state, {"pattern": "(", "path": "."})
+    assert out["ok"] is False
+    assert "invalid regular expression" in out["text"]
+    assert "unterminated subpattern" in out["text"]
+
+
+def test_grep_leaves_no_ledger_entry(state):
+    _grep_tree(state)
+    browse.grep(state, {"pattern": "alpha", "path": ".", "output": "content"})
+    assert state.ledger.get("a.md") is None
+
+
+# -- inspect --------------------------------------------------------------- #
+
+
+def _fields(text):
+    return dict(line.split(": ", 1) for line in text.split("\n") if ": " in line and not line.startswith("["))
+
+
+def _zip_bytes(members):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def test_inspect_reports_flags_without_a_ledger_entry(state):
+    put(state, "a.txt", "one\ntwo\nthree\n")
+    put(state, "bom.txt", b"\xef\xbb\xbfhello\n", binary=True)
+    put(state, "latin.txt", b"caf\xe9\n", binary=True)
+    macro = _zip_bytes({"[Content_Types].xml": "<x/>", "xl/workbook.xml": "<w/>", "xl/vbaProject.bin": "vba"})
+    put(state, "m.xlsx", macro, binary=True)
+    blob = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + "EncryptionInfo".encode("utf-16-le") + b"\x00" * 600
+    put(state, "enc.doc", blob, binary=True)
+    put(state, "bomb.zip", _zip_bytes({"zeros.bin": b"\x00" * 5_000_000}), binary=True)
+
+    fields = _fields(browse.inspect(state, {"path": "a.txt"})["text"])
+    assert fields["path"] == "a.txt" and fields["source"] == "input" and fields["size"] == "14"
+    assert fields["encoding"] == "utf-8" and fields["lines"] == "3"
+    assert _fields(browse.inspect(state, {"path": "bom.txt"})["text"])["encoding"] == "utf-8 with BOM"
+    assert _fields(browse.inspect(state, {"path": "latin.txt"})["text"])["encoding"] == "not utf-8"
+    assert _fields(browse.inspect(state, {"path": "m.xlsx"})["text"])["macros"] == "yes"
+    assert _fields(browse.inspect(state, {"path": "enc.doc"})["text"])["encrypted"] == "yes"
+    ratio = _fields(browse.inspect(state, {"path": "bomb.zip"})["text"])["zip_ratio"]
+    assert float(ratio) > 100
+    assert state.ledger.get("a.txt") is None and state.ledger.get("m.xlsx") is None
+
+
+def test_inspect_missing_path_says_what_to_do(state):
+    out = browse.inspect(state, {"path": "nope.txt"})
+    assert out["ok"] is False and "list_files" in out["text"]
+
+
+def test_inspect_survives_unreadable_content_types(state):
+    raw = bytearray(_zip_bytes({"[Content_Types].xml": "<x/>" * 50, "xl/workbook.xml": "<w/>"}))
+    # corrupt the deflated body of [Content_Types].xml so reading it fails
+    start = raw.index(b"[Content_Types].xml") + len("[Content_Types].xml")
+    for i in range(start, start + 6):
+        raw[i] ^= 0xFF
+    put(state, "broken.xlsx", bytes(raw), binary=True)
+    out = browse.inspect(state, {"path": "broken.xlsx"})
+    assert out["ok"] is True
+    fields = _fields(out["text"])
+    assert fields["macros"] == "unknown" and fields["encrypted"] == "unknown"
+
+
+def test_inspect_without_libraries_omits_library_fields(state):
+    put(state, "s.xlsx", _zip_bytes({"[Content_Types].xml": "<x/>", "xl/workbook.xml": "<w/>"}), binary=True)
+    out = browse.inspect(state, {"path": "s.xlsx"})
+    assert out["ok"] is True
+    assert "sheets:" not in out["text"]
+    assert _fields(out["text"])["macros"] == "no"

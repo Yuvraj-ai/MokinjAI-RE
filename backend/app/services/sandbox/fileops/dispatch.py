@@ -11,7 +11,13 @@ from . import browse, readers, render
 READ_OPS = frozenset({"inspect", "list", "find", "grep", "read"})
 MUTATING_OPS = frozenset({"write", "edit"})
 
-_HANDLERS = {"read": readers.read, "list": browse.list_files, "find": browse.find}
+_HANDLERS = {
+    "read": readers.read,
+    "list": browse.list_files,
+    "find": browse.find,
+    "grep": browse.grep,
+    "inspect": browse.inspect,
+}
 
 
 def dispatch(op: str, args: dict, state) -> dict:
