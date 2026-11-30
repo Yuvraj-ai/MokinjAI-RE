@@ -26,6 +26,7 @@ from app.services.file_sniff import DOCX, PPTX, XLSX
 from app.utils.errors import AppException, BadRequestException
 from unit_tests import file_samples as fs
 from unit_tests.fakes_storage import MemoryStorage
+from unit_tests.image_samples import real_png
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -179,20 +180,21 @@ async def test_store_chat_upload_writes_bytes_then_inserts_the_row(db_session, t
 
 
 @pytest.mark.asyncio
-async def test_store_chat_upload_image_is_refused_until_area_i(db_session, test_workspace, test_user):
+async def test_store_chat_upload_image_is_stored_with_a_model_copy(db_session, test_workspace, test_user):
     agent, session = await _session(
         db_session, test_workspace.id, files={"media_upload": ["image"]}
     )
     profile = SimpleNamespace(input_modalities=["text", "image"])
     storage = MemoryStorage()
-    with pytest.raises(BadRequestException) as exc:
-        await store_chat_upload(
-            db_session, storage, session=session, agent=agent, profile=profile,
-            user_id=test_user.id, filename="a.png", data=fs.png_bytes(),
-        )
-    assert exc.value.detail == "media_type_not_supported"
-    assert storage.objects == {}
-    assert (await db_session.execute(select(ChatFile))).scalars().all() == []
+    data = real_png()
+    row = await store_chat_upload(
+        db_session, storage, session=session, agent=agent, profile=profile,
+        user_id=test_user.id, filename="a.png", data=data,
+    )
+    assert row.category == "image"
+    assert storage.objects[row.storage_key] == data
+    assert row.model_storage_key in storage.objects
+    assert (row.width, row.height) == (64, 48)
 
 
 @pytest.mark.asyncio

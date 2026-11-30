@@ -12,6 +12,7 @@ from app.services.chat_files import check_upload_allowed, store_chat_upload
 from app.utils.errors import BadRequestException
 from unit_tests import file_samples as fs
 from unit_tests.fakes_storage import MemoryStorage
+from unit_tests.image_samples import real_png
 
 TEXT_ONLY = SimpleNamespace(input_modalities=["text"])
 WITH_IMAGE = SimpleNamespace(input_modalities=["text", "image"])
@@ -84,15 +85,15 @@ async def test_refusals_store_nothing(db_session, test_workspace, test_user):
     assert (await db_session.execute(select(ChatFile))).scalars().all() == []
 
 
-async def test_image_with_switch_and_model_still_refused_until_area_i(
+async def test_image_with_switch_and_model_is_stored(
     db_session, test_workspace, test_user
 ):
     agent, session = await _session(db_session, test_workspace.id, {"media_upload": ["image"]})
     storage = MemoryStorage()
-    with pytest.raises(BadRequestException) as exc:
-        await store_chat_upload(
-            db_session, storage, session=session, agent=agent, profile=WITH_IMAGE,
-            user_id=test_user.id, filename="a.png", data=fs.png_bytes(),
-        )
-    assert exc.value.detail == "media_type_not_supported"
-    assert storage.objects == {}
+    row = await store_chat_upload(
+        db_session, storage, session=session, agent=agent, profile=WITH_IMAGE,
+        user_id=test_user.id, filename="a.png", data=real_png(),
+    )
+    assert row.category == "image"
+    assert row.model_storage_key == row.storage_key + ".model"
+    assert len(storage.objects) == 2

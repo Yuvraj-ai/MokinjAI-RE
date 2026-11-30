@@ -9,6 +9,8 @@ from app.models.chat_file import ChatFile
 from app.models.workspace import Workspace
 from app.services.api_keys import create_key
 from app.utils.errors import BadRequestException
+from unit_tests.factories import build_model
+from unit_tests.image_samples import real_png
 from unit_tests.file_samples import (
     exe_bytes,
     minimal_docx,
@@ -154,17 +156,22 @@ async def test_the_seam_can_refuse_before_anything_is_stored(
     assert memory_storage.objects == {}
 
 
-async def test_image_upload_answers_400_media_type_not_supported_until_area_i(
-    upload, db_session, test_workspace
+async def test_image_upload_with_switch_and_model_is_accepted(
+    upload, db_session, test_workspace, memory_storage
 ):
-    agent = await _agent(
-        db_session, test_workspace.id, "Imager",
-        files={"document_upload": True, "document_output": False, "media_upload": ["image"]},
+    profile = build_model(test_workspace.id, name="vision", input_modalities=["text", "image"])
+    db_session.add(profile)
+    await db_session.flush()
+    agent = Agent(
+        workspace_id=test_workspace.id, name="Imager", llm_profile_id=profile.id, system_prompt="",
+        params={}, files={"document_upload": True, "document_output": False, "media_upload": ["image"]},
     )
+    db_session.add(agent)
+    await db_session.commit()
     chat = await _session(db_session, test_workspace.id, agent.id)
-    res = await upload(chat.id, "a.png", png_bytes(), "image/png")
-    assert res.status_code == 400
-    assert "media_type_not_supported" in res.text
+    res = await upload(chat.id, "a.png", real_png(), "image/png")
+    assert res.status_code == 201, res.text
+    assert res.json()["category"] == "image"
 
 
 async def test_upload_route_answers_the_codes(upload, db_session, test_workspace):

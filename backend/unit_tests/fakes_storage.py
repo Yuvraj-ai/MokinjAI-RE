@@ -19,6 +19,9 @@ class MemoryStorage:
         self.fail_upload_nth: int | None = None  # 1-based
         self._uploads = 0
 
+    @property
+    def downloads(self) -> list[str]:
+        return [call[1] for call in self.calls if call[0] == "download_file"]
     async def upload_file(self, key: str, data: bytes, *, content_type: str) -> None:
         self._uploads += 1
         self.calls.append(("upload_file", key))

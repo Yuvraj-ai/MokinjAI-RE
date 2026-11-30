@@ -31,14 +31,17 @@ from app.services.file_sniff import (
     XLSX,
     FileInvalidError,
     FileTypeError,
+    is_unsupported_image,
     sniff_family,
     strict_validate,
 )
 from app.routers.files import _safe_filename
+from app.services.image_processing import ImageProcessingFailed, ImageRejected, process_image
 from app.services.storage import (
     ObjectNotFoundError,
     StorageError,
     build_chat_upload_key,
+    build_chat_upload_model_key,
     build_generated_key,
     build_storage_key,
 )
@@ -49,6 +52,7 @@ from app.utils.errors import (
     ConflictException,
     GoneException,
     NotFoundException,
+    UnprocessableException,
 )
 
 logger = logging.getLogger(__name__)
@@ -161,6 +165,76 @@ async def _remove_quietly(storage, key: str) -> None:
         logger.exception(f"Could not remove stored object {key} after a failed insert")
 
 
+async def _store_image_upload(
+    db: AsyncSession,
+    storage,
+    *,
+    session,
+    user_id: str | None,
+    filename: str,
+    data: bytes,
+    mime: str,
+    now: datetime | None,
+) -> ChatFile:
+    """The image branch: size gate, worker, original untouched plus a stripped model copy."""
+    settings = get_settings()
+    if len(data) > settings.IMAGE_MAX_BYTES:
+        raise BadRequestException("file_too_large")
+    try:
+        processed = await process_image(data)
+    except ImageRejected:
+        raise UnprocessableException("image_rejected")
+    except ImageProcessingFailed:
+        raise AppException(status_code=500, detail="The image could not be processed")
+
+    now = now or _now()
+    file_id = str(uuid.uuid4())
+    key = build_chat_upload_key(session.workspace_id, file_id)
+    model_key = build_chat_upload_model_key(session.workspace_id, file_id)
+    try:
+        await storage.upload_file(key, data, content_type=mime)
+    except StorageError:
+        logger.exception(f"Storage write failed for workspace {session.workspace_id}")
+        raise AppException(status_code=500, detail="The file could not be stored")
+    try:
+        await storage.upload_file(model_key, processed.model_data, content_type=processed.model_mime)
+    except StorageError:
+        logger.exception(f"Storage write of the model copy failed for workspace {session.workspace_id}")
+        await _remove_quietly(storage, key)
+        raise AppException(status_code=500, detail="The file could not be stored")
+
+    row = ChatFile(
+        id=file_id,
+        workspace_id=session.workspace_id,
+        session_id=session.id,
+        created_by=user_id,
+        origin="chat_upload",
+        category="image",
+        filename=safe_display_filename(filename, file_id),
+        mime_type=mime,
+        size=len(data),
+        sha256=hashlib.sha256(data).hexdigest(),
+        width=processed.width,
+        height=processed.height,
+        storage_key=key,
+        model_storage_key=model_key,
+        expires_at=now + timedelta(days=settings.FILES_EXPIRY_DAYS),
+    )
+    try:
+        db.add(row)
+        await db.commit()
+    except BaseException:
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Rollback failed after a failed chat image insert")
+        await _remove_quietly(storage, key)
+        await _remove_quietly(storage, model_key)
+        raise
+    await db.refresh(row)
+    return row
+
+
 async def store_chat_upload(
     db: AsyncSession,
     storage,
@@ -175,12 +249,20 @@ async def store_chat_upload(
 ) -> ChatFile:
     if not data:
         raise BadRequestException("The uploaded file is empty")
-    mime = sniff_family(data, CHAT_UPLOAD_MIME_TYPES, filename=filename)
+    try:
+        mime = sniff_family(data, CHAT_UPLOAD_MIME_TYPES, filename=filename)
+    except FileTypeError:
+        # Named only for content the allow-list refuses on purpose (HEIC, AVIF, BMP, TIFF);
+        # any other mismatch keeps its `type_mismatch` answer.
+        if is_unsupported_image(data):
+            raise BadRequestException("image_type_not_supported")
+        raise
     category = category_for(mime)
     check_upload_allowed(agent, profile, category)
     if category == "image":
-        # Image input arrives with area i.
-        raise BadRequestException("media_type_not_supported")
+        return await _store_image_upload(
+            db, storage, session=session, user_id=user_id, filename=filename, data=data, mime=mime, now=now
+        )
     if len(data) > max_bytes_for(mime):
         raise BadRequestException("file_too_large")
     strict_validate(data, mime)
