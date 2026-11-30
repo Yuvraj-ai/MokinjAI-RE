@@ -10,7 +10,6 @@ Isolation is entirely in the flags, so they are built in one place
 """
 
 import os
-import shutil
 import subprocess
 import tarfile
 import time
@@ -19,6 +18,7 @@ from datetime import datetime, timezone
 from app.logging import logger
 from app.services.sandbox.backends import ContainerSpec, _collect_files, kernel_failure
 from app.services.sandbox.errors import ErrorKind, SandboxError
+from app.services.sandbox.output_caps import read_tar_capped
 from app.services.sandbox.protocol import JobRequest, KernelResponse, send_request
 
 SANDBOX_ROOT = "/app"
@@ -167,9 +167,6 @@ class DockerBackend:
         """
         if self._container_id is None:
             return []
-        staging = os.path.join(self._spec.host_root, "collected")
-        shutil.rmtree(staging, ignore_errors=True)
-        os.makedirs(staging, exist_ok=True)
         tar_proc = None
         try:
             tar_proc = subprocess.Popen(
@@ -177,8 +174,7 @@ class DockerBackend:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
             )
-            with tarfile.open(fileobj=tar_proc.stdout, mode="r|*") as archive:
-                archive.extractall(staging, filter="data")
+            entries = self._read_output_stream(tar_proc.stdout)
             tar_proc.wait(timeout=self._command_timeout)
         except Exception as exc:
             logger.warning(f"Collecting sandbox output failed: {exc}")
@@ -189,7 +185,17 @@ class DockerBackend:
                 except Exception:
                     pass
             return []
-        return _collect_files(staging)
+        return entries
+
+    def _read_output_stream(self, fileobj) -> list[tuple[str, bytes]]:
+        """Regular files from a tar stream, within the output caps, sorted by path.
+
+        Nothing is extracted to disk: members are read straight from the stream, so a
+        link, device or FIFO in the container cannot reach the host filesystem.
+        """
+        with tarfile.open(fileobj=fileobj, mode="r|*") as archive:
+            entries = read_tar_capped(archive, self._spec.output_caps, source="docker")
+        return sorted(entries)
 
     # -- the flags ---------------------------------------------------------- #
 

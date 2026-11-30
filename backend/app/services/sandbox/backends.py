@@ -12,6 +12,7 @@ the other a `Popen`.
 """
 
 import os
+import stat
 import subprocess
 import sys
 from dataclasses import dataclass, field, replace
@@ -405,7 +406,7 @@ class SubprocessBackend:
         return KernelResponse.from_payload(reply)
 
     def collect_outputs(self) -> list[tuple[str, bytes]]:
-        return _collect_files(self._spec.host_output_dir)
+        return _collect_files(self._spec.host_output_dir, self._spec.output_caps)
 
     # -- helpers ------------------------------------------------------------ #
 
@@ -446,18 +447,42 @@ def _await_socket(
     )
 
 
-def _collect_files(root: str) -> list[tuple[str, bytes]]:
-    """Every file under `root`, as `(relative posix path, contents)`, sorted."""
+def _collect_files(root: str, caps=None) -> list[tuple[str, bytes]]:
+    """Regular files under `root`, as `(relative posix path, contents)`, sorted.
+
+    Symlinks, FIFOs, devices and directories are never read (a symlink would hand back
+    a host file). With `caps` (an `OutputCaps`) the sorted list is admitted in order,
+    judged by the lstat size before any content is read; `None` means uncapped.
+    """
+    from app.services.sandbox.output_caps import OutputCapper
+
     if not os.path.isdir(root):
         return []
-    collected: list[tuple[str, bytes]] = []
+    capper = OutputCapper(caps, source="subprocess") if caps is not None else None
+    found: list[tuple[str, str, int]] = []
     for dirpath, _directories, names in os.walk(root):
         for name in names:
             full = os.path.join(dirpath, name)
-            with open(full, "rb") as handle:
-                relative = os.path.relpath(full, root).replace(os.sep, "/")
-                collected.append((relative, handle.read()))
-    return sorted(collected)
+            try:
+                info = os.lstat(full)
+            except OSError:
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            found.append((os.path.relpath(full, root).replace(os.sep, "/"), full, info.st_size))
+    collected: list[tuple[str, bytes]] = []
+    for relative, full, size in sorted(found):
+        if capper is not None and not capper.admit(relative, size):
+            continue
+        try:
+            descriptor = os.open(full, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            continue
+        with os.fdopen(descriptor, "rb") as handle:
+            collected.append((relative, handle.read()))
+    if capper is not None:
+        capper.log_summary()
+    return collected
 
 
 BackendFactory = Callable[[ContainerSpec], IsolationBackend]

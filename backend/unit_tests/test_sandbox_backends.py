@@ -247,3 +247,47 @@ class TestSelectBackend:
 
         assert caught.value.info.kind == ErrorKind.BACKEND_UNAVAILABLE.value
         assert "SANDBOX_DAEMON_URL" in caught.value.info.message
+
+
+class TestCollectFiles:
+    def test_it_skips_symlinks_and_never_reads_the_target(self, tmp_path):
+        from app.services.sandbox.backends import _collect_files
+
+        secret = tmp_path / "secret.txt"
+        secret.write_text("SECRET")
+        out = tmp_path / "out"
+        out.mkdir()
+        (out / "real.txt").write_text("ok")
+        os.symlink(secret, out / "link.txt")
+
+        assert _collect_files(str(out)) == [("real.txt", b"ok")]
+
+    def test_it_skips_fifos(self, tmp_path):
+        from app.services.sandbox.backends import _collect_files
+
+        out = tmp_path / "out"
+        out.mkdir()
+        os.mkfifo(out / "pipe")
+        (out / "real.txt").write_text("ok")
+
+        assert _collect_files(str(out)) == [("real.txt", b"ok")]
+
+    def test_it_applies_caps_in_sorted_order(self, tmp_path):
+        from app.services.sandbox.backends import _collect_files
+        from app.services.sandbox.output_caps import OutputCaps
+
+        out = tmp_path / "out"
+        out.mkdir()
+        for name in ("c", "a", "b"):
+            (out / name).write_text(name)
+
+        assert _collect_files(str(out), OutputCaps(2, 100)) == [("a", b"a"), ("b", b"b")]
+
+    def test_the_subprocess_backend_uses_the_spec_caps(self, tmp_path):
+        built = SubprocessBackend(spec(tmp_path, output_max_files=1))
+        out = tmp_path / "output"
+        out.mkdir()
+        (out / "a").write_text("1")
+        (out / "b").write_text("2")
+
+        assert built.collect_outputs() == [("a", b"1")]

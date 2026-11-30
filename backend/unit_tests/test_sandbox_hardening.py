@@ -106,3 +106,78 @@ def test_spec_refuses_a_negative_office_tmpfs(tmp_path):
 
     with pytest.raises(ValueError):
         replace(make_spec(tmp_path), office_tmpfs_mb=-1)
+
+
+# -- host-side output collection ------------------------------------------------ #
+
+import io
+import tarfile
+
+
+def _tar_stream(members) -> io.BytesIO:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        for name, kind, payload in members:
+            info = tarfile.TarInfo(name)
+            info.type = kind
+            if kind == tarfile.REGTYPE:
+                info.size = len(payload)
+                archive.addfile(info, io.BytesIO(payload))
+            else:
+                if kind == tarfile.SYMTYPE:
+                    info.linkname = payload
+                archive.addfile(info)
+    buffer.seek(0)
+    return buffer
+
+
+def test_docker_collect_reads_a_capped_stream(tmp_path):
+    from app.services.sandbox.docker_backend import DockerBackend
+
+    stream = _tar_stream(
+        [
+            ("a.txt", tarfile.REGTYPE, b"1"),
+            ("pipe", tarfile.FIFOTYPE, None),
+            ("link", tarfile.SYMTYPE, "/etc/passwd"),
+            ("b.txt", tarfile.REGTYPE, b"2"),
+        ]
+    )
+    backend = DockerBackend(make_spec(tmp_path, output_max_files=1))
+
+    assert backend._read_output_stream(stream) == [("a.txt", b"1")]
+
+
+def test_docker_collect_returns_sorted_names(tmp_path):
+    from app.services.sandbox.docker_backend import DockerBackend
+
+    stream = _tar_stream(
+        [
+            ("b.txt", tarfile.REGTYPE, b"b"),
+            ("a/z.txt", tarfile.REGTYPE, b"z"),
+            ("a.txt", tarfile.REGTYPE, b"a"),
+        ]
+    )
+
+    names = [n for n, _ in DockerBackend(make_spec(tmp_path))._read_output_stream(stream)]
+    assert names == ["a.txt", "a/z.txt", "b.txt"]
+
+
+def test_docker_collect_returns_empty_on_an_unsafe_name(tmp_path, monkeypatch):
+    from app.services.sandbox import docker_backend
+    from app.services.sandbox.docker_backend import DockerBackend
+
+    class FakeProc:
+        def __init__(self, *args, **kwargs):
+            self.stdout = _tar_stream([("../evil", tarfile.REGTYPE, b"x")])
+
+        def wait(self, timeout=None):
+            return 0
+
+        def poll(self):
+            return 0
+
+    monkeypatch.setattr(docker_backend.subprocess, "Popen", FakeProc)
+    backend = DockerBackend(make_spec(tmp_path))
+    backend._container_id = "x"
+
+    assert backend.collect_outputs() == []
