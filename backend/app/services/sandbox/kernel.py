@@ -218,16 +218,32 @@ class Kernel:
         if not self.persist_output:
             return self._run_job(payload)
         if kind not in ("python", "tool"):
+            mutating = kind == "fileop" and payload.get("tool_name") in ("write", "edit")
+            before = None
+            if mutating:
+                try:
+                    before = self._run_state().begin_call()
+                except Exception:
+                    before = None
             reply = self._run_job(payload)
             try:
                 result = reply.get("result")
-                if kind == "fileop" and payload.get("op") in ("write", "edit") and isinstance(result, dict) and "delta" in result:
+                if mutating and isinstance(result, dict) and "delta" in result:
                     # write and edit already ran `finish_call`: their report is the call's.
                     reply["files"] = {key: result[key] for key in ("delta", "delivered", "not_delivered")}
+                elif mutating and before is not None and reply.get("status") != "ok":
+                    # A write or edit that errored or timed out may already have written a
+                    # file: validate and report it like a python job's files.
+                    from fileops.finish import finish_call
+
+                    reply["files"] = finish_call(self._run_state(), before).as_dict()
                 else:
                     reply.setdefault("files", self._reply_files())
             except Exception:
-                pass
+                try:
+                    reply.setdefault("files", self._reply_files())
+                except Exception:
+                    pass
             return reply
 
         from fileops.finish import finish_call
@@ -309,7 +325,7 @@ class Kernel:
         """
         from fileops.dispatch import dispatch as fileops_dispatch
 
-        return fileops_dispatch(payload.get("op"), payload.get("args") or {}, self._run_state())
+        return fileops_dispatch(payload.get("tool_name"), payload.get("tool_args") or {}, self._run_state())
 
     def _run_tool(self, payload):
         """Run one user-defined tool, in a fresh namespace, with `ctx` injected.

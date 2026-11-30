@@ -33,7 +33,7 @@ class Driver:
         return self.job(kind="python", code=code, **kw)
 
     def fileop(self, op, timeout=10.0, **args):
-        return self.job(kind="fileop", op=op, args=args, timeout=timeout)
+        return self.job(kind="fileop", tool_name=op, tool_args=args, timeout=timeout)
 
     def send_raw(self, body: bytes):
         """Send one frame with an arbitrary body and return the decoded reply."""

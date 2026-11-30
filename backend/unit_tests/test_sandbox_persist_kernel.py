@@ -160,3 +160,49 @@ def test_grep_catastrophic_regex_times_out_and_kernel_survives(tmp_path):
         assert time.monotonic() - started < 5
         assert reply["status"] == "timeout"
         assert k.python("print('alive')")["stdout"] == "alive\n"
+
+
+def test_fileop_job_request_payload_shape_reaches_dispatch(tmp_path):
+    """The host's own `JobRequest` wire shape (`tool_name`, `tool_args`) drives a fileop."""
+    from app.services.sandbox.protocol import JobRequest
+
+    with running_kernel(tmp_path, persist=True) as k:
+        k.python(_write(tmp_path, "a.txt", "hi"))
+        payload = JobRequest(kind="fileop", tool_name="read", tool_args={"path": "a.txt"}, timeout=10.0).to_payload()
+        reply = k.job(**payload)
+        assert reply["status"] == "ok"
+        assert "[fileops:" in reply["result"]["text"]
+        write = JobRequest(kind="fileop", tool_name="write", tool_args={"path": "b.md", "content": "x\n"}, timeout=10.0)
+        wrote = k.job(**write.to_payload())
+        assert wrote["result"]["ok"] is True
+        assert wrote["files"]["delta"]["added"] == ["b.md"]
+
+
+def test_failed_mutating_fileop_still_reports_files_written_before_the_failure(tmp_path):
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    from app.services.sandbox import kernel as kernel_module
+
+    spec = importlib.util.spec_from_file_location("kernel_for_8b", kernel_module.__file__)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    for name in ("data", "work", "output"):
+        (tmp_path / name).mkdir()
+    sys.path.insert(0, str(Path(kernel_module.__file__).parent))
+    try:
+        kernel = module.Kernel(
+            str(tmp_path / "data"), str(tmp_path / "work"), str(tmp_path / "output"),
+            str(tmp_path / "k.sock"), persist_output=True,
+        )
+
+        def fake_job(payload):
+            (tmp_path / "output" / "half.md").write_text("partial\n")
+            return {"status": "timeout", "stdout": "", "stderr": ""}
+
+        kernel._run_job = fake_job
+        reply = kernel.run({"kind": "fileop", "tool_name": "write", "tool_args": {}})
+    finally:
+        sys.path.pop(0)
+    assert reply["files"]["delta"]["added"] == ["half.md"]
