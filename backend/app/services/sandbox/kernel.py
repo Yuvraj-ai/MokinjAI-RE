@@ -119,12 +119,54 @@ class SandboxContext:
 class Kernel:
     """Serves jobs over a Unix socket, holding one namespace for the run."""
 
-    def __init__(self, data_dir, work_dir, output_dir, socket_path):
+    def __init__(
+        self,
+        data_dir,
+        work_dir,
+        output_dir,
+        socket_path,
+        *,
+        persist_output=False,
+        max_output_files=50,
+        max_output_bytes=209_715_200,
+    ):
         self.data_dir = data_dir
         self.work_dir = work_dir
         self.output_dir = output_dir
         self.socket_path = socket_path
+        self.persist_output = persist_output
+        self.max_output_files = max_output_files
+        self.max_output_bytes = max_output_bytes
         self.namespace = {"__name__": "__sandbox__"}
+        self._state = None
+
+    def _run_state(self):
+        """The run's file state, created on first use (persist mode only).
+
+        Imported lazily: the legacy mode must keep working with no `fileops` package
+        beside this file, and the package is standard library only.
+        """
+        if self._state is None:
+            from fileops.state import RunState
+
+            self._state = RunState(
+                self.data_dir,
+                self.output_dir,
+                self.work_dir,
+                persist_output=True,
+                max_files=self.max_output_files,
+                max_bytes=self.max_output_bytes,
+            )
+        return self._state
+
+    def _reply_files(self):
+        """The `files` report of a reply that ran no file-writing code."""
+        state = self._run_state()
+        return {
+            "delta": {"added": [], "changed": [], "removed": []},
+            "delivered": state.delivered_list(),
+            "not_delivered": [],
+        }
 
     # -- lifecycle ---------------------------------------------------------- #
 
@@ -149,6 +191,11 @@ class Kernel:
                             "error_message": str(exc),
                             "traceback": traceback.format_exc(),
                         }
+                        if self.persist_output:
+                            try:
+                                reply["files"] = self._reply_files()
+                            except Exception:
+                                pass
                     try:
                         connection.sendall(_frame(json.dumps(reply)))
                     except (BrokenPipeError, ConnectionResetError, OSError):
@@ -161,6 +208,41 @@ class Kernel:
     # -- one job ------------------------------------------------------------ #
 
     def run(self, payload):
+        """One job. In persist mode a python or tool job also reports its files.
+
+        `finish_call` runs after the job's own alarm is disarmed (by `_run_job`'s
+        `finally`), so the job's deadline cannot cut it short; its own validation
+        budget is the only timer armed then.
+        """
+        kind = payload.get("kind") if isinstance(payload, dict) else None
+        if not self.persist_output:
+            return self._run_job(payload)
+        if kind not in ("python", "tool"):
+            reply = self._run_job(payload)
+            try:
+                reply.setdefault("files", self._reply_files())
+            except Exception:
+                pass
+            return reply
+
+        from fileops.finish import finish_call
+
+        state = self._run_state()
+        try:
+            before = state.begin_call()
+        except Exception:
+            before = {}
+        reply = self._run_job(payload)
+        try:
+            files = finish_call(state, before).as_dict()
+        except Exception:
+            files = self._reply_files()
+        reply["files"] = files
+        if kind == "python" and reply.get("status") == "ok":
+            reply["result"] = files
+        return reply
+
+    def _run_job(self, payload):
         stdout, stderr = io.StringIO(), io.StringIO()
         timeout = float(payload.get("timeout") or 30.0)
 
@@ -265,10 +347,12 @@ class Kernel:
         """Empty the output and per-call input directories.
 
         Output is emptied per job so that the files the host collects after a call are
-        that call's files and not the run's. Inputs are emptied so that a call cannot
-        read the previous call's payload.
+        that call's files and not the run's; in persist mode it is kept for the whole
+        run and the manifest diff says what a call changed. Inputs are emptied so that
+        a call cannot read the previous call's payload.
         """
-        _empty_directory(self.output_dir)
+        if not self.persist_output:
+            _empty_directory(self.output_dir)
         _empty_directory(os.path.join(self.work_dir, "inputs"))
 
     def _write_inputs(self, inputs):
@@ -320,6 +404,9 @@ def main(argv=None):
     parser.add_argument("--data-dir", required=True)
     parser.add_argument("--work-dir", required=True)
     parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--persist-output", action="store_true")
+    parser.add_argument("--max-output-files", type=int, default=50)
+    parser.add_argument("--max-output-bytes", type=int, default=209_715_200)
     args = parser.parse_args(argv)
 
     Kernel(
@@ -327,6 +414,9 @@ def main(argv=None):
         work_dir=args.work_dir,
         output_dir=args.output_dir,
         socket_path=args.socket,
+        persist_output=args.persist_output,
+        max_output_files=args.max_output_files,
+        max_output_bytes=args.max_output_bytes,
     ).serve_forever()
 
 

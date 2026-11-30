@@ -67,6 +67,7 @@ class KernelResponse:
     error_type: str | None = None
     error_message: str | None = None
     traceback: str | None = None
+    files: dict[str, Any] | None = None           # persist mode: delta, delivered, not_delivered
 
     @classmethod
     def from_payload(cls, payload: dict[str, Any]) -> "KernelResponse":
@@ -78,6 +79,7 @@ class KernelResponse:
             error_type=payload.get("error_type"),
             error_message=payload.get("error_message"),
             traceback=payload.get("traceback"),
+            files=payload.get("files"),
         )
 
 

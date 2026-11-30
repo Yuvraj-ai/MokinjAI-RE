@@ -78,6 +78,14 @@ class TestJobRequest:
         }
 
 
+class TestKernelResponseFiles:
+    def test_kernel_response_reads_files_key(self):
+        files = {"delta": {"added": [], "changed": [], "removed": []}, "delivered": [], "not_delivered": []}
+
+        assert KernelResponse.from_payload({"status": "ok", "files": files}).files == files
+        assert KernelResponse.from_payload({"status": "ok"}).files is None
+
+
 class TestClassification:
     def test_a_clean_reply_has_no_error_even_with_output_on_stderr(self):
         response = KernelResponse(status="ok", stdout="42\n", stderr="a warning\n")
