@@ -60,6 +60,12 @@ _EXTENSION_MIME = {
 }
 
 
+_UNSUPPORTED_BRANDS = frozenset(
+    {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1", b"avif"}
+)
+_BMP_DIB_SIZES = frozenset({12, 40, 52, 56, 108, 124})
+
+
 class FileTypeError(BadRequestException):
     """The content is not the declared type, or the type is not allowed."""
 
@@ -106,6 +112,22 @@ def sniff_family(
     if mime not in allow_list:
         raise FileTypeError("type_not_allowed")
     return mime
+
+
+def is_unsupported_image(data: bytes) -> bool:
+    """True for HEIC/HEIF/AVIF, BMP or TIFF content (images the allow-list refuses).
+
+    Looked at only after `sniff_family` rejected the bytes, so the route can answer
+    `image_type_not_supported` for them and keep `type_mismatch` for other content.
+    """
+    if len(data) >= 12 and data[4:8] == b"ftyp" and data[8:12] in _UNSUPPORTED_BRANDS:
+        return True
+    if len(data) >= 18 and data[:2] == b"BM":
+        if int.from_bytes(data[14:18], "little") in _BMP_DIB_SIZES:
+            return True
+    if data[:4] in (b"II*\x00", b"MM\x00*"):
+        return True
+    return False
 
 
 def strict_validate(data: bytes, mime_type: str) -> None:
