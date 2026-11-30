@@ -45,6 +45,7 @@ backend/
     storage/       base, filesystem, s3, lifecycle (B2 backstop rules CLI)
     chat_files (chat uploads + generated files: store, link, expire)   file_sniff (content type sniffing)   file_previews (table preview)
     file_sweeper (expiry marking, purge of storage_purges rows; background loop in lifespan)   limited_worker (resource-limited subprocess launcher)
+    image_worker (Pillow decode, orient, strip, resize; runs through limited_worker)   image_processing (host wrapper, concurrency cap)   media_history (image blocks, history rebuild, oldest-first replacement)
     workers/table_preview (CSV/XLSX preview worker)
     sandbox/fileops/ (kernel-side file tools, copied into the image: path resolver over /app/output then /app/data, read ledger,
                    readers, list/find/grep/inspect, write/edit, output manifest, validation, caps and quarantine; stdlib-only validators)
@@ -69,7 +70,7 @@ frontend/src/
   lib/               activityFilters (URL-held filter state), chartColors, format, agentAccess, outputFormat,
                      repairLink (Activity Logs link to a repaired reply's session), googlePicker, constants, utils,
                      filePreview (preview and library type lists mirrored from the server, pinned by test_preview_type_parity.py)
-  components/playground/  ThreadPane (live stream, queued line, auto-repair eligibility, file chips and thumbnails), ActivityCard (tool cards with attempts,
+  components/playground/  ThreadPane (live stream, queued line, auto-repair eligibility, file chips and thumbnails, message-box attachments with paste and drop), ComposerAttachments (strip of pending files; hook `hooks/useComposerAttachments`, rules in `lib/chatUploads`), ActivityCard (tool cards with attempts,
                      unavailable card, files-not-delivered card), AttachmentChips, FilePreviewDialog and preview/ (image, PDF, text, table viewers), AgentResponseRenderer (Markdown | lazy OpenUI, Raw/Rendered), MarkdownRenderer,
                      OutputFormatSelector, RenderBoundary, openui/ (library, inspect: lead-in, malformed lines, orphans,
                      merge and prepareOpenUI; useOpenUIRepair hook; renderer; prompt drift test)
