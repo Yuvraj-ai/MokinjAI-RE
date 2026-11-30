@@ -161,6 +161,34 @@ def _cap(value: Any, limit: int = ACTIVITY_VALUE_CAP) -> Any:
         return truncated
 
 
+def _redact_image_blocks(blocks: list[Any]) -> list[Any]:
+    """Replace image content blocks by a marker: activity is stored and replayed, and
+    base64 pixels would bloat the row."""
+    redacted: list[Any] = []
+    for block in blocks:
+        if isinstance(block, dict) and block.get("type") in ("image", "image_url"):
+            mime = block.get("mime_type")
+            if mime is None:
+                url = block.get("image_url")
+                url = url.get("url") if isinstance(url, dict) else url
+                if isinstance(url, str) and url.startswith("data:") and ";" in url:
+                    mime = url[5 : url.index(";")]
+            redacted.append({"type": "image", "omitted": True, "mime_type": mime})
+        else:
+            redacted.append(block)
+    return redacted
+
+
+def _activity_result(output: Any) -> Any:
+    """A tool result as stored in activity: list content loses its image blocks first."""
+    content = output.content if hasattr(output, "content") else output
+    if isinstance(content, list) and any(
+        isinstance(block, dict) and block.get("type") in ("image", "image_url") for block in content
+    ):
+        return _cap(_redact_image_blocks(content))
+    return _cap(output)
+
+
 _PROVIDER_TARGET = {
     "openai": "openai",
     "anthropic": "anthropic",
@@ -1255,7 +1283,7 @@ async def stream_turn(
                         "id": str(event.get("run_id") or name),
                         "name": name,
                         "kind": _tool_kind(name),
-                        "result": _cap(event["data"].get("output")),
+                        "result": _activity_result(event["data"].get("output")),
                     },
                 )
                 await _flush_activity(assistant_message_id, activity)

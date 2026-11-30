@@ -1,4 +1,6 @@
-"""`stream_turn` file-features plumbing (file-tools plan Tasks 16a and 16b)."""
+"""`stream_turn` file-features plumbing (file-tools plan Tasks 16a to 16d)."""
+
+import json
 
 import pytest
 
@@ -481,3 +483,87 @@ async def test_output_off_never_collects(
     events = [e async for e in _stream(test_workspace, chat_session, execution)]
     assert _Outputs.collected == 0
     assert _file_events(events) == []
+
+
+# -- Task 16c: activity redaction of image blocks ---------------------------- #
+
+from langchain_core.messages import ToolMessage  # noqa: E402
+
+
+class _ToolGraph:
+    def __init__(self, output):
+        self.output = output
+
+    async def astream_events(self, payload, version):
+        base = {"name": "read_file", "run_id": "r1", "parent_ids": [], "metadata": {}}
+        yield {**base, "event": "on_tool_start", "data": {"input": {"path": "a.png"}}}
+        yield {**base, "event": "on_tool_end", "data": {"output": self.output}}
+        yield {
+            "event": "on_chain_end",
+            "name": "LangGraph",
+            "parent_ids": [],
+            "metadata": {},
+            "data": {"output": {"messages": [AIMessage(content="ok")]}},
+        }
+
+
+async def _tool_end_results(db_session, session_factory, workspace, user, monkeypatch, output):
+    _, chat_session, execution, _ = await _setup_run(
+        db_session,
+        session_factory,
+        workspace,
+        monkeypatch,
+        user,
+        outputs=RunOutputs([], []),
+        graph=_ToolGraph(output),
+    )
+    events = [e async for e in _stream(workspace, chat_session, execution)]
+    streamed = next(
+        e["data"] for e in events if e["event"] == "activity" and e["data"]["type"] == "tool_end"
+    )
+    (message,) = await _assistant(db_session, chat_session.id)
+    stored = next(a for a in message.activity if a["type"] == "tool_end")
+    return streamed["result"], stored["result"]
+
+
+@pytest.mark.asyncio
+async def test_image_blocks_are_not_stored_in_activity(
+    db_session, session_factory, test_workspace, test_user, monkeypatch, encryption_key
+):
+    big = "A" * 100_000
+    output = ToolMessage(
+        content=[
+            {"type": "text", "text": "image a.png 10x20"},
+            {"type": "image", "base64": big, "mime_type": "image/jpeg"},
+        ],
+        tool_call_id="c1",
+        name="read_file",
+    )
+    streamed, stored = await _tool_end_results(
+        db_session, session_factory, test_workspace, test_user, monkeypatch, output
+    )
+    for result in (streamed, stored):
+        assert big not in json.dumps(result)
+        assert {"type": "image", "omitted": True, "mime_type": "image/jpeg"} in result
+        assert {"type": "text", "text": "image a.png 10x20"} in result
+
+
+@pytest.mark.asyncio
+async def test_text_tool_output_is_unchanged_in_activity(
+    db_session, session_factory, test_workspace, test_user, monkeypatch, encryption_key
+):
+    output = ToolMessage(content="plain text result", tool_call_id="c1", name="read_file")
+    streamed, stored = await _tool_end_results(
+        db_session, session_factory, test_workspace, test_user, monkeypatch, output
+    )
+    assert streamed == stored == agent_runtime._cap(output)
+
+
+def test_activity_result_handles_plain_values_and_url_blocks():
+    assert agent_runtime._activity_result("text") == "text"
+    assert agent_runtime._activity_result({"a": 1}) == {"a": 1}
+    blocks = [{"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]
+    assert agent_runtime._activity_result(blocks) == [
+        {"type": "image", "omitted": True, "mime_type": "image/png"}
+    ]
+
