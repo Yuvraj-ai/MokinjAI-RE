@@ -63,6 +63,15 @@ class Settings(BaseSettings):
     SANDBOX_TIMEOUT_SECONDS: float = 30.0
     SANDBOX_KERNEL_GRACE_SECONDS: float = 10.0
     SANDBOX_MAX_RUN_SECONDS: int = 1800
+    # Hardening limits (ADR-010). The fsize ceiling equals the upload ceiling; the output
+    # caps are the host-side guard on what a run may hand back.
+    SANDBOX_PIDS_LIMIT: int = 256
+    SANDBOX_ULIMIT_NOFILE: int = 1024
+    SANDBOX_ULIMIT_NPROC: int = 4096
+    SANDBOX_ULIMIT_FSIZE_BYTES: int = 95 * 1024 * 1024
+    SANDBOX_SHM_MB: int = 64
+    SANDBOX_OUTPUT_MAX_FILES: int = 50
+    SANDBOX_OUTPUT_MAX_TOTAL_BYTES: int = 200 * 1024 * 1024
 
     # Cloud file import (OneDrive). The secret never leaves the server; the redirect
     # URI must match the Entra registration exactly, including the API host.

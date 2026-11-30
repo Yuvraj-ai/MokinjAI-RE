@@ -41,6 +41,17 @@ TIERS = (
     (MAX_FILE_BYTES, "2g", "1.0", 512),
 )
 
+# The spec fields that must be positive integers (all but `office_tmpfs_mb`).
+HARDENING_LIMITS = (
+    "pids_limit",
+    "ulimit_nofile",
+    "ulimit_nproc",
+    "ulimit_fsize_bytes",
+    "shm_mb",
+    "output_max_files",
+    "output_max_total_bytes",
+)
+
 
 @dataclass(frozen=True)
 class ContainerSpec:
@@ -69,6 +80,29 @@ class ContainerSpec:
     memory_swap: str = ""
     socket_name: str = "kernel.sock"
     labels: dict[str, str] = field(default_factory=dict)
+    # Hardening limits. Defaults equal the settings defaults so every existing
+    # construction keeps working; `office_tmpfs_mb` 0 means no /app/office mount.
+    pids_limit: int = 256
+    ulimit_nofile: int = 1024
+    ulimit_nproc: int = 4096
+    ulimit_fsize_bytes: int = 99_614_720
+    shm_mb: int = 64
+    output_max_files: int = 50
+    output_max_total_bytes: int = 209_715_200
+    office_tmpfs_mb: int = 0
+
+    def __post_init__(self) -> None:
+        for name in HARDENING_LIMITS:
+            if getattr(self, name) < 1:
+                raise ValueError(f"{name} must be at least 1")
+        if self.office_tmpfs_mb < 0:
+            raise ValueError("office_tmpfs_mb must not be negative")
+
+    @property
+    def output_caps(self):
+        from app.services.sandbox.output_caps import OutputCaps
+
+        return OutputCaps(self.output_max_files, self.output_max_total_bytes)
 
     @property
     def host_ipc_dir(self) -> str:
@@ -116,6 +150,13 @@ class SandboxConfig:
     daemon_token: str = ""
     daemon_secret: str = ""
     daemon_timeout_grace: float = 30.0
+    pids_limit: int = 256
+    ulimit_nofile: int = 1024
+    ulimit_nproc: int = 4096
+    ulimit_fsize_bytes: int = 99_614_720
+    shm_mb: int = 64
+    output_max_files: int = 50
+    output_max_total_bytes: int = 209_715_200
 
     @classmethod
     def from_settings(cls, settings=None) -> "SandboxConfig":
@@ -135,6 +176,13 @@ class SandboxConfig:
             daemon_token=settings.SANDBOX_DAEMON_TOKEN,
             daemon_secret=settings.SANDBOX_DAEMON_SECRET,
             daemon_timeout_grace=settings.SANDBOX_DAEMON_TIMEOUT_GRACE_SECONDS,
+            pids_limit=settings.SANDBOX_PIDS_LIMIT,
+            ulimit_nofile=settings.SANDBOX_ULIMIT_NOFILE,
+            ulimit_nproc=settings.SANDBOX_ULIMIT_NPROC,
+            ulimit_fsize_bytes=settings.SANDBOX_ULIMIT_FSIZE_BYTES,
+            shm_mb=settings.SANDBOX_SHM_MB,
+            output_max_files=settings.SANDBOX_OUTPUT_MAX_FILES,
+            output_max_total_bytes=settings.SANDBOX_OUTPUT_MAX_TOTAL_BYTES,
         )
 
     def container_spec(self, *, run_id: str, host_root: str) -> ContainerSpec:
@@ -152,6 +200,13 @@ class SandboxConfig:
             work_tmpfs_mb=self.work_tmpfs_mb,
             max_run_seconds=self.max_run_seconds,
             labels={"mokinjay.run": run_id},
+            pids_limit=self.pids_limit,
+            ulimit_nofile=self.ulimit_nofile,
+            ulimit_nproc=self.ulimit_nproc,
+            ulimit_fsize_bytes=self.ulimit_fsize_bytes,
+            shm_mb=self.shm_mb,
+            output_max_files=self.output_max_files,
+            output_max_total_bytes=self.output_max_total_bytes,
         )
 
     @property
