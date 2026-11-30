@@ -290,3 +290,56 @@ async def test_a_failed_start_releases_the_admission_slot(client, monkeypatch):
 
     assert failed.status_code == 502
     assert recovered.status_code == 201
+
+
+HARDENING_DEFAULTS = {
+    "pids_limit": 256,
+    "ulimit_nofile": 1024,
+    "ulimit_nproc": 4096,
+    "ulimit_fsize_bytes": 99_614_720,
+    "shm_mb": 64,
+    "output_max_files": 50,
+    "output_max_total_bytes": 209_715_200,
+    "office_tmpfs_mb": 0,
+}
+
+
+def test_container_spec_defaults_when_keys_are_absent(tmp_path):
+    spec = store_module._container_spec("run-1", tmp_path, {})
+    for name, value in HARDENING_DEFAULTS.items():
+        assert getattr(spec, name) == value, name
+
+
+def test_container_spec_ignores_unknown_keys(tmp_path):
+    spec = store_module._container_spec("run-1", tmp_path, {"future_key": 1, "pids_limit": 9})
+    assert spec.pids_limit == 9
+
+
+@pytest.mark.parametrize("value", [True, 1.5, "7", None])
+def test_non_integer_values_are_refused(tmp_path, value):
+    with pytest.raises(store_module.InvalidSession):
+        store_module._container_spec("run-1", tmp_path, {"pids_limit": value})
+
+
+def test_a_non_positive_value_is_invalid_session(tmp_path):
+    with pytest.raises(store_module.InvalidSession):
+        store_module._container_spec("run-1", tmp_path, {"shm_mb": 0})
+
+
+@pytest.mark.asyncio
+async def test_a_zero_limit_is_a_bad_request(client, daemon):
+    response = await post_session(client, spec=spec_json(pids_limit=0))
+
+    assert response.status_code == 400
+    assert FakeBackend.instances == []
+
+
+@pytest.mark.asyncio
+async def test_new_fields_reach_the_backend_spec(client, daemon):
+    response = await post_session(
+        client, spec=spec_json(pids_limit=9, office_tmpfs_mb=5, output_max_files=3)
+    )
+
+    assert response.status_code == 201
+    spec = FakeBackend.instances[0].spec
+    assert (spec.pids_limit, spec.office_tmpfs_mb, spec.output_max_files) == (9, 5, 3)

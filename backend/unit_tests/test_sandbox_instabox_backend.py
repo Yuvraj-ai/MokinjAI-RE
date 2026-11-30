@@ -272,3 +272,22 @@ def test_a_failed_part_deletes_the_remote_session(tmp_path, monkeypatch):
         backend(tmp_path, handler).start()
 
     assert ("DELETE", "/sessions/mokinjay-sandbox-run1") in calls
+
+
+def test_spec_fields_carry_the_hardening_fields(tmp_path):
+    from dataclasses import replace
+
+    from app.services.sandbox.instabox_backend import _spec_fields
+
+    spec = replace(
+        make_spec(tmp_path),
+        pids_limit=7, ulimit_nofile=8, ulimit_nproc=9, ulimit_fsize_bytes=10,
+        shm_mb=11, output_max_files=12, output_max_total_bytes=13, office_tmpfs_mb=5,
+    )
+    fields = _spec_fields(spec)
+    for name, value in {
+        "pids_limit": 7, "ulimit_nofile": 8, "ulimit_nproc": 9, "ulimit_fsize_bytes": 10,
+        "shm_mb": 11, "output_max_files": 12, "output_max_total_bytes": 13,
+        "office_tmpfs_mb": 5,
+    }.items():
+        assert fields[name] == value

@@ -92,21 +92,50 @@ def _extract_tar(archive: tarfile.TarFile, destination: Path, limit: int) -> Non
         target.write_bytes(source.read())
 
 
+# Integer spec keys and their defaults. An absent key takes the default (an older backend
+# talking to a newer daemon); unknown keys are ignored (a newer backend, an older daemon).
+_INT_SPEC_DEFAULTS = {
+    "pids_limit": 256,
+    "ulimit_nofile": 1024,
+    "ulimit_nproc": 4096,
+    "ulimit_fsize_bytes": 99_614_720,
+    "shm_mb": 64,
+    "output_max_files": 50,
+    "output_max_total_bytes": 209_715_200,
+    "office_tmpfs_mb": 0,
+}
+
+
+def _int_spec_values(fields: dict) -> dict[str, int]:
+    values = {}
+    for key, default in _INT_SPEC_DEFAULTS.items():
+        value = fields.get(key, default)
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise InvalidSession(f"{key} must be an integer")
+        values[key] = value
+    return values
+
+
 def _container_spec(session_id: str, root: Path, fields: dict) -> ContainerSpec:
     """Build the spec here: host paths never arrive over the network."""
-    return ContainerSpec(
-        name=session_id,
-        image=str(fields.get("image") or "mokinjay-sandbox:1"),
-        memory=str(fields.get("memory") or "256m"),
-        cpus=str(fields.get("cpus") or "0.5"),
-        user=str(fields.get("user") or "1000:1000"),
-        network=str(fields.get("network") or "none"),
-        read_only=bool(fields.get("read_only", True)),
-        host_root=str(root),
-        output_tmpfs_mb=int(fields.get("output_tmpfs_mb") or 64),
-        work_tmpfs_mb=int(fields.get("work_tmpfs_mb") or 64),
-        max_run_seconds=int(fields.get("max_run_seconds") or 1800),
-    )
+    limits = _int_spec_values(fields)
+    try:
+        return ContainerSpec(
+            name=session_id,
+            image=str(fields.get("image") or "mokinjay-sandbox:1"),
+            memory=str(fields.get("memory") or "256m"),
+            cpus=str(fields.get("cpus") or "0.5"),
+            user=str(fields.get("user") or "1000:1000"),
+            network=str(fields.get("network") or "none"),
+            read_only=bool(fields.get("read_only", True)),
+            host_root=str(root),
+            output_tmpfs_mb=int(fields.get("output_tmpfs_mb") or 64),
+            work_tmpfs_mb=int(fields.get("work_tmpfs_mb") or 64),
+            max_run_seconds=int(fields.get("max_run_seconds") or 1800),
+            **limits,
+        )
+    except ValueError as exc:
+        raise InvalidSession(str(exc)) from exc
 
 
 def _container_ownership(user: str) -> tuple[int, int] | None:

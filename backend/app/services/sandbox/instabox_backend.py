@@ -62,6 +62,14 @@ def _spec_fields(spec: ContainerSpec) -> dict:
         "output_tmpfs_mb": spec.output_tmpfs_mb,
         "work_tmpfs_mb": spec.work_tmpfs_mb,
         "max_run_seconds": spec.max_run_seconds,
+        "pids_limit": spec.pids_limit,
+        "ulimit_nofile": spec.ulimit_nofile,
+        "ulimit_nproc": spec.ulimit_nproc,
+        "ulimit_fsize_bytes": spec.ulimit_fsize_bytes,
+        "shm_mb": spec.shm_mb,
+        "output_max_files": spec.output_max_files,
+        "output_max_total_bytes": spec.output_max_total_bytes,
+        "office_tmpfs_mb": spec.office_tmpfs_mb,
     }
 
 
