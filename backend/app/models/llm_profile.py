@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy import DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint, func
+from sqlalchemy import DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -36,8 +36,14 @@ class LlmProfile(Base):
     output_price_per_million: Mapped[float] = mapped_column(nullable=False)
     cache_price_per_million: Mapped[float] = mapped_column(nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False)
-    # {"limits"?: source, "prices"?: source, "default_window"?: true}; a missing key means the user owns that group.
+    # {"limits"?: source, "prices"?: source, "inputs"?: source, "default_window"?: true,
+    # "inputs_unconfirmed"?: true}; a missing source key means the user owns that group.
     metadata_sources: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # What the model accepts: ["text"] or ["text", "image"]. Text is always present. The Python
+    # default keeps a flushed object usable (an async session cannot lazy-load a server default).
+    input_modalities: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=lambda: ["text"], server_default=text("""'["text"]'::jsonb""")
+    )
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
