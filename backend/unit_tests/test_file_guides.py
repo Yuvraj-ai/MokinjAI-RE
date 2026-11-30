@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from app.services import file_guides
@@ -178,3 +180,63 @@ def test_pptx_base_only_paragraph():
 
 def test_pdf_pack_has_no_office_sections():
     assert pack_text("pdf", True) == pack_text("pdf", False)
+
+
+# -- cross-pack guards --
+
+HEADINGS = {
+    "xlsx": "# xlsx workbooks",
+    "docx": "# docx documents",
+    "pptx": "# pptx presentations",
+    "pdf": "# pdf files",
+}
+OFFICE_TOOLS = ("office_recalculate", "office_render", "office_convert")
+REQUIREMENTS = Path(__file__).resolve().parents[2] / "docker" / "sandbox-requirements.txt"
+
+
+@pytest.mark.parametrize("name", FORMATS)
+def test_every_format_returns_pack_then_common(name):
+    guide = file_guides.get_guide(name)
+    assert guide.startswith(HEADINGS[name])
+    assert guide.endswith(pack_text("common", False).rstrip().splitlines()[-1] + "\n")
+
+
+@pytest.mark.parametrize("name", [*FORMATS, "common"])
+def test_no_office_tool_names_without_the_office_flag(name):
+    text = pack_text(name, False)
+    assert not [tool for tool in OFFICE_TOOLS if tool in text]
+
+
+@pytest.mark.parametrize("office", [False, True])
+@pytest.mark.parametrize("name", FORMATS)
+def test_rendered_guides_have_no_braces_and_fit_the_budget(name, office):
+    guide = file_guides.get_guide(name, office=office)
+    print(name, office, len(guide))
+    assert "{{" not in guide
+    assert len(guide) <= 9000
+
+
+def test_packs_name_only_pinned_libraries():
+    pins = REQUIREMENTS.read_text(encoding="utf-8").lower().splitlines()
+    names = ["openpyxl", "xlsxwriter", "pandas", "pypdfium2", "pdfplumber", "pypdf", "reportlab",
+             "python-docx", "python-pptx"]
+    for name in [*FORMATS, "common"]:
+        text = pack_text(name, True).lower()
+        for lib in names:
+            if lib in text:
+                assert any(line.startswith(f"{lib}==") for line in pins), f"{name} names unpinned {lib}"
+        for banned in ("fpdf", "pymupdf", "fitz", "docxtpl", "xlrd", "pyxlsb", "win32com", "comtypes"):
+            assert banned not in text, f"{name} names {banned}"
+
+
+def test_reportlab_minimum_not_above_the_pin():
+    line = next(
+        l for l in REQUIREMENTS.read_text(encoding="utf-8").splitlines() if l.startswith("reportlab==")
+    )
+    version = tuple(int(part) for part in line.split("==")[1].split(".")[:3])
+    assert version >= (5, 1, 0)
+
+
+@pytest.mark.parametrize("name", [*FORMATS, "common"])
+def test_pack_headings_start_with_a_heading(name):
+    assert pack_text(name, False).startswith("# ")
