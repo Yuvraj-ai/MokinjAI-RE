@@ -9,7 +9,7 @@ import re
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Response, UploadFile
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +20,7 @@ from app.middleware.auth import get_current_user
 from app.middleware.rbac import require_workspace_role
 from app.models.agent import AgentDocument
 from app.models.knowledge import DOCUMENT_STATUS_STORED, Document, FileFolder
+from app.models.storage_purge import StoragePurge
 from app.models.user import User
 from app.models.workspace import WorkspaceMember
 from app.schemas.file import (
@@ -41,6 +42,7 @@ from app.services.storage import (
     get_storage,
 )
 from app.services.file_sniff import sniff_family
+from app.services.file_sweeper import purge_in_background
 from app.services.uploads import ALLOWED_UPLOAD_MIME_TYPES, normalise_content_type
 from app.utils.errors import (
     AppException,
@@ -425,6 +427,7 @@ async def move_documents(
 async def delete_document(
     workspace_id: str,
     document_id: str,
+    background: BackgroundTasks,
     _member: WorkspaceMember = Depends(require_workspace_role("editor")),
     db: AsyncSession = Depends(get_db),
 ):
@@ -440,14 +443,15 @@ async def delete_document(
         raise ConflictException(f"This file is attached to {attached} agent(s); detach it first.")
 
     key = row.file_url
+    if key:
+        # Same transaction as the row delete: the purge is never lost, and the sweeper
+        # retries it until every version is gone.
+        db.add(StoragePurge(storage_key=key))
     await db.delete(row)
     await db.commit()
 
     if key:
-        try:
-            await get_storage().delete_file(key)
-        except StorageError:
-            logger.exception(f"Orphaned object left behind at {key!r}")
+        background.add_task(purge_in_background, get_storage())
     return {"success": True}
 
 
