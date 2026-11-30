@@ -20,6 +20,7 @@ import time
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
+from collections.abc import Sequence
 from typing import Any, AsyncIterator
 
 from langchain.agents import create_agent
@@ -59,7 +60,13 @@ from app.services.agent_tools import (
     subagent_tool,
     user_tool,
 )
-from app.services.chat_files import GeneratedFileInput, delivered_payload, persist_generated_files
+from app.services.chat_files import (
+    GeneratedFileInput,
+    delivered_payload,
+    link_attachments,
+    persist_generated_files,
+    prepare_attachments,
+)
 from app.services.file_switches import FileSwitches, resolve_file_switches
 from app.services.model_inputs import accepts_image, tool_images_enabled
 from app.services.connector_runtime import load_connector_tools
@@ -82,6 +89,7 @@ from app.services.storage import ObjectNotFoundError, StorageError, get_storage
 from app.services.tool_schema import extract_schema, extraction_error
 from app.services.web_search import build_web_search_tool, native_web_search_spec
 from app.tools.registry import list_builtin_tools
+from app.utils.errors import AppException
 
 
 class AgentRuntimeError(Exception):
@@ -978,6 +986,7 @@ async def stream_turn(
     emit_content_reset: bool = False,
     session_created_by_turn: bool = False,
     file_features: bool = False,
+    attachment_ids: Sequence[str] = (),
 ) -> AsyncIterator[dict[str, Any]]:
     """Run one playground turn (spec §6-7): persist both messages, stream the
     v2 protocol, and keep the assistant row's activity log identical to what
@@ -1011,6 +1020,8 @@ async def stream_turn(
     ttft_ms: int | None = None
     user_message_id: str | None = None
     assistant_message_id: str | None = None
+    # Uploads this turn names, in upload order (only with file features on).
+    attached_rows: list[Any] = []
 
     def _remember(event: dict[str, Any]) -> None:
         if len(activity) < ACTIVITY_EVENT_CAP:
@@ -1087,6 +1098,23 @@ async def stream_turn(
                 .all()
             )
 
+            if file_features and attachment_ids:
+                # Checked again against the agent and model as they are now, before any row
+                # is stored: a switch or model changed after the router answered stores
+                # nothing, so the client's retry is not blocked by a half-stored turn.
+                attached_rows = await prepare_attachments(
+                    db,
+                    workspace_id=workspace_id,
+                    session_id=session_id,
+                    agent=agent,
+                    profile=(
+                        await db.get(LlmProfile, agent.llm_profile_id)
+                        if agent.llm_profile_id
+                        else None
+                    ),
+                    ids=attachment_ids,
+                )
+
             # Both rows exist before any failure can happen: the message event
             # carries real ids, and an error turn deletes the empty assistant
             # row rather than leaving a phantom bubble.
@@ -1099,6 +1127,17 @@ async def stream_turn(
                 output_format=output_format,
             )
             db.add_all([user_row, assistant_row])
+            if attached_rows:
+                # Same transaction as the user message: a failure before the commit leaves
+                # every upload unsent, so the same ids can be sent again.
+                await db.flush()
+                await link_attachments(
+                    db,
+                    workspace_id=workspace_id,
+                    session_id=session_id,
+                    message_id=user_row.id,
+                    ids=[row.id for row in attached_rows],
+                )
             if chat_session.title == "New session":
                 first_line = content.split("\n", 1)[0].strip()
                 chat_session.title = first_line[:60] or "New session"
@@ -1464,9 +1503,19 @@ async def stream_turn(
         }
 
     except Exception as exc:
-        logger.exception(f"Playground turn {execution_id} failed")
+        # A 400 raised inside the generator (the attachment checks) is a user mistake, not
+        # a bug: report its bare code, as the router would have. `/v1` never opts in.
+        coded = exc if (file_features and isinstance(exc, AppException)) else None
+        if coded is not None:
+            logger.warning(f"Playground turn {execution_id} refused: {coded.detail}")
+        else:
+            logger.exception(f"Playground turn {execution_id} failed")
         _release_pending()
-        detail = str(exc).strip().replace("\n", " ") or exc.__class__.__name__
+        detail = (
+            str(coded.detail)
+            if coded is not None
+            else str(exc).strip().replace("\n", " ") or exc.__class__.__name__
+        )
         await _mark_execution(
             execution_id,
             "failed",
@@ -1475,7 +1524,9 @@ async def stream_turn(
             model=model_snapshot,
             ttft_ms=ttft_ms,
         )
-        if assistant_message_id is not None and not content_parts and not reasoning_parts and not activity:
+        if assistant_message_id is None:
+            pass
+        elif not content_parts and not reasoning_parts and not activity:
             await _delete_assistant_message(assistant_message_id)
         else:
             file_events = await _deliver_once()
@@ -1491,7 +1542,10 @@ async def stream_turn(
             )
             for file_event in file_events:
                 yield {"event": "activity", "data": file_event}
-        yield {"event": "error", "data": {"detail": detail}}
+        error_data = {"detail": detail}
+        if coded is not None:
+            error_data["code"] = detail
+        yield {"event": "error", "data": error_data}
 
     finally:
         try:

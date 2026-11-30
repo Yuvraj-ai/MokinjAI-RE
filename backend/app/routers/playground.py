@@ -174,6 +174,7 @@ async def chat_in_session(
                 output_format=request.output_format,
                 emit_content_reset=True,
                 file_features=True,
+                attachment_ids=attachment_ids,
             )
         ),
         media_type="text/event-stream",
