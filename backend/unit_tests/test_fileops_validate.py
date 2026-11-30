@@ -125,6 +125,39 @@ def test_missing_library_makes_ooxml_output_invalid_format(tmp_path, monkeypatch
     assert validate.last_note == validate.NOTE_BACKEND
 
 
+def test_zip_output_is_mapped_not_read_into_memory(tmp_path, monkeypatch):
+    """A ~90 MiB DOCX must not be copied into the kernel's memory (spec R11 memory bound)."""
+    seen = []
+    real_family = validate.kinds._office_family
+
+    def spy(data):
+        seen.append(type(data))
+        return real_family(data)
+
+    monkeypatch.setattr(validate.kinds, "_office_family", spy)
+    macro = zip_bytes(
+        {"[Content_Types].xml": b"<Types/>", "xl/workbook.xml": b"<w/>", "xl/vbaProject.bin": b"vba"}
+    )
+    assert check(tmp_path, "a.xlsx", macro) == "macro_file"
+    assert seen and bytes not in seen
+
+
+def test_zip_file_wraps_a_memory_map_as_a_seekable_file(tmp_path):
+    """Python 3.12's mmap has no `seekable`, which `zipfile` needs to open a member."""
+    import mmap
+
+    from app.services.sandbox.fileops.validators import zip_file
+
+    path = tmp_path / "a.zip"
+    path.write_bytes(zip_bytes({"[Content_Types].xml": b"<Types/>"}))
+    with open(path, "rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
+        wrapped = zip_file(mapped)
+        assert wrapped is not mapped
+        assert wrapped.seekable()
+        with zipfile.ZipFile(wrapped) as archive, archive.open("[Content_Types].xml") as member:
+            assert member.read() == b"<Types/>"
+
+
 def test_validation_reads_only_a_header_for_the_encryption_check(tmp_path, monkeypatch):
     sizes = []
     real_check = validate.is_encrypted

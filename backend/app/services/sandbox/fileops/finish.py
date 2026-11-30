@@ -19,7 +19,6 @@ from dataclasses import dataclass
 from . import kinds, validate
 from .limits import VALIDATION_BUDGET_S
 from .manifest import Delta, FileInfo, diff, take_manifest
-from .readers import _sniff
 from .reasons import render_status
 
 _SLOW = "validation took too long"
@@ -82,7 +81,7 @@ def _validate(real: str, name: str, deadline: float) -> tuple[str | None, str | 
 
 def _mime(real: str, name: str) -> str:
     try:
-        return kinds.mime_for(kinds.content_family(_sniff(real)), name)
+        return kinds.mime_for(kinds.file_family(real), name)
     except Exception:  # noqa: BLE001
         return "application/octet-stream"
 

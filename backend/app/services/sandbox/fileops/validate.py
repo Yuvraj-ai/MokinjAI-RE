@@ -9,6 +9,7 @@ closed with `invalid_format`.
 from __future__ import annotations
 
 import codecs
+import mmap
 import os
 import stat
 
@@ -164,10 +165,22 @@ def _check(real_path: str, name: str) -> str | None:
         return "invalid_format"
     with open(real_path, "rb") as handle:
         head = handle.read(_HEADER_BYTES)
-        data = head + handle.read() if head.startswith(b"PK\x03\x04") else head
+        if not head.startswith(b"PK\x03\x04"):
+            return _check_content(real_path, name, head, head)
+        # A zip is mapped, not read: a ~90 MiB archive must not be copied into memory.
+        with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
+            return _check_content(real_path, name, head, mapped)
+
+
+def _check_content(real_path: str, name: str, head: bytes, data) -> str | None:
+    global last_note
     if is_encrypted(head):
         return "encrypted"
-    kind = kinds.kind_of(data, name)
+    if data is head:
+        kind = kinds.kind_of(data, name)
+    else:
+        family = kinds._office_family(data)
+        kind = "zip" if family == "binary" else family
     if kind in _ZIP_KINDS:
         try:
             zip_precheck(data)

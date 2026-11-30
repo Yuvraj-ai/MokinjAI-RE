@@ -3,10 +3,10 @@
 Standard library only; relative imports only.
 """
 
-import io
+import mmap
 import zipfile
 
-from .validators import MAX_ZIP_ENTRIES, zip_entry_count
+from .validators import MAX_ZIP_ENTRIES, zip_entry_count, zip_file
 
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -41,6 +41,9 @@ _EXTENSION_MIME = {
     ".json": "application/json",
 }
 
+# Bytes read to sniff a file that is not a zip (same as the readers).
+_SNIFF_HEAD = 64 * 1024
+
 _OLE_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
 
@@ -49,7 +52,7 @@ def _office_family(data: bytes) -> str:
     if count is None or count > MAX_ZIP_ENTRIES:
         return "binary"
     try:
-        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        with zipfile.ZipFile(zip_file(data)) as zf:
             names = set(zf.namelist())
     except (zipfile.BadZipFile, RuntimeError, ValueError, OSError, NotImplementedError):
         return "binary"
@@ -90,6 +93,17 @@ def kind_of(data: bytes, name: str = "") -> str:
     if data.startswith(_OLE_SIGNATURE):
         return "ole"
     return "binary"
+
+
+def file_family(path: str) -> str:
+    """`content_family` of a file on disk. A zip is memory-mapped, never read whole,
+    so sniffing a large DOCX does not copy it into the kernel's memory."""
+    with open(path, "rb") as handle:
+        head = handle.read(_SNIFF_HEAD)
+        if not head.startswith(b"PK\x03\x04"):
+            return content_family(head)
+        with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
+            return _office_family(mapped)
 
 
 def mime_for(family: str, name: str) -> str:

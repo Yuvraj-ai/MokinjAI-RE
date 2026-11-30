@@ -244,3 +244,28 @@ def test_status_lines_use_render_status(state):
     text = "\n".join(out.lines)
     assert "Delivered:" in text and "- a.md" in text
     assert "Not delivered:" in text and "- b.json: invalid_format." in text
+
+
+def test_delivered_mime_maps_a_zip_instead_of_reading_it(tmp_path, monkeypatch):
+    """The MIME sniff of a large DOCX must not copy the archive into memory (Task 17 measure)."""
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", "<w/>")
+    path = tmp_path / "a.docx"
+    path.write_bytes(buffer.getvalue())
+
+    def whole_read(_path):
+        raise AssertionError("the whole file was read")
+
+    monkeypatch.setattr(finish_module, "_sniff", whole_read, raising=False)
+    monkeypatch.setattr("app.services.sandbox.fileops.readers._sniff", whole_read)
+    assert finish_module._mime(str(path), "a.docx") == (
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
+    text = tmp_path / "a.md"
+    text.write_text("# hi")
+    assert finish_module._mime(str(text), "a.md") == "text/markdown"

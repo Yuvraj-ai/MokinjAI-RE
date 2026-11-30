@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+import mmap
 import struct
 import zlib
 import zipfile
@@ -35,6 +36,42 @@ class FileOpsError(ValueError):
     def __init__(self, code: str, message: str | None = None):
         super().__init__(message or code)
         self.code = code
+
+
+class _MappedFile(io.RawIOBase):
+    """A read-only, seekable file over a memory map (mmap has no `seekable` before 3.13)."""
+
+    def __init__(self, mapped: mmap.mmap):
+        self._mapped = mapped
+        self._pos = 0
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self._pos
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        base = {io.SEEK_SET: 0, io.SEEK_CUR: self._pos, io.SEEK_END: len(self._mapped)}[whence]
+        self._pos = max(0, base + offset)
+        return self._pos
+
+    def readinto(self, buffer) -> int:
+        chunk = self._mapped[self._pos : self._pos + len(buffer)]
+        buffer[: len(chunk)] = chunk
+        self._pos += len(chunk)
+        return len(chunk)
+
+
+def zip_file(data):
+    """A file object for zip bytes. A memory map is wrapped, not copied, so the
+    checks on a large archive touch only the pages they read."""
+    if isinstance(data, mmap.mmap):
+        return _MappedFile(data)
+    return io.BytesIO(data)
 
 
 def zip_entry_count(data: bytes) -> int | None:
@@ -96,7 +133,7 @@ def zip_precheck(
     if count > max_entries:
         raise FileOpsError("zip_too_many_entries", "archive has too many entries")
     try:
-        zf = zipfile.ZipFile(io.BytesIO(data))
+        zf = zipfile.ZipFile(zip_file(data))
     except (zipfile.BadZipFile, ValueError, OSError, NotImplementedError) as exc:
         raise FileOpsError("zip_invalid", "not a valid zip archive") from exc
     with zf:
@@ -134,7 +171,7 @@ def is_macro_enabled(data: bytes) -> bool:
     if count is None or count > MAX_ZIP_ENTRIES:
         return False
     try:
-        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        with zipfile.ZipFile(zip_file(data)) as zf:
             names = zf.namelist()
             if any(n.lower().endswith("vbaproject.bin") for n in names):
                 return True
