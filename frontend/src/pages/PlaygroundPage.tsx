@@ -4,6 +4,7 @@ import {
   getAgent,
   listAgents,
   type AgentCapabilities,
+  type AgentFiles,
   type AgentListItem,
   type OutputFormat,
 } from '../api/agents'
@@ -34,6 +35,7 @@ export default function PlaygroundPage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [capabilities, setCapabilities] = useState<AgentCapabilities | null>(null)
+  const [agentFiles, setAgentFiles] = useState<AgentFiles | null>(null)
   const [outputFormat, setOutputFormat] = useState<OutputFormat>(DEFAULT_OUTPUT_FORMAT)
 
   const agentId = searchParams.get('agent')
@@ -94,14 +96,19 @@ export default function PlaygroundPage() {
       .then((agent) => {
         if (cancelled) return
         setCapabilities(agent.capabilities)
+        setAgentFiles(agent.files ?? null)
         setOutputFormat(preferredFormat(availableFormats(agent.capabilities)))
       })
       .catch(() => {
-        if (!cancelled) setCapabilities(null)
+        if (!cancelled) {
+          setCapabilities(null)
+          setAgentFiles(null)
+        }
       })
     return () => {
       cancelled = true
       setCapabilities(null)
+      setAgentFiles(null)
     }
   }, [workspaceId, agentId])
 
@@ -226,6 +233,7 @@ export default function PlaygroundPage() {
           outputFormat={effectiveFormat}
           availableFormats={formats}
           capabilities={capabilities}
+          agentFiles={agentFiles}
           onOutputFormatChange={setOutputFormat}
           onTurnEnded={handleTurnEnded}
         />

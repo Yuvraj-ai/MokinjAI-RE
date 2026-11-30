@@ -1,7 +1,15 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Bot, Send, Square, StopCircle, User, CircleAlert } from 'lucide-react'
-import type { AgentCapabilities, OutputFormat } from '../../api/agents'
+import { Bot, Paperclip, Send, Square, StopCircle, User, CircleAlert } from 'lucide-react'
+import type { AgentCapabilities, AgentFiles, OutputFormat } from '../../api/agents'
 import type { ChatFile } from '../../api/chatFiles'
+import { useComposerAttachments } from '../../hooks/useComposerAttachments'
+import {
+  ACCEPT,
+  ACCEPT_DOCUMENTS,
+  ACCEPT_IMAGES,
+  classifyFile,
+  uploadAllowance,
+} from '../../lib/chatUploads'
 import { attachmentsForTurn } from '../../lib/filePreview'
 import {
   streamSessionChat,
@@ -12,6 +20,7 @@ import {
 import ActivityCard from './ActivityCard'
 import AgentResponseRenderer from './AgentResponseRenderer'
 import AttachmentChips from './AttachmentChips'
+import ComposerAttachments from './ComposerAttachments'
 import OutputFormatSelector from './OutputFormatSelector'
 import ThinkingCard from './ThinkingCard'
 import type { OpenUIRepairControl } from './openui/OpenUIRenderer'
@@ -26,6 +35,8 @@ interface ThreadPaneProps {
   outputFormat: OutputFormat
   availableFormats: OutputFormat[]
   capabilities: AgentCapabilities | null
+  /** The agent's Files switches; they decide which attachments the message box takes. */
+  agentFiles?: AgentFiles | null
   onOutputFormatChange: (format: OutputFormat) => void
   onTurnEnded: () => void
 }
@@ -188,6 +199,7 @@ export default function ThreadPane({
   outputFormat,
   availableFormats,
   capabilities,
+  agentFiles = null,
   onOutputFormatChange,
   onTurnEnded,
 }: ThreadPaneProps) {
@@ -200,6 +212,27 @@ export default function ThreadPane({
   // is repaired without a click. Rows from reopened sessions get a button.
   const [autoRepairId, setAutoRepairId] = useState<string | null>(null)
   const bottomRef = useRef<HTMLDivElement | null>(null)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const attachments = useComposerAttachments(workspaceId, session?.id ?? null)
+  const allowance = uploadAllowance(agentFiles, capabilities, readOnly)
+  const canAttach = !!session && (allowance.image || allowance.document)
+  // Why a chosen file was refused (kind switched off, or a model without images).
+  const [attachNote, setAttachNote] = useState<string | null>(null)
+  const accept =
+    allowance.image && allowance.document ? ACCEPT : allowance.image ? ACCEPT_IMAGES : ACCEPT_DOCUMENTS
+
+  const addFiles = (files: File[]) => {
+    setAttachNote(null)
+    if (!canAttach || sending || files.length === 0) return
+    const allowed: File[] = []
+    for (const file of files) {
+      const kind = classifyFile(file)
+      if (kind === 'image' && !allowance.image) setAttachNote(allowance.imageReason)
+      else if (kind === 'document' && !allowance.document) setAttachNote(allowance.documentReason)
+      else allowed.push(file)
+    }
+    if (allowed.length > 0) attachments.add(allowed)
+  }
 
   useEffect(() => {
     // One paint per frame at most: smooth scrolling on every streamed token
@@ -221,6 +254,7 @@ export default function ThreadPane({
     setInput('')
     setSending(false)
     setAutoRepairId(null)
+    setAttachNote(null)
   }, [session?.id])
 
   const send = async (followUp?: string) => {
@@ -423,13 +457,58 @@ export default function ThreadPane({
         <div ref={bottomRef} />
       </div>
 
-      <footer className="border-t border-line p-3">
+      <footer
+        className="border-t border-line p-3"
+        onDragOver={(event) => {
+          if (canAttach && event.dataTransfer?.types?.includes('Files')) event.preventDefault()
+        }}
+        onDrop={(event) => {
+          const files = Array.from(event.dataTransfer?.files ?? [])
+          if (files.length === 0) return
+          event.preventDefault()
+          addFiles(files)
+        }}
+      >
+        <ComposerAttachments
+          items={attachments.items}
+          onRemove={(key) => void attachments.remove(key)}
+          disabled={sending}
+        />
         <div className="flex items-end gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            hidden
+            accept={accept}
+            data-testid="composer-file-input"
+            onChange={(event) => {
+              addFiles(Array.from(event.target.files ?? []))
+              event.target.value = ''
+            }}
+          />
+          <button
+            type="button"
+            aria-label="Attach files"
+            title={canAttach ? 'Attach files' : (allowance.reason ?? undefined)}
+            disabled={!canAttach || sending}
+            onClick={() => fileInputRef.current?.click()}
+            className="rounded-lg border border-line p-2 text-ink-muted hover:bg-surface-muted hover:text-ink disabled:opacity-50"
+          >
+            <Paperclip className="h-3.5 w-3.5" aria-hidden />
+          </button>
           <textarea
             value={input}
             rows={2}
             disabled={!session || sending}
             onChange={(event) => setInput(event.target.value)}
+            onPaste={(event) => {
+              const files = Array.from(event.clipboardData?.files ?? [])
+              if (files.length === 0) return
+              // A pasted screenshot has no text; text pasted with a file keeps its default.
+              if (!event.clipboardData?.getData?.('text/plain')) event.preventDefault()
+              addFiles(files)
+            }}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault()
@@ -462,6 +541,9 @@ export default function ThreadPane({
             </button>
           )}
         </div>
+        {session && (attachNote || (!canAttach && allowance.reason)) && (
+          <p className="mt-1 text-[10.5px] text-ink-subtle">{attachNote ?? allowance.reason}</p>
+        )}
         <div className="mt-2">
           <OutputFormatSelector
             value={outputFormat}
