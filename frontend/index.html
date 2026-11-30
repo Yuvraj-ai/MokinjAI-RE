@@ -6,9 +6,19 @@
     <!--
       Images load only from this origin (plus inline data/blob). Agent replies
       are untrusted: a model can be prompt-injected into writing an image URL
-      that carries data to a third party. Only img-src is restricted here.
+      that carries data to a third party.
+      Frames load only from blob: (the chat-file PDF preview, an object URL of
+      bytes fetched with the user's token) and the three Google origins the
+      Drive Picker frames come from (docs.google.com hosts the Picker itself;
+      content.googleapis.com is the gapi client proxy frame; accounts.google.com
+      serves the sign-in frames). OneDrive import navigates the page and needs
+      no frame. No script-src or default-src: the Picker scripts load from
+      apis.google.com and accounts.google.com as before.
     -->
-    <meta http-equiv="Content-Security-Policy" content="img-src 'self' data: blob:" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="img-src 'self' data: blob:; frame-src blob: https://docs.google.com https://content.googleapis.com https://accounts.google.com"
+    />
     <title>Project Mokinjay — AI Agent Builder</title>
     <meta name="description" content="Visual workflow builder for AI agents. Design, compose, and deploy intelligent agent pipelines." />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
