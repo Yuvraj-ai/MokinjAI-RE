@@ -567,17 +567,24 @@ async def _stage_files(
     return staging, names, missing
 
 
-def _sandbox_config(validated: ValidatedAgent) -> tuple[SandboxConfig, int]:
+def _sandbox_config(
+    validated: ValidatedAgent, *, persist_output: bool = False, office_tmpfs_mb: int = 0
+) -> tuple[SandboxConfig, int]:
     """The run's sandbox size and the megabytes it must reserve (0 when there is
     nothing to reserve).
 
     A run with no attached files keeps the configured size: there is nothing to read,
-    so the tool-only tier is right and the budget is not touched.
+    so the tool-only tier is right and the budget is not touched. A persistent-output run
+    always reserves: its output tmpfs and the memory floor exist whatever is attached.
     """
     config = SandboxConfig.from_settings()
     if validated.attached_documents:
         largest = max((row.file_size or 0) for row in validated.attached_documents)
         config = config.tiered(largest)
+    if persist_output:
+        config = config.with_persisted_output(office_tmpfs_mb=office_tmpfs_mb)
+        return config, config.memory_mb
+    if validated.attached_documents:
         return config, config.memory_mb
     return config, 0
 
@@ -593,10 +600,16 @@ def _make_session(
 
 
 def _plan_slot(
-    workspace_id: str, validated: ValidatedAgent
+    workspace_id: str,
+    validated: ValidatedAgent,
+    *,
+    persist_output: bool = False,
+    office_tmpfs_mb: int = 0,
 ) -> tuple[SandboxConfig, SlotRequest | None]:
     """Size the sandbox and, when it needs memory, the request that waits for it."""
-    config, reserved_mb = _sandbox_config(validated)
+    config, reserved_mb = _sandbox_config(
+        validated, persist_output=persist_output, office_tmpfs_mb=office_tmpfs_mb
+    )
     return config, (SlotRequest(workspace_id, reserved_mb) if reserved_mb else None)
 
 
