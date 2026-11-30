@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.logging import logger
 from app.models.knowledge import DOCUMENT_STATUS_STORED, Document
+from app.services.file_sniff import sniff_family
 from app.services.storage import StorageError, build_storage_key, get_storage
 from app.services.uploads import (
     ALLOWED_UPLOAD_MIME_TYPES,
@@ -41,6 +42,9 @@ async def import_document(
             f"{', '.join(sorted(ALLOWED_UPLOAD_MIME_TYPES))}"
         )
     enforce_size(len(data))
+    normalised = sniff_family(
+        data, ALLOWED_UPLOAD_MIME_TYPES, declared=normalised, filename=filename
+    )
 
     existing = await _existing(db, workspace_id, provider, source_id)
     if existing is not None:

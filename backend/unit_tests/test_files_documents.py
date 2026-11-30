@@ -295,3 +295,93 @@ async def test_another_workspaces_document_is_not_found(
 
     assert response.status_code == 200
     assert response.json()["total"] == 0
+
+
+PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+
+
+async def _post_raw(client, headers, workspace_id, name, body, mime):
+    return await client.post(
+        _url(workspace_id, "/documents"),
+        files={"file": (name, body, mime)},
+        headers=headers,
+    )
+
+
+def test_library_allow_list_adds_pptx_and_three_image_types_and_not_gif():
+    from app.services.uploads import ALLOWED_UPLOAD_MIME_TYPES
+
+    assert {PPTX_MIME, "image/png", "image/jpeg", "image/webp"} <= ALLOWED_UPLOAD_MIME_TYPES
+    assert "image/gif" not in ALLOWED_UPLOAD_MIME_TYPES
+
+
+async def test_upload_accepts_pptx_png_jpeg_and_webp(
+    client, auth_headers, test_workspace, storage_root
+):
+    from unit_tests.file_samples import jpeg_bytes, minimal_pptx, png_bytes, webp_bytes
+
+    for name, body, mime in [
+        ("deck.pptx", minimal_pptx(), PPTX_MIME),
+        ("a.png", png_bytes(), "image/png"),
+        ("a.jpg", jpeg_bytes(), "image/jpeg"),
+        ("a.webp", webp_bytes(), "image/webp"),
+    ]:
+        response = await _post_raw(client, auth_headers, test_workspace.id, name, body, mime)
+        assert response.status_code == 201, response.text
+        assert response.json()["mime_type"] == mime
+
+
+async def test_upload_rejects_gif(client, auth_headers, test_workspace, storage_root):
+    from unit_tests.file_samples import gif_bytes
+
+    response = await _post_raw(
+        client, auth_headers, test_workspace.id, "a.gif", gif_bytes(), "image/gif"
+    )
+
+    assert response.status_code == 400, response.text
+    assert "Unsupported file type" in response.text
+
+
+async def test_upload_rejects_an_executable_declared_as_pdf(
+    client, auth_headers, test_workspace, storage_root, db_session
+):
+    from sqlalchemy import func, select
+
+    from unit_tests.file_samples import exe_bytes
+
+    response = await _post_raw(
+        client, auth_headers, test_workspace.id, "a.pdf", exe_bytes(), "application/pdf"
+    )
+
+    assert response.status_code == 400, response.text
+    assert list(storage_root.iterdir()) == []
+    count = await db_session.scalar(select(func.count()).select_from(Document))
+    assert count == 0
+
+
+async def test_upload_rejects_a_declared_type_that_disagrees_with_the_content(
+    client, auth_headers, test_workspace, storage_root
+):
+    from unit_tests.file_samples import png_bytes
+
+    response = await _post_raw(
+        client, auth_headers, test_workspace.id, "a.txt", png_bytes(), "text/plain"
+    )
+
+    assert response.status_code == 400, response.text
+    assert "type_mismatch" in response.text
+    assert list(storage_root.iterdir()) == []
+
+
+async def test_upload_accepts_a_latin1_csv_and_malformed_json(
+    client, auth_headers, test_workspace, storage_root
+):
+    csv = await _post_raw(
+        client, auth_headers, test_workspace.id, "a.csv", "caf\xe9;1\n".encode("latin-1"), "text/csv"
+    )
+    bad_json = await _post_raw(
+        client, auth_headers, test_workspace.id, "a.json", b'{"a": ', "application/json"
+    )
+
+    assert csv.status_code == 201, csv.text
+    assert bad_json.status_code == 201, bad_json.text

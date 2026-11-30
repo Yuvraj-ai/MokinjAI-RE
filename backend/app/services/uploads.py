@@ -7,8 +7,9 @@ become a way to get a file into the library that the upload route would have ref
 from app.config import get_settings
 from app.utils.errors import PayloadTooLargeException
 
-# Extraction's input contract: the types the sandbox libraries (pypdf, python-docx,
-# openpyxl, pandas) can read. PPTX and HTML are deferred.
+# The library's input contract: the types the sandbox libraries (pypdf, python-docx,
+# openpyxl, python-pptx, pandas) can read, plus PNG, JPEG and WebP images. GIF is
+# chat-only; HTML is deferred.
 ALLOWED_UPLOAD_MIME_TYPES = frozenset(
     {
         "text/plain",
@@ -18,6 +19,10 @@ ALLOWED_UPLOAD_MIME_TYPES = frozenset(
         "application/pdf",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "image/png",
+        "image/jpeg",
+        "image/webp",
     }
 )
 

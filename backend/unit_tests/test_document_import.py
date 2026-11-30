@@ -143,3 +143,55 @@ async def test_provenance_is_recorded(db_session, test_workspace, test_user, sto
     assert document.metadata_["storage_backend"] == storage.name
     assert document.source_provider == "onedrive"
     assert document.source_id == "item-1"
+
+
+@pytest.mark.asyncio
+async def test_import_accepts_latin1_csv_and_malformed_json(
+    db_session, test_workspace, test_user, storage
+):
+    csv, _ = await import_file(
+        db_session, test_workspace.id, test_user.id, source_id="c", filename="a.csv",
+        mime="text/csv", data="caf\xe9;1\n".encode("latin-1"),
+    )
+    js, _ = await import_file(
+        db_session, test_workspace.id, test_user.id, source_id="j", filename="a.json",
+        mime="application/json", data=b'{"a": ',
+    )
+
+    assert csv.mime_type == "text/csv"
+    assert js.mime_type == "application/json"
+
+
+@pytest.mark.asyncio
+async def test_import_rejects_content_that_disagrees_with_the_declared_type(
+    db_session, test_workspace, test_user, storage, tmp_path
+):
+    from sqlalchemy import func, select
+
+    from unit_tests.file_samples import exe_bytes
+
+    with pytest.raises(BadRequestException):
+        await import_file(
+            db_session, test_workspace.id, test_user.id, data=exe_bytes(), mime="application/pdf"
+        )
+
+    assert list(tmp_path.rglob("*")) == []
+    assert await db_session.scalar(select(func.count()).select_from(Document)) == 0
+
+
+@pytest.mark.asyncio
+async def test_import_accepts_pptx_and_png(db_session, test_workspace, test_user, storage):
+    from unit_tests.file_samples import minimal_pptx, png_bytes
+
+    pptx, _ = await import_file(
+        db_session, test_workspace.id, test_user.id, source_id="p", filename="d.pptx",
+        mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        data=minimal_pptx(),
+    )
+    png, _ = await import_file(
+        db_session, test_workspace.id, test_user.id, source_id="i", filename="a.png",
+        mime="image/png", data=png_bytes(),
+    )
+
+    assert pptx.mime_type.endswith("presentationml.presentation")
+    assert png.mime_type == "image/png"

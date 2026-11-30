@@ -40,6 +40,7 @@ from app.services.storage import (
     build_storage_key,
     get_storage,
 )
+from app.services.file_sniff import sniff_family
 from app.services.uploads import ALLOWED_UPLOAD_MIME_TYPES, normalise_content_type
 from app.utils.errors import (
     AppException,
@@ -330,13 +331,18 @@ async def upload_document(
     if not payload:
         raise BadRequestException("The uploaded file is empty")
 
+    # Type check only: the library keeps accepting Latin-1 CSV and malformed JSON.
+    mime = sniff_family(
+        bytes(payload), ALLOWED_UPLOAD_MIME_TYPES, declared=normalised, filename=file.filename
+    )
+
     document_id = str(uuid.uuid4())
     key = build_storage_key(workspace_id, document_id)
     filename = _safe_filename(file.filename, document_id)
     storage = get_storage()
 
     try:
-        await storage.upload_file(key, bytes(payload), content_type=normalised)
+        await storage.upload_file(key, bytes(payload), content_type=mime)
     except StorageError:
         # No row exists yet, so there is nothing to undo: the common failure case, and
         # the reason the bytes are written before the row.
@@ -350,7 +356,7 @@ async def upload_document(
         filename=filename,
         file_url=key,
         file_size=len(payload),
-        mime_type=normalised,
+        mime_type=mime,
         content=None,
         metadata_={
             "original_filename": filename,

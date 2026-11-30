@@ -10,6 +10,7 @@ from app.models.knowledge import Document
 from app.services import document_import
 from app.services import google_drive
 from app.services.storage.filesystem import FilesystemStorage
+from unit_tests.file_samples import minimal_docx
 
 MIB = 1024 * 1024
 DOC = "application/vnd.google-apps.document"
@@ -94,7 +95,7 @@ async def test_importing_the_same_file_twice_returns_the_first(
 async def test_the_exported_mime_type_is_what_gets_stored(
     client, auth_headers, db_session, test_user, test_workspace, storage, monkeypatch
 ):
-    fake_drive(monkeypatch, metadata(name="Plan", mime=DOC), [b"docx-bytes"])
+    fake_drive(monkeypatch, metadata(name="Plan", mime=DOC), [minimal_docx()])
 
     response = await client.post(
         url(test_workspace.id),
