@@ -356,3 +356,104 @@ def test_grep_catastrophic_regex_times_out_in_the_image(tmp_path):
         assert time.monotonic() - started < 10
         assert response.status == "timeout"
         assert run_python(backend, "print('alive')").stdout.strip() == "alive"
+
+
+# -- Task 12c: library-backed output validation --------------------------------- #
+
+VALIDATOR_FIXTURES = r"""
+import os, struct, zlib
+from PIL import Image
+import docx, openpyxl, pptx
+from reportlab.pdfgen import canvas
+from pypdf import PdfWriter
+
+out = '/app/output'
+os.makedirs(out, exist_ok=True)
+docx.Document().save(out + '/good.docx')
+wb = openpyxl.Workbook(); wb.active['A1'] = 1; wb.save(out + '/good.xlsx')
+pptx.Presentation().save(out + '/good.pptx')
+c = canvas.Canvas(out + '/good.pdf'); c.drawString(72, 700, 'hi'); c.save()
+Image.new('RGB', (8, 8)).save(out + '/good.png')
+data = open(out + '/good.docx', 'rb').read()
+open(out + '/cut.docx', 'wb').write(data[: len(data) // 2])
+import zipfile
+with zipfile.ZipFile(out + '/good.docx') as src, zipfile.ZipFile(out + '/broken.docx', 'w') as dst:
+    for item in src.infolist():
+        dst.writestr(item.filename, b'<not xml' if item.filename == 'word/document.xml' else src.read(item.filename))
+
+def chunk(tag, body):
+    return struct.pack('>I', len(body)) + tag + body + struct.pack('>I', zlib.crc32(tag + body) & 0xFFFFFFFF)
+
+ihdr = struct.pack('>IIBBBBB', 100000, 100000, 8, 2, 0, 0, 0)
+open(out + '/huge.png', 'wb').write(
+    b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', zlib.compress(b'\x00')) + chunk(b'IEND', b'')
+)
+writer = PdfWriter(); writer.add_blank_page(72, 72); writer.encrypt('secret')
+with open(out + '/locked.pdf', 'wb') as handle:
+    writer.write(handle)
+"""
+
+
+def _files_of(response):
+    return response.files or {}
+
+
+def test_validators_with_the_real_libraries(tmp_path):
+    with persist_backend(tmp_path) as backend:
+        reply = run_python(backend, VALIDATOR_FIXTURES, timeout=90)
+        files = _files_of(reply)
+        delivered = {item["name"] for item in files["delivered"]}
+        rejected = {item["name"]: item["reason"] for item in files["not_delivered"]}
+        assert {"good.docx", "good.xlsx", "good.pptx", "good.pdf", "good.png"} <= delivered, files
+        assert rejected["cut.docx"] == "zip_limits"  # spec R11: a failed zip precheck is zip_limits
+        assert rejected["broken.docx"] == "invalid_format"
+        assert rejected["huge.png"] == "pixel_cap"
+        assert rejected["locked.pdf"] == "invalid_format"
+
+
+def test_a_docm_name_without_macro_parts_passes_as_docx(tmp_path):
+    with persist_backend(tmp_path) as backend:
+        reply = run_python(backend, "import docx\ndocx.Document().save('/app/output/plain.docm')\n")
+        delivered = {item["name"] for item in _files_of(reply)["delivered"]}
+        assert "plain.docm" in delivered, _files_of(reply)
+
+
+def test_dejavu_font_is_present(tmp_path):
+    with persist_backend(tmp_path) as backend:
+        out = run_python(backend, "import os\nprint(os.path.exists('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'))")
+        assert out.stdout.strip() == "True"
+
+
+def test_reportlab_writes_a_unicode_pdf_with_dejavu(tmp_path):
+    code = (
+        "from reportlab.pdfbase import pdfmetrics\nfrom reportlab.pdfbase.ttfonts import TTFont\n"
+        "from reportlab.pdfgen import canvas\n"
+        "pdfmetrics.registerFont(TTFont('DejaVu', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'))\n"
+        "c = canvas.Canvas('/app/output/g.pdf')\nc.setFont('DejaVu', 14)\n"
+        "c.drawString(72, 700, 'Γειά σου κόσμε')\nc.save()\n"
+    )
+    with persist_backend(tmp_path) as backend:
+        reply = run_python(backend, code)
+        assert "g.pdf" in {item["name"] for item in _files_of(reply)["delivered"]}, _files_of(reply)
+
+
+NEAR_CAP_CODE = r"""
+import subprocess, sys
+subprocess.run([sys.executable, '-c',
+    "from PIL import Image; Image.new('RGB', (6316, 6316), (10, 120, 30)).save('/app/output/near.png')"],
+    check=True)
+"""
+
+
+def test_an_image_near_the_pixel_cap_validates_and_reads_inside_the_container(tmp_path):
+    with persist_backend(tmp_path) as backend:
+        reply = run_python(backend, NEAR_CAP_CODE, timeout=120)
+        assert "near.png" in {item["name"] for item in _files_of(reply)["delivered"]}, _files_of(reply)
+        out = fileop(backend, "read", path="near.png", timeout=120)
+        assert out["ok"] is True, out["text"]
+        assert len(out["images"]) == 1
+        peak = run_python(
+            backend, "import re\nprint(re.search(r'VmHWM:\\s+(\\d+) kB', open('/proc/self/status').read()).group(1))"
+        )
+        print(f"VmHWM_kB={peak.stdout.strip()}")
+        assert int(peak.stdout.strip()) < 600 * 1024
