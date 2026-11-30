@@ -9,11 +9,11 @@ export interface ModalProps {
   description?: string
   /** Right-aligned footer content (usually secondary + primary buttons). */
   footer?: React.ReactNode
-  width?: 'sm' | 'md' | 'lg'
+  width?: 'sm' | 'md' | 'lg' | 'xl'
   children: React.ReactNode
 }
 
-const widths = { sm: 'max-w-sm', md: 'max-w-lg', lg: 'max-w-2xl' }
+const widths = { sm: 'max-w-sm', md: 'max-w-lg', lg: 'max-w-2xl', xl: 'max-w-5xl' }
 
 export default function Modal({ open, onClose, title, description, footer, width = 'md', children }: ModalProps) {
   useEffect(() => {
