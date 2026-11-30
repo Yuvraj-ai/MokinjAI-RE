@@ -296,7 +296,8 @@ def test_strict_json_accepts_valid_json():
 
 def test_fileops_imports_only_the_standard_library():
     root = Path(fileops.__file__).parent
-    files = list(root.glob("*.py"))
+    files = list(root.rglob("*.py"))
+    siblings = {p.stem for p in root.glob("*.py")} | {p.name for p in root.iterdir() if p.is_dir()}
     assert files
     for path in files:
         tree = ast.parse(path.read_text())
@@ -308,4 +309,4 @@ def test_fileops_imports_only_the_standard_library():
                 if node.level == 0:
                     assert node.module.split(".")[0] in sys.stdlib_module_names, (path.name, node.module)
                 else:
-                    assert node.module in (None, "validators"), (path.name, node.module)
+                    assert node.module is None or node.module.split(".")[0] in siblings, (path.name, node.module)
