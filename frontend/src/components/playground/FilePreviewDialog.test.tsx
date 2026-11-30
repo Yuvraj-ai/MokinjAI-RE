@@ -76,7 +76,8 @@ describe('FilePreviewDialog shell and image', () => {
     fetchBlob.mockRejectedValue(httpError(410))
     open()
     expect(await screen.findByText(/no longer available/)).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /Download/ })).toBeNull()
+    // The dialog learns of the problem from the viewer one effect later.
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Download/ })).toBeNull())
     expect(screen.queryByRole('button', { name: /Save to library/ })).toBeNull()
   })
 
