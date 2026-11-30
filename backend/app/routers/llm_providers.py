@@ -591,6 +591,13 @@ def _refresh_row(row: LlmProfile, d: DiscoveredModel) -> None:
         row.cache_price_per_million = d.cache_read_price or 0.0
         stored["prices"] = d.sources["prices"]
         changed = True
+    # Inputs: only a row that is not user-owned (it holds an inputs source or the unconfirmed
+    # flag) and only when discovery answered. A user-edited row has neither key.
+    if ("inputs" in stored or stored.get("inputs_unconfirmed")) and "inputs" in d.sources:
+        row.input_modalities = d.input_modalities
+        stored["inputs"] = d.sources["inputs"]
+        stored.pop("inputs_unconfirmed", None)
+        changed = True
     if changed:
         row.metadata_sources = stored or None
 

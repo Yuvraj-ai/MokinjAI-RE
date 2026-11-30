@@ -731,3 +731,108 @@ async def test_hand_added_hosted_row_is_user_owned(
     assert hand["input_modalities"] == ["text", "image"]
     assert "inputs" not in hand["sources"]
     assert hand["inputs_unconfirmed"] is False
+
+
+# --- Sync and model Inputs ------------------------------------------------------------
+
+
+async def _sync(client, headers, workspace, provider):
+    response = await client.post(_url(workspace, f"/{provider['id']}/sync"), headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _by_id(body):
+    return {m["model_id"]: m for m in body["models"]}
+
+
+@pytest.mark.asyncio
+async def test_sync_fills_a_flagged_row_and_pops_the_flag(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    state, created, a, nolimit = await _create_with_inputs(client, auth_headers, test_workspace, monkeypatch)
+    state["listed"] = [INPUT_LISTED[0], _listed("claude-nolimit", image_input=True)]
+    body = await _sync(client, auth_headers, test_workspace, created["provider"])
+    row = _by_id(body)["claude-nolimit"]
+    assert row["input_modalities"] == ["text", "image"]
+    assert row["sources"]["inputs"] == "anthropic"
+    assert row["inputs_unconfirmed"] is False
+    stored = (
+        await db_session.execute(select(LlmProfile).where(LlmProfile.model_id == "claude-nolimit"))
+    ).scalar_one()
+    await db_session.refresh(stored)
+    assert "inputs_unconfirmed" not in stored.metadata_sources
+
+
+@pytest.mark.asyncio
+async def test_sync_refreshes_a_sourced_row(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    state, created, a, nolimit = await _create_with_inputs(client, auth_headers, test_workspace, monkeypatch)
+    state["listed"] = [
+        _listed("claude-a", context_window=200000, max_output_tokens=64000, image_input=False),
+        INPUT_LISTED[1],
+    ]
+    body = await _sync(client, auth_headers, test_workspace, created["provider"])
+    row = _by_id(body)["claude-a"]
+    assert row["input_modalities"] == ["text"]
+    assert row["sources"]["inputs"] == "anthropic"
+
+
+@pytest.mark.asyncio
+async def test_sync_never_touches_a_user_owned_row(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    state, created, a, nolimit = await _create_with_inputs(client, auth_headers, test_workspace, monkeypatch)
+    row = (await db_session.execute(select(LlmProfile).where(LlmProfile.id == a["id"]))).scalar_one()
+    row.metadata_sources = {"limits": "anthropic"}
+    row.input_modalities = ["text", "image"]
+    await db_session.commit()
+    state["listed"] = [
+        _listed("claude-a", context_window=200000, max_output_tokens=64000, image_input=False),
+        INPUT_LISTED[1],
+    ]
+    body = await _sync(client, auth_headers, test_workspace, created["provider"])
+    after = _by_id(body)["claude-a"]
+    assert after["input_modalities"] == ["text", "image"]
+    assert "inputs" not in after["sources"]
+    assert after["inputs_unconfirmed"] is False
+
+
+@pytest.mark.asyncio
+async def test_sync_without_an_answer_keeps_a_flagged_row_flagged(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    state, created, a, nolimit = await _create_with_inputs(client, auth_headers, test_workspace, monkeypatch)
+    body = await _sync(client, auth_headers, test_workspace, created["provider"])
+    row = _by_id(body)["claude-nolimit"]
+    assert row["inputs_unconfirmed"] is True
+    assert row["input_modalities"] == ["text"]
+
+
+@pytest.mark.asyncio
+async def test_sync_adds_a_new_model_with_its_inputs(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    state, created, a, nolimit = await _create_with_inputs(client, auth_headers, test_workspace, monkeypatch)
+    state["listed"] = [*INPUT_LISTED, _listed("claude-new", context_window=50000, image_input=True)]
+    body = await _sync(client, auth_headers, test_workspace, created["provider"])
+    row = _by_id(body)["claude-new"]
+    assert row["input_modalities"] == ["text", "image"]
+    assert row["sources"]["inputs"] == "anthropic"
+
+
+@pytest.mark.asyncio
+async def test_sync_after_the_migration_data_step_fills_flagged_rows(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    state, created, a, nolimit = await _create_with_inputs(client, auth_headers, test_workspace, monkeypatch)
+    row = (await db_session.execute(select(LlmProfile).where(LlmProfile.id == a["id"]))).scalar_one()
+    row.metadata_sources = {"inputs_unconfirmed": True}  # the shape the data step writes
+    row.input_modalities = ["text"]
+    await db_session.commit()
+    body = await _sync(client, auth_headers, test_workspace, created["provider"])
+    after = _by_id(body)["claude-a"]
+    assert after["input_modalities"] == ["text", "image"]
+    assert after["sources"]["inputs"] == "anthropic"
+    assert after["inputs_unconfirmed"] is False
