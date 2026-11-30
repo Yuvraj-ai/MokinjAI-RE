@@ -27,7 +27,9 @@ from app.services.sandbox.protocol import (
 )
 from app.services.sandbox.session import (
     ExecResult,
+    FileOpResult,
     GeneratedFile,
+    RunOutputs,
     SandboxSession,
     ToolResult,
 )
@@ -40,12 +42,14 @@ __all__ = [
     "ErrorInfo",
     "ErrorKind",
     "ExecResult",
+    "FileOpResult",
     "GeneratedFile",
     "InMemoryToolSource",
     "IsolationBackend",
     "JobRequest",
     "KERNEL_PATH",
     "KernelResponse",
+    "RunOutputs",
     "SandboxConfig",
     "SandboxError",
     "SandboxSession",

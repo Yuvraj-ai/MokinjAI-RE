@@ -14,6 +14,7 @@ the event loop.
 
 import atexit
 import base64
+import dataclasses
 import json
 import os
 import shutil
@@ -34,6 +35,19 @@ from app.services.sandbox.backends import (
 from app.services.sandbox.errors import ErrorInfo, ErrorKind, SandboxError
 from app.services.sandbox.protocol import JobRequest, KernelResponse, classify
 from app.services.sandbox.tools import ToolSource
+
+FILEOP_TIMEOUT_S = 30.0
+UNSUPPORTED_PERSIST_MESSAGE = (
+    "The sandbox image does not support persistent output; "
+    "rebuild mokinjay-sandbox and update the sandbox daemon."
+)
+_ESCAPE_PREFIX = "path must be inside the sandbox"
+_LOST_KINDS = (
+    ErrorKind.CONTAINER_ERROR.value,
+    ErrorKind.RESOURCE_LIMIT.value,
+    ErrorKind.TIMEOUT.value,
+)
+_EMPTY_DELTA = {"added": [], "changed": [], "removed": []}
 
 
 @dataclass(frozen=True)
@@ -63,6 +77,9 @@ class ExecResult:
     stderr: str
     error: ErrorInfo | None
     generated_files: list[GeneratedFile] = field(default_factory=list)
+    delta: dict | None = None
+    delivered: list[dict] = field(default_factory=list)
+    not_delivered: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -79,6 +96,34 @@ class ToolResult:
     stderr: str
     error: ErrorInfo | None
     generated_files: list[GeneratedFile] = field(default_factory=list)
+    delta: dict | None = None
+    delivered: list[dict] = field(default_factory=list)
+    not_delivered: list[dict] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class FileOpResult:
+    """The outcome of one file operation (`execute_fileop`).
+
+    A guard refusal is `ok=False` with the model-facing text; `error` is set only when
+    the sandbox itself failed. `images` are the kernel's image blocks, unchanged.
+    """
+
+    ok: bool
+    text: str
+    images: list[dict] = field(default_factory=list)
+    delta: dict = field(default_factory=lambda: dict(_EMPTY_DELTA))
+    delivered: list[dict] = field(default_factory=list)
+    not_delivered: list[dict] = field(default_factory=list)
+    error: ErrorInfo | None = None
+
+
+@dataclass(frozen=True)
+class RunOutputs:
+    """What a run leaves behind: the valid files, and names lost with the container."""
+
+    files: list[GeneratedFile] = field(default_factory=list)
+    lost: list[str] = field(default_factory=list)
 
 
 class SandboxSession:
@@ -91,6 +136,7 @@ class SandboxSession:
         data_dir: str | None = None,
         tools: ToolSource | None = None,
         run_id: str | None = None,
+        persist_output: bool = False,
     ):
         self._config = config or SandboxConfig.from_settings()
         self._data_dir = Path(data_dir) if data_dir else None
@@ -102,12 +148,21 @@ class SandboxSession:
         self._started = False
         self._closed = False
         self._lock = threading.Lock()
+        self._persist_output = persist_output
+        self._lost = False
+        self._unsupported = False
+        self._seen_files = False
+        self._announced: list[str] = []
 
     # -- lifecycle ---------------------------------------------------------- #
 
     @property
     def run_id(self) -> str:
         return self._run_id
+
+    @property
+    def persist_output(self) -> bool:
+        return self._persist_output
 
     @property
     def started(self) -> bool:
@@ -209,6 +264,7 @@ class SandboxSession:
                 _copy_tree(self._data_dir, data_dir)
 
             spec: ContainerSpec = self._config.container_spec(run_id=self._run_id, host_root=str(self._host_root))
+            spec = dataclasses.replace(spec, persist_output=self._persist_output)
             self._spec = spec
             backend = select_backend(self._config)(spec)
             self._backend = backend
@@ -240,13 +296,85 @@ class SandboxSession:
             return None, exc.info
         if self._backend is None:      # pragma: no cover - guarded by _start
             return None, ErrorInfo(ErrorKind.CONTAINER_ERROR.value, "The sandbox is not available.")
+        if self._unsupported:
+            return None, ErrorInfo(ErrorKind.CONTAINER_ERROR.value, UNSUPPORTED_PERSIST_MESSAGE)
         try:
             response = self._backend.run(
                 request, request.timeout + self._config.kernel_grace_seconds
             )
         except SandboxError as exc:
+            # Only a raised failure means the container (and its output) is gone. A
+            # kernel-reported timeout is an ordinary reply and keeps the run's files.
+            if exc.info.kind in _LOST_KINDS:
+                self._lost = True
             return None, exc.info
+        if self._persist_output:
+            if response.files is None:
+                if not self._seen_files:
+                    self._unsupported = True
+                    return response, ErrorInfo(
+                        ErrorKind.CONTAINER_ERROR.value, UNSUPPORTED_PERSIST_MESSAGE
+                    )
+            else:
+                self._seen_files = True
+                self._announced = [
+                    item["name"] for item in response.files.get("delivered") or []
+                ]
+                _log_not_delivered(response.files.get("not_delivered") or [])
         return response, classify(response)
+
+    def collect_run_outputs(self) -> "RunOutputs":
+        """The run's valid output files, read once at the end of the run.
+
+        After a container loss (a raised sandbox failure, or a backend that is no longer
+        alive) the files are gone and their names are reported as `lost`.
+        """
+        with self._lock:
+            if self._backend is None or not self._started:
+                return RunOutputs([], [])
+            if not self._lost:
+                try:
+                    alive = self._backend.is_alive()
+                except Exception:
+                    alive = False
+                if not alive:
+                    self._lost = True
+            if self._lost:
+                return RunOutputs([], list(self._announced))
+            return RunOutputs(self._collect_outputs(), [])
+
+    def execute_fileop(
+        self,
+        op: str,
+        args: dict[str, Any] | None = None,
+        timeout: float | None = None,
+    ) -> FileOpResult:
+        """Run one file operation in the sandbox. Never raises for a sandbox failure."""
+        request = JobRequest(
+            kind="fileop",
+            tool_name=op,
+            tool_args=dict(args or {}),
+            timeout=float(timeout or FILEOP_TIMEOUT_S),
+        )
+        with self._lock:
+            response, error = self._dispatch(request)
+        if response is None:
+            return FileOpResult(ok=False, text=error.message if error else "", error=error)
+        payload = response.result if isinstance(response.result, dict) else {}
+        files = payload if "delivered" in payload else (response.files or {})
+        text = str(payload["text"]) if "text" in payload else (error.message if error else "")
+        result = FileOpResult(
+            ok=bool(payload.get("ok", False)) and error is None,
+            text=text,
+            images=list(payload.get("images") or []),
+            delta=files.get("delta") or dict(_EMPTY_DELTA),
+            delivered=list(files.get("delivered") or []),
+            not_delivered=list(files.get("not_delivered") or []),
+            error=error,
+        )
+        if result.text.startswith(_ESCAPE_PREFIX):
+            logger.warning(f"Sandbox run {self._run_id}: file path escape refused: {result.text[:200]}")
+        return result
 
     def _collect_outputs(self) -> list[GeneratedFile]:
         if self._backend is None:
@@ -280,12 +408,16 @@ class SandboxSession:
         )
         with self._lock:
             response, error = self._dispatch(request)
-            generated = self._collect_outputs()
+            generated = [] if self._persist_output else self._collect_outputs()
+        files = (response.files if response else None) or {}
         return ExecResult(
             stdout=response.stdout if response else "",
             stderr=response.stderr if response else "",
             error=error,
             generated_files=generated,
+            delta=files.get("delta"),
+            delivered=list(files.get("delivered") or []),
+            not_delivered=list(files.get("not_delivered") or []),
         )
 
     def execute_tool(
@@ -371,13 +503,24 @@ class SandboxSession:
         )
         with self._lock:
             response, error = self._dispatch(request)
-            generated = self._collect_outputs()
+            generated = [] if self._persist_output else self._collect_outputs()
+        files = (response.files if response else None) or {}
         return ToolResult(
             result=response.result if response else None,
             stdout=response.stdout if response else "",
             stderr=response.stderr if response else "",
             error=error,
             generated_files=generated,
+            delta=files.get("delta"),
+            delivered=list(files.get("delivered") or []),
+            not_delivered=list(files.get("not_delivered") or []),
+        )
+
+
+def _log_not_delivered(entries: list[dict]) -> None:
+    for item in entries:
+        logger.info(
+            f"Sandbox output not delivered: {item.get('name')} ({item.get('reason')})"
         )
 
 
