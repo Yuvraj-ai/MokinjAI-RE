@@ -1,13 +1,14 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.llm_profile import ProviderName
+from app.services.model_inputs import normalise_input_modalities
 
 ConnectionField = Literal["api_key", "base_url", "connection"]
 SourceName = Literal["openrouter", "google", "anthropic", "openai", "langchain"]
-SourceGroup = Literal["limits", "prices"]
+SourceGroup = Literal["limits", "prices", "inputs"]
 
 
 class ModelInput(BaseModel):
@@ -22,6 +23,15 @@ class ModelInput(BaseModel):
     cache_price_per_million: float = Field(ge=0)
     sources: dict[SourceGroup, SourceName] = Field(default_factory=dict)
     default_window: bool = False
+    # `sources.inputs` and `inputs_unconfirmed` exist on the request only so a client that
+    # echoes a response back still validates; the server owns provenance and ignores both.
+    input_modalities: list[Literal["text", "image"]] = Field(default_factory=lambda: ["text"])
+    inputs_unconfirmed: bool = False
+
+    @field_validator("input_modalities")
+    @classmethod
+    def _text_first(cls, value: list[str]) -> list[str]:
+        return normalise_input_modalities(value)
 
 
 class ProviderTestRequest(BaseModel):
@@ -49,6 +59,8 @@ class ProviderModelResponse(BaseModel):
     usable: bool
     sources: dict[SourceGroup, SourceName] = Field(default_factory=dict)
     default_window: bool = False
+    input_modalities: list[str] = Field(default_factory=lambda: ["text"])
+    inputs_unconfirmed: bool = False
 
 
 class ProviderResponse(BaseModel):
@@ -90,6 +102,7 @@ class ProviderTestResponse(BaseModel):
     models: list[ModelResult]
     provider: ProviderResponse | None = None
     defaulted: list[str] = Field(default_factory=list)
+    inputs_unconfirmed: list[str] = Field(default_factory=list)
 
 
 class ProviderSyncResponse(ProviderResponse):

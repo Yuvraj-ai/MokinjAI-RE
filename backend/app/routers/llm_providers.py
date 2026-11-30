@@ -27,6 +27,7 @@ from app.schemas.llm_provider import (
     ProviderTestResponse,
 )
 from app.services.model_catalog import load_openrouter
+from app.services.model_inputs import normalise_input_modalities
 from app.services.model_discovery import DEFAULT_CONTEXT_WINDOW, DiscoveredModel, discover
 from app.services.provider_models import ListResult, list_provider_models
 from app.services.llm_probe import ConnectionCheck, ModelProbe, check_connection, probe_models
@@ -36,7 +37,7 @@ from app.utils.errors import BadRequestException, ConflictException, NotFoundExc
 router = APIRouter()
 
 HOSTED = ("openai", "anthropic", "gemini")
-_GROUPS = ("limits", "prices")
+_GROUPS = ("limits", "prices", "inputs")
 
 
 def _model_response(model: LlmProfile) -> ProviderModelResponse:
@@ -56,6 +57,9 @@ def _model_response(model: LlmProfile) -> ProviderModelResponse:
         usable=model.status == "verified",
         sources={k: v for k, v in (model.metadata_sources or {}).items() if k in _GROUPS},
         default_window=bool((model.metadata_sources or {}).get("default_window")),
+        input_modalities=normalise_input_modalities(model.input_modalities),
+        inputs_unconfirmed=model.provider in HOSTED
+        and bool((model.metadata_sources or {}).get("inputs_unconfirmed")),
     )
 
 
@@ -301,6 +305,8 @@ async def _run_test(
         row.input_price_per_million = m.input_price_per_million
         row.output_price_per_million = m.output_price_per_million
         row.cache_price_per_million = m.cache_price_per_million
+        if "input_modalities" in m.model_fields_set:
+            row.input_modalities = normalise_input_modalities(m.input_modalities)
         row.status = "verified" if probe.ok else "failed"
         row.last_error = None if probe.ok else probe.error
         db.add(row)

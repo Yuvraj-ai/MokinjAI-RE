@@ -465,3 +465,118 @@ async def test_swapping_model_ids_between_rows_is_not_a_500(
     )
     assert response.status_code == 409
     assert "Two models in this connection have the same model ID" in response.text
+
+
+# --- model Inputs (Text, Image) -------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_custom_model_input_modalities_round_trip(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    _patch(monkeypatch, OK)
+    provider = await _save(
+        client,
+        auth_headers,
+        test_workspace,
+        models=[_model("m-one", input_modalities=["image"]), _model("m-two")],
+    )
+    by_id = {m["model_id"]: m for m in provider["models"]}
+    assert by_id["m-one"]["input_modalities"] == ["text", "image"]
+    assert by_id["m-two"]["input_modalities"] == ["text"]
+    assert by_id["m-one"]["inputs_unconfirmed"] is False
+    listed = (await client.get(_url(test_workspace), headers=auth_headers)).json()
+    again = {m["model_id"]: m for m in listed["providers"][0]["models"]}
+    assert again["m-one"]["input_modalities"] == ["text", "image"]
+    assert again["m-two"]["input_modalities"] == ["text"]
+
+
+@pytest.mark.asyncio
+async def test_unknown_input_modality_is_422(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    _patch(monkeypatch, OK)
+    response = await client.post(
+        _url(test_workspace, "/test"),
+        json=_body(models=[_model("m-one", input_modalities=["audio"])]),
+        headers=auth_headers,
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_custom_update_without_input_modalities_keeps_the_stored_value(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    _patch(monkeypatch, OK)
+    provider = await _save(
+        client, auth_headers, test_workspace, models=[_model("m-one", input_modalities=["image"])]
+    )
+    model = provider["models"][0]
+    resend = _model("m-one", id=model["id"])
+    response = await client.post(
+        _url(test_workspace, f"/{provider['id']}/test"),
+        json=_body(models=[resend], api_key=""),
+        headers=auth_headers,
+    )
+    assert response.status_code == 200, response.text
+    db_session.expire_all()
+    row = (await db_session.execute(select(LlmProfile))).scalar_one()
+    assert row.input_modalities == ["text", "image"]
+
+
+@pytest.mark.asyncio
+async def test_custom_ignores_sources_and_the_unconfirmed_flag(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    _patch(monkeypatch, OK)
+    provider = await _save(
+        client,
+        auth_headers,
+        test_workspace,
+        models=[_model("m-one", sources={"inputs": "openrouter"}, inputs_unconfirmed=True)],
+    )
+    row = (await db_session.execute(select(LlmProfile))).scalar_one()
+    assert row.metadata_sources is None
+    model = provider["models"][0]
+    assert model["sources"] == {}
+    assert model["inputs_unconfirmed"] is False
+
+
+def test_response_sources_filter_accepts_the_inputs_group_and_hides_the_flags():
+    from app.routers.llm_providers import _model_response
+    from unit_tests.factories import build_model
+
+    model = build_model(
+        "w",
+        provider="anthropic",
+        metadata_sources={
+            "limits": "openai",
+            "inputs": "openrouter",
+            "default_window": True,
+            "inputs_unconfirmed": True,
+        },
+        input_modalities=["text", "image"],
+    )
+    model.id = "id-1"
+    response = _model_response(model)
+    assert response.sources == {"limits": "openai", "inputs": "openrouter"}
+    assert response.default_window is True
+    assert response.inputs_unconfirmed is True
+    assert response.input_modalities == ["text", "image"]
+
+
+def test_response_for_a_legacy_row_is_plain():
+    from app.routers.llm_providers import _model_response
+    from unit_tests.factories import build_model
+
+    legacy = build_model("w", metadata_sources=None, input_modalities=["image"])
+    legacy.id = "id-1"
+    response = _model_response(legacy)
+    assert response.input_modalities == ["text", "image"]
+    assert response.sources == {}
+    assert response.inputs_unconfirmed is False
+
+    corrupt = build_model("w", provider="custom", input_modalities="junk")
+    corrupt.id = "id-2"
+    assert _model_response(corrupt).input_modalities == ["text"]
