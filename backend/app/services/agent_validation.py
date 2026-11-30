@@ -15,6 +15,8 @@ from app.services.agent_capabilities import Capabilities, supported_parameters
 MAX_STOP_SEQUENCES = 4
 MAX_STOP_LENGTH = 200
 WEB_SEARCH_METHODS = ("tavily", "exa", "native")
+FILES_KEYS = ("media_upload", "document_upload", "document_output")
+FILES_MEDIA_TYPES = ("image",)
 
 
 @dataclass(frozen=True)
@@ -139,6 +141,52 @@ def normalise_web_search(
             [FieldError("web_search", "the selected model has no built-in web search")]
         )
     return {"enabled": True, "method": method}
+
+
+def normalise_files(raw: Any) -> dict[str, Any] | None:
+    """Return the stored file switches, or `None` when all three are off.
+
+    Only `None` means "no value"; `{}` is an object that normalises to `None`.
+    Enabling a media type the selected model lacks is not an error.
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise AgentValidationError([FieldError("files", "must be an object")])
+
+    errors: list[FieldError] = []
+    for key in raw:
+        if key not in FILES_KEYS:
+            errors.append(FieldError(f"files.{key}", "is not a known setting"))
+
+    media: list[str] = []
+    if "media_upload" in raw:
+        value = raw["media_upload"]
+        if not isinstance(value, list):
+            errors.append(FieldError("files.media_upload", "must be a list"))
+        elif any(not isinstance(entry, str) or entry not in FILES_MEDIA_TYPES for entry in value):
+            errors.append(FieldError("files.media_upload", "accepts only image"))
+        else:
+            media = list(dict.fromkeys(value))
+
+    flags: dict[str, bool] = {}
+    for key in ("document_upload", "document_output"):
+        if key not in raw:
+            flags[key] = False
+        elif isinstance(raw[key], bool):
+            flags[key] = raw[key]
+        else:
+            errors.append(FieldError(f"files.{key}", "must be true or false"))
+
+    if errors:
+        raise AgentValidationError(errors)
+    if not media and not any(flags.values()):
+        return None
+    return {
+        "media_upload": media,
+        "document_upload": flags["document_upload"],
+        "document_output": flags["document_output"],
+    }
 
 
 def _is_number(value: Any) -> bool:
