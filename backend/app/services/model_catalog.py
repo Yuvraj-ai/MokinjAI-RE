@@ -35,6 +35,7 @@ class CatalogEntry:
     output_price: float | None
     cache_read_price: float | None
     text_output: bool | None
+    image_input: bool | None = None
 
 
 _cache: dict[str, CatalogEntry] | None = None
@@ -86,6 +87,7 @@ def _parse(payload: Any) -> dict[str, CatalogEntry]:
         arch = item.get("architecture") if isinstance(item.get("architecture"), dict) else {}
         top = item.get("top_provider") if isinstance(item.get("top_provider"), dict) else {}
         modalities = arch.get("output_modalities")
+        inputs = arch.get("input_modalities")
         out[item["id"]] = CatalogEntry(
             name=item.get("name") if isinstance(item.get("name"), str) else None,
             context_window=_int(item.get("context_length")),
@@ -94,6 +96,7 @@ def _parse(payload: Any) -> dict[str, CatalogEntry]:
             output_price=_price(pricing, "completion"),
             cache_read_price=_price(pricing, "input_cache_read"),
             text_output=("text" in modalities) if isinstance(modalities, list) else None,
+            image_input=("image" in inputs) if isinstance(inputs, list) else None,
         )
     return out
 
@@ -151,6 +154,7 @@ def langchain_card(provider: str, model_id: str) -> CatalogEntry | None:
     if not card:
         return None
     text = card.get("text_outputs")
+    image = card.get("image_inputs")
     return CatalogEntry(
         name=card.get("name"),
         context_window=card.get("max_input_tokens"),
@@ -159,4 +163,5 @@ def langchain_card(provider: str, model_id: str) -> CatalogEntry | None:
         output_price=None,
         cache_read_price=None,
         text_output=text if isinstance(text, bool) else None,
+        image_input=image if isinstance(image, bool) else None,
     )

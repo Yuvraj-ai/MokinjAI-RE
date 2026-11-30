@@ -132,3 +132,52 @@ def test_langchain_card():
     card = mc.langchain_card("openai", known)
     assert card.context_window and card.input_price is None
     assert mc.langchain_card("openai", "no-such-model-xyz") is None
+
+
+# --- image input ----------------------------------------------------------------------
+
+
+def _arch_payload(*architectures):
+    data = []
+    for i, arch in enumerate(architectures):
+        item = {"id": f"openai/m{i}", "pricing": {}}
+        if arch is not None:
+            item["architecture"] = arch
+        data.append(item)
+    return {"data": data}
+
+
+async def test_openrouter_image_input_from_architecture():
+    body = _arch_payload(
+        {"input_modalities": ["text", "image"]},
+        {"input_modalities": ["text"]},
+        {"input_modalities": []},
+        {"output_modalities": ["text"]},
+    )
+    cat = await mc.load_openrouter(transport=_transport([], body=body))
+    assert [cat[f"openai/m{i}"].image_input for i in range(4)] == [True, False, False, None]
+
+
+async def test_openrouter_non_list_input_modalities_is_unknown():
+    cat = await mc.load_openrouter(
+        transport=_transport([], body=_arch_payload({"input_modalities": "image"}))
+    )
+    assert cat["openai/m0"].image_input is None
+
+
+@pytest.mark.parametrize(
+    "card, expected",
+    [
+        ({"image_inputs": True}, True),
+        ({"image_inputs": False}, False),
+        ({"image_inputs": "yes"}, None),
+        ({"max_input_tokens": 10}, None),
+    ],
+)
+def test_langchain_card_reads_image_inputs(monkeypatch, card, expected):
+    monkeypatch.setattr(mc, "lookup_profile", lambda provider, model_id: card)
+    assert mc.langchain_card("openai", "gpt-4o").image_input is expected
+
+
+def test_existing_catalog_entry_construction_still_works():
+    assert CatalogEntry("n", 1, 2, 1.0, 2.0, 3.0, True).image_input is None
