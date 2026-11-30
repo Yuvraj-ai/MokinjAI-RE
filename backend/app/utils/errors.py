@@ -38,6 +38,14 @@ class BadRequestException(AppException):
         )
 
 
+class UnprocessableException(AppException):
+    def __init__(self, detail: str = "Unprocessable content"):
+        super().__init__(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=detail,
+        )
+
+
 class PayloadTooLargeException(AppException):
     def __init__(self, detail: str = "Payload too large"):
         super().__init__(

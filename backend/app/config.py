@@ -124,6 +124,20 @@ class Settings(BaseSettings):
     PREVIEW_WORKER_WALL_SECONDS: float = 20.0
     PREVIEW_WORKER_MAX_OUTPUT_BYTES: int = 8 * 1024 * 1024
     PREVIEW_WORKER_CONCURRENCY: int = 2
+    # Chat image upload: limits, the image worker and the history token estimate.
+    IMAGE_MAX_BYTES: int = 10 * 1024 * 1024
+    IMAGE_MAX_PER_MESSAGE: int = 10
+    CHAT_DOCUMENT_MAX_PER_MESSAGE: int = 10
+    CHAT_STAGE_MAX_FILES: int = 20
+    IMAGE_MAX_PIXELS: int = 40_000_000
+    IMAGE_MODEL_MAX_SIDE: int = 2000
+    IMAGE_WORKER_CPU_SECONDS: int = 10
+    IMAGE_WORKER_MEMORY_MB: int = 512
+    IMAGE_WORKER_WALL_SECONDS: float = 20.0
+    IMAGE_WORKER_MAX_OUTPUT_BYTES: int = 24 * 1024 * 1024
+    IMAGE_WORKER_CONCURRENCY: int = 2
+    IMAGE_TOKENS_ESTIMATE: int = 85
+    IMAGE_TOKENS_ESTIMATE_BY_PROVIDER: dict[str, int] = {}
     # Separate key pair for the B2 lifecycle CLI; empty = use the runtime key.
     STORAGE_S3_LIFECYCLE_ACCESS_KEY_ID: str = ""
     STORAGE_S3_LIFECYCLE_SECRET_ACCESS_KEY: str = ""
