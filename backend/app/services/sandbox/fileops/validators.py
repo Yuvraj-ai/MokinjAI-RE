@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import json
 import struct
+import zlib
 import zipfile
 
 MAX_ZIP_ENTRIES = 10_000
@@ -124,7 +125,10 @@ def is_macro_enabled(data: bytes) -> bool:
     """A zip with a VBA project part or a macro-enabled content type, by content.
 
     Returns False for non-zip data, and for a zip whose directory is unreadable
-    or over the entry limit (``zip_precheck`` refuses those).
+    or over the entry limit (``zip_precheck`` refuses those). A zip whose
+    ``[Content_Types].xml`` cannot be read (corrupt, truncated or encrypted
+    entry) raises ``FileOpsError("zip_invalid")``: it is never treated as
+    "no macros".
     """
     count = zip_entry_count(data)
     if count is None or count > MAX_ZIP_ENTRIES:
@@ -135,8 +139,13 @@ def is_macro_enabled(data: bytes) -> bool:
             if any(n.lower().endswith("vbaproject.bin") for n in names):
                 return True
             if "[Content_Types].xml" in names:
-                with zf.open("[Content_Types].xml") as fh:
-                    return b"macroEnabled" in fh.read(_CONTENT_TYPES_CAP)
+                try:
+                    with zf.open("[Content_Types].xml") as fh:
+                        return b"macroEnabled" in fh.read(_CONTENT_TYPES_CAP)
+                except (zlib.error, EOFError, RuntimeError, zipfile.BadZipFile, zipfile.LargeZipFile, NotImplementedError) as exc:
+                    raise FileOpsError("zip_invalid", "[Content_Types].xml is unreadable") from exc
+    except FileOpsError:
+        raise
     except (zipfile.BadZipFile, ValueError, OSError, NotImplementedError):
         return False
     return False

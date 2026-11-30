@@ -220,6 +220,52 @@ def test_is_macro_enabled_by_content_type_even_when_named_docx():
     assert is_macro_enabled(zip_bytes({"[Content_Types].xml": ct, "word/document.xml": b"<d/>"})) is True
 
 
+def _ct_zip(mutate) -> bytes:
+    """A deflated zip with a [Content_Types].xml entry, then ``mutate(bytes)``."""
+    ct = b"<Types>" + b'<Default Extension="xml" ContentType="application/xml"/>' * 40 + b"</Types>"
+    return mutate(zip_bytes({"[Content_Types].xml": ct, "word/document.xml": b"<d/>"}, deflate=True))
+
+
+def _corrupt_ct_stream(data: bytes) -> bytes:
+    start = data.index(b"[Content_Types].xml") + len(b"[Content_Types].xml") + 2
+    buf = bytearray(data)
+    for i in range(start, start + 12):
+        buf[i] ^= 0xFF
+    return bytes(buf)
+
+
+def test_is_macro_enabled_refuses_a_corrupt_content_types_stream():
+    with pytest.raises(FileOpsError) as exc:
+        is_macro_enabled(_ct_zip(_corrupt_ct_stream))
+    assert exc.value.code == "zip_invalid"
+
+
+def test_is_macro_enabled_refuses_a_truncated_content_types_stream(monkeypatch):
+    def boom(self, *a, **k):
+        raise EOFError("truncated")
+
+    monkeypatch.setattr(zipfile.ZipExtFile, "read", boom)
+    with pytest.raises(FileOpsError) as exc:
+        is_macro_enabled(_ct_zip(lambda d: d))
+    assert exc.value.code == "zip_invalid"
+
+
+def test_is_macro_enabled_refuses_an_encrypted_content_types_entry():
+    def encrypt(data: bytes) -> bytes:
+        buf = bytearray(data)
+        # set the general-purpose "encrypted" bit in local and central headers
+        for sig, off in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+            i = 0
+            while (i := data.find(sig, i)) != -1:
+                buf[i + off] |= 0x01
+                i += 4
+        return bytes(buf)
+
+    with pytest.raises(FileOpsError) as exc:
+        is_macro_enabled(_ct_zip(encrypt))
+    assert exc.value.code == "zip_invalid"
+
+
 def test_is_macro_enabled_is_false_for_a_plain_docx_and_for_non_zip():
     assert is_macro_enabled(minimal_docx()) is False
     assert is_macro_enabled(b"not a zip") is False
