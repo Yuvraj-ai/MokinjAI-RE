@@ -13,16 +13,20 @@ from fastapi.responses import JSONResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
+from app.middleware.auth import get_current_user
 from app.logging import logger
 from app.middleware.rbac import require_workspace_role
 from app.models.chat_file import ChatFile
+from app.models.user import User
 from app.models.workspace import WorkspaceMember
-from app.routers.files import _header_safe_filename
-from app.schemas.chat_file import ChatFileResponse
+from app.routers.files import _file_item, _header_safe_filename
+from app.schemas.chat_file import ChatFileResponse, SaveToLibraryRequest
+from app.schemas.file import FileItem
 from app.services.chat_files import (
     chat_file_or_404,
     preview_kind_for,
     require_active,
+    save_to_library,
     to_response,
 )
 from app.services.file_previews import (
@@ -138,3 +142,24 @@ async def delete_chat_file(
     await db.commit()
     background.add_task(purge_in_background, get_storage())
     return {"success": True}
+
+
+@router.post("/{file_id}/save-to-library", response_model=FileItem, status_code=201)
+async def save_chat_file_to_library(
+    workspace_id: str,
+    file_id: str,
+    body: SaveToLibraryRequest,
+    current_user: User = Depends(get_current_user),
+    _member: WorkspaceMember = Depends(require_workspace_role("editor")),
+    db: AsyncSession = Depends(get_db),
+):
+    row = await chat_file_or_404(db, workspace_id, file_id)
+    document = await save_to_library(
+        db,
+        get_storage(),
+        file=row,
+        folder_id=body.folder_id,
+        name=body.name,
+        user_id=current_user.id,
+    )
+    return _file_item(document, 0)

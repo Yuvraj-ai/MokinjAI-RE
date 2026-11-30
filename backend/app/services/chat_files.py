@@ -15,11 +15,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models.chat_file import ChatFile
+from app.models.knowledge import DOCUMENT_STATUS_STORED, Document, FileFolder
 from app.schemas.chat_file import ChatFileResponse, PreviewKind
 from app.services.file_sniff import (
     CHAT_UPLOAD_MIME_TYPES,
@@ -31,8 +32,22 @@ from app.services.file_sniff import (
     sniff_family,
     strict_validate,
 )
-from app.services.storage import StorageError, build_chat_upload_key, build_generated_key
-from app.utils.errors import AppException, BadRequestException, GoneException, NotFoundException
+from app.routers.files import _safe_filename
+from app.services.storage import (
+    ObjectNotFoundError,
+    StorageError,
+    build_chat_upload_key,
+    build_generated_key,
+    build_storage_key,
+)
+from app.services.uploads import ALLOWED_UPLOAD_MIME_TYPES, enforce_size
+from app.utils.errors import (
+    AppException,
+    BadRequestException,
+    ConflictException,
+    GoneException,
+    NotFoundException,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -369,3 +384,95 @@ async def chat_file_or_404(db: AsyncSession, workspace_id: str, file_id: str) ->
 def require_active(row: ChatFile, now: datetime | None = None) -> None:
     if file_status(row, now or _now()) != "active":
         raise GoneException()
+
+
+async def save_to_library(
+    db: AsyncSession,
+    storage,
+    *,
+    file: ChatFile,
+    folder_id: str | None,
+    name: str | None,
+    user_id: str,
+) -> Document:
+    """Copy a chat file into the workspace library with a server-side copy (spec R14).
+
+    No bytes pass through the API. The library file is permanent; the source keeps its
+    own expiry. Sniffing is not repeated: the stored type was detected on the way in.
+    """
+    require_active(file)
+    chosen = file.filename if name is None else name.strip()
+    if not chosen:
+        raise BadRequestException("name_required")
+    if file.mime_type not in ALLOWED_UPLOAD_MIME_TYPES:
+        raise BadRequestException("type_not_allowed_in_library")
+    enforce_size(file.size)
+    if folder_id is not None:
+        found = (
+            await db.execute(
+                select(FileFolder.id).where(
+                    FileFolder.id == folder_id, FileFolder.workspace_id == file.workspace_id
+                )
+            )
+        ).scalar_one_or_none()
+        if found is None:
+            raise NotFoundException("Folder")
+
+    document_id = str(uuid.uuid4())
+    filename = _safe_filename(chosen, document_id)
+    folder_match = (
+        Document.folder_id.is_(None) if folder_id is None else Document.folder_id == folder_id
+    )
+    taken = (
+        await db.execute(
+            select(Document.id).where(
+                Document.workspace_id == file.workspace_id,
+                folder_match,
+                func.lower(Document.filename) == filename.lower(),
+            )
+        )
+    ).first()
+    if taken is not None:
+        raise ConflictException("name_taken")
+
+    key = build_storage_key(file.workspace_id, document_id)
+    try:
+        await storage.copy_file(file.storage_key, key)
+    except ObjectNotFoundError:
+        logger.error(f"Chat file {file.id} has no stored object at {file.storage_key!r}")
+        raise NotFoundException("Stored file")
+    except StorageError:
+        logger.exception(f"Storage copy failed for chat file {file.id}")
+        raise AppException(status_code=500, detail="The file could not be stored")
+
+    document = Document(
+        id=document_id,
+        workspace_id=file.workspace_id,
+        folder_id=folder_id,
+        filename=filename,
+        file_url=key,
+        file_size=file.size,
+        mime_type=file.mime_type,
+        content=None,
+        metadata_={
+            "original_filename": file.filename,
+            "uploaded_by": user_id,
+            "declared_content_type": file.mime_type,
+            "storage_backend": storage.name,
+            "saved_from_chat_file": file.id,
+        },
+        status=DOCUMENT_STATUS_STORED,
+    )
+    try:
+        db.add(document)
+        await db.commit()
+    except BaseException:
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Rollback failed after a failed library insert")
+        await _remove_quietly(storage, key)
+        raise
+    await db.refresh(document)
+    return document
+
