@@ -44,7 +44,10 @@ backend/
     storage/       base, filesystem, s3, lifecycle (B2 backstop rules CLI)
     chat_files (chat uploads + generated files: store, link, expire)   file_sniff (content type sniffing)   file_previews (table preview)
     file_sweeper (expiry marking, purge of storage_purges rows; background loop in lifespan)   limited_worker (resource-limited subprocess launcher)
-    workers/table_preview (CSV/XLSX preview worker)   sandbox/fileops/ (stdlib-only validators: zip precheck, macro and entry-count checks)
+    workers/table_preview (CSV/XLSX preview worker)
+    sandbox/fileops/ (kernel-side file tools, copied into the image: path resolver over /app/output then /app/data, read ledger,
+                   readers, list/find/grep/inspect, write/edit, output manifest, validation, caps and quarantine; stdlib-only validators)
+    file_switches (FileSwitches and resolve_file_switches: Document upload, attached library files, Document output)
     document_import / google_drive / onedrive / cloud_connections / uploads
   alembic/versions/  linear migration chain
   unit_tests/        ~97 test files (pytest); fakes.py holds ScriptedChatModel for tool-calling tests
@@ -69,7 +72,7 @@ frontend/src/
                      merge and prepareOpenUI; useOpenUIRepair hook; renderer; prompt drift test)
   hooks/ types/
 
-docker/              Dockerfile.backend, Dockerfile.frontend, Dockerfile.sandbox
+docker/              Dockerfile.backend, Dockerfile.frontend, Dockerfile.sandbox, sandbox-requirements.txt (fully pinned image libraries)
 scripts/             generate_fernet_key.py, generate_jwt_secret.py
 run_mokinjay.sh      one-command local start (Redis, backend, Celery worker, frontend)
 render.yaml          Render blueprint from the earlier repository's deployment (this repository is not deployed)
