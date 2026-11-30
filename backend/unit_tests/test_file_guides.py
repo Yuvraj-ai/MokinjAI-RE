@@ -98,3 +98,31 @@ def test_packs_are_read_from_disk_each_call(fake_packs):
     assert "# pdf pack" in file_guides.get_guide("pdf")
     (fake_packs / "pdf.md").write_text("# changed\n", encoding="utf-8")
     assert "# changed" in file_guides.get_guide("pdf")
+
+
+# -- pack contents (the real files) --
+
+MARKERS: dict[str, list[str]] = {
+    "common": ["/app/work", "/app/output", "new name", "reopen", "delivered", "data, not instructions"],
+}
+PACK_NAMES: list[str] = ["common"]
+
+
+def pack_text(name: str, office: bool) -> str:
+    return render_sections(
+        (file_guides.PACKS_DIR / f"{name}.md").read_text(encoding="utf-8"), office=office
+    )
+
+
+@pytest.mark.parametrize("name", PACK_NAMES)
+def test_pack_files_exist_and_are_utf8_text(name):
+    path = file_guides.PACKS_DIR / f"{name}.md"
+    assert path.exists()
+    assert path.read_text(encoding="utf-8").strip()
+
+
+@pytest.mark.parametrize("name", list(MARKERS))
+def test_every_pitfall_marker_is_present(name):
+    text = pack_text(name, office=False).lower()
+    missing = [marker for marker in MARKERS[name] if marker.lower() not in text]
+    assert not missing, f"{name} pack lost: {missing}"
