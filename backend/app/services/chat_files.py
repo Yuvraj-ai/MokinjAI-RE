@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -479,6 +479,46 @@ async def prepare_attachments(
     if documents:
         check_upload_allowed(agent, profile, "document")
     return rows
+
+
+async def select_stage_candidates(
+    db: AsyncSession, session_id: str, *, limit: int, now: datetime | None = None
+) -> tuple[list[ChatFile], int]:
+    """The session's files worth loading into `/app/data`, newest first, plus how many
+    more eligible ones the cap left out.
+
+    Eligible: sent document uploads and generated files (any category) that are not
+    deleted, purged or expired. Unsent uploads and image uploads are not candidates.
+    """
+    now = now or _now()
+    eligible = (
+        ChatFile.session_id == session_id,
+        ChatFile.deleted_at.is_(None),
+        ChatFile.purged_at.is_(None),
+        ChatFile.expires_at > now,
+        or_(
+            and_(
+                ChatFile.origin == "chat_upload",
+                ChatFile.category == "document",
+                ChatFile.message_id.is_not(None),
+            ),
+            ChatFile.origin == "generated",
+        ),
+    )
+    rows = list(
+        (
+            await db.execute(
+                select(ChatFile)
+                .where(*eligible)
+                .order_by(ChatFile.created_at.desc(), ChatFile.id.desc())
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    total = (await db.execute(select(func.count()).select_from(ChatFile).where(*eligible))).scalar_one()
+    return rows, max(int(total) - len(rows), 0)
 
 
 async def load_history_files(

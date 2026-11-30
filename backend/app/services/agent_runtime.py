@@ -33,6 +33,7 @@ from sqlalchemy import select
 from app.crypto import decrypt_api_key
 from app.services.agent_resilience import short_message, tool_middleware
 from app.database import async_session
+from app.config import get_settings
 from app.logging import logger
 from app.models.agent import Agent
 from app.models.chat import ChatMessage, ChatSession
@@ -67,6 +68,7 @@ from app.services.chat_files import (
     load_history_files,
     persist_generated_files,
     prepare_attachments,
+    select_stage_candidates,
 )
 from app.services.file_switches import FileSwitches, resolve_file_switches
 from app.services.model_inputs import accepts_image, tool_images_enabled
@@ -88,6 +90,7 @@ from app.services.output_formats import (
     require_supported,
 )
 from app.services.sandbox import InMemoryToolSource, SandboxConfig, SandboxSession
+from app.services.sandbox.backends import MAX_FILE_BYTES
 from app.services.sandbox.budget import (
     MIN_RETRY_AFTER_S,
     SandboxBusy,
@@ -597,16 +600,25 @@ def _attachment_name(raw: str | None, fallback: str, used: set[str]) -> str:
     return candidate
 
 
+def older_files_notice(count: int) -> str:
+    return (
+        f"Older files from this conversation exist but were not loaded into /app/data "
+        f"({count} file(s)). The user can still download them."
+    )
+
+
 async def _stage_files(
     documents: list[Document],
+    chat_files: Sequence[Any] = (),
 ) -> tuple[Path | None, list[str], list[str]]:
     """Download the run's files into a directory the sandbox mounts read-only.
 
-    A missing object is logged and skipped rather than killing the run: the rest of the
-    files are still worth reading. Its name is returned as the third item so the caller
+    Library files come first, then the session's chat files (sent documents and generated
+    files). A missing object is logged and skipped rather than killing the run: the rest of
+    the files are still worth reading. Its name is returned as the third item so the caller
     can tell the model the file is attached but not in storage.
     """
-    if not documents:
+    if not documents and not chat_files:
         return None, [], []
     staging = Path(tempfile.mkdtemp(prefix="mokinjay-files-"))
     storage = get_storage()
@@ -632,11 +644,32 @@ async def _stage_files(
         used.add(name)
         names.append(name)
         (staging / name).write_bytes(data)
+    for chat_row in chat_files:
+        name = _attachment_name(chat_row.filename, chat_row.id, used)
+        try:
+            data = await storage.download_file(chat_row.storage_key)
+        except ObjectNotFoundError:
+            logger.warning(
+                f"Chat file {chat_row.id} ({name}) is not in storage; it will be absent from /app/data"
+            )
+            missing.append(name)
+            continue
+        except StorageError:
+            logger.exception(f"Could not stage chat file {chat_row.id}; it will be absent from /app/data")
+            missing.append(name)
+            continue
+        used.add(name)
+        names.append(name)
+        (staging / name).write_bytes(data)
     return staging, names, missing
 
 
 def _sandbox_config(
-    validated: ValidatedAgent, *, persist_output: bool = False, office_tmpfs_mb: int = 0
+    validated: ValidatedAgent,
+    *,
+    persist_output: bool = False,
+    office_tmpfs_mb: int = 0,
+    staged_sizes: Sequence[int] = (),
 ) -> tuple[SandboxConfig, int]:
     """The run's sandbox size and the megabytes it must reserve (0 when there is
     nothing to reserve).
@@ -646,13 +679,19 @@ def _sandbox_config(
     always reserves: its output tmpfs and the memory floor exist whatever is attached.
     """
     config = SandboxConfig.from_settings()
-    if validated.attached_documents:
-        largest = max((row.file_size or 0) for row in validated.attached_documents)
+    has_files = bool(validated.attached_documents) or bool(staged_sizes)
+    if has_files:
+        # Staged chat files are bounded by their own caps and by the sandbox file limit;
+        # the clamp keeps a raised ulimit setting from making `tiered` raise.
+        largest = max(
+            [(row.file_size or 0) for row in validated.attached_documents]
+            + [min(size, MAX_FILE_BYTES) for size in staged_sizes]
+        )
         config = config.tiered(largest)
     if persist_output:
         config = config.with_persisted_output(office_tmpfs_mb=office_tmpfs_mb)
         return config, config.memory_mb
-    if validated.attached_documents:
+    if has_files:
         return config, config.memory_mb
     return config, 0
 
@@ -677,10 +716,14 @@ def _plan_slot(
     *,
     persist_output: bool = False,
     office_tmpfs_mb: int = 0,
+    staged_sizes: Sequence[int] = (),
 ) -> tuple[SandboxConfig, SlotRequest | None]:
     """Size the sandbox and, when it needs memory, the request that waits for it."""
     config, reserved_mb = _sandbox_config(
-        validated, persist_output=persist_output, office_tmpfs_mb=office_tmpfs_mb
+        validated,
+        persist_output=persist_output,
+        office_tmpfs_mb=office_tmpfs_mb,
+        staged_sizes=staged_sizes,
     )
     return config, (SlotRequest(workspace_id, reserved_mb) if reserved_mb else None)
 
@@ -1053,6 +1096,7 @@ async def stream_turn(
     attached_rows: list[Any] = []
     # Image uploads of earlier user messages, by message id (file features only).
     history_files: dict[str, list[Any]] = {}
+    older_files = 0
     model_supports_image = False
 
     def _remember(event: dict[str, Any]) -> None:
@@ -1197,11 +1241,24 @@ async def stream_turn(
                 output_format,
                 validated.profile.context_window if validated.profile else None,
             )
-            staging, filenames, missing_files = await _stage_files(
-                validated.attached_documents
-            )
             # Only the Playground opts in; `/v1` and subagents never reach the resolver.
             file_switches = resolve_file_switches(agent) if file_features else None
+            stage_rows: list[Any] = []
+            if file_switches is not None and (
+                file_switches.document_upload or file_switches.document_output
+            ):
+                stage_rows, older_files = await select_stage_candidates(
+                    db, session_id, limit=get_settings().CHAT_STAGE_MAX_FILES
+                )
+            # The one-argument call is kept for runs without chat files, exactly as before.
+            if stage_rows:
+                staging, filenames, missing_files = await _stage_files(
+                    validated.attached_documents, stage_rows
+                )
+            else:
+                staging, filenames, missing_files = await _stage_files(
+                    validated.attached_documents
+                )
             persist_output = file_switches is not None and file_switches.document_output
             model_supports_image = (
                 file_switches is not None
@@ -1210,7 +1267,10 @@ async def stream_turn(
             )
             session_created_by = chat_session.created_by
             sandbox_config, slot = _plan_slot(
-                workspace_id, validated, persist_output=persist_output
+                workspace_id,
+                validated,
+                persist_output=persist_output,
+                staged_sizes=[row.size for row in stage_rows],
             )
             unavailable: list[str] = [
                 f"File {name} (not found in storage)" for name in missing_files
@@ -1273,6 +1333,7 @@ async def stream_turn(
                             )
                             else None,
                             media_notice(file_switches, validated.profile),
+                            older_files_notice(older_files) if older_files else None,
                         )
                         if part
                     )
