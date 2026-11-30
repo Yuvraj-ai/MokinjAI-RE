@@ -312,6 +312,9 @@ _PYTHON_BASE = (
     "Run Python to inspect or transform the files attached to this agent. "
     "Mounted read-only in /app/data: {mounted}. "
 )
+_GUIDE_HINT = (
+    "Before writing code for an xlsx, docx, pptx or pdf file, call file_format_guide for that format. "
+)
 _PYTHON_TAIL = (
     "pandas, openpyxl, python-docx and pypdf are "
     "installed. There is no network. Print summaries and aggregates, not whole "
@@ -327,10 +330,11 @@ def _python_description(mode: str, mounted: str) -> str:
             base
             + "/app/work is writable scratch; files you save in /app/output last for the run, "
             "are checked after each call and are listed as delivered or not delivered. "
+            + _GUIDE_HINT
             + _PYTHON_TAIL
         )
     if mode == "files":
-        return base + "/app/work is writable scratch. " + _PYTHON_TAIL
+        return base + "/app/work is writable scratch. " + _GUIDE_HINT + _PYTHON_TAIL
     return (
         base
         + "/app/work is writable scratch; files written to /app/output are captured "

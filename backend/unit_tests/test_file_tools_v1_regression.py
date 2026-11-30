@@ -74,6 +74,28 @@ async def test_v1_style_turn_gets_no_file_features(
 
 
 @pytest.mark.asyncio
+async def test_v1_style_turn_gets_no_guide_tool_or_sentence(
+    db_session, session_factory, test_workspace, monkeypatch, encryption_key
+):
+    agent, chat_session, execution = await setup_agent(
+        db_session, test_workspace, attach=["handbook.txt"]
+    )
+    agent.files = {"document_upload": True, "document_output": True, "media_upload": ["image"]}
+    capture = Capture()
+    install_runtime(monkeypatch, session_factory, capture=capture)
+
+    events = [
+        event
+        async for event in stream_turn(test_workspace.id, chat_session.id, "hi", execution.id)
+    ]
+
+    assert events
+    assert "file_format_guide" not in [tool.name for tool in capture.tools]
+    assert "file_format_guide" not in capture.tools[0].description
+    assert "file_format_guide" not in capture.prompts[-1]
+
+
+@pytest.mark.asyncio
 async def test_legacy_build_tools_with_attached_files_unchanged(
     db_session, test_workspace, monkeypatch
 ):

@@ -427,7 +427,8 @@ def _attach_file_tools(
 
 FILE_PROMPT_READ = (
     "Files: use the file tools first (list_files, find_files, grep_files, inspect_file, "
-    "read_file) and execute_python only when no file tool fits. Read a file before you edit "
+    "read_file) and execute_python only when no file tool fits. Before you write Python for an "
+    "xlsx, docx, pptx or pdf file, call file_format_guide for that format. Read a file before you edit "
     "it. Scratch work goes in /app/work; never claim a file was read, written or edited "
     "unless a tool result shows it."
 )

@@ -188,8 +188,9 @@ def test_python_tool_modes():
     assert "/app/output" not in python_description("files")
     persist = python_description("persist")
     assert "/app/output" in persist and "last for the run" in persist and "not delivered" in persist
-    for mode in ("legacy", "files", "persist"):
-        assert "file_format_guide" not in python_description(mode)
+    assert "file_format_guide" not in python_description("legacy")
+    for mode in ("files", "persist"):
+        assert "call file_format_guide for that format" in python_description(mode)
 
 
 def test_python_tool_default_mode_is_legacy():
@@ -451,7 +452,8 @@ def test_prompt_block_contents():
     for phrase in ("use the file tools first", "execute_python only when no file tool fits", "never claim", "/app/work"):
         assert phrase in read_only
     assert "/app/output" not in read_only and "not delivered" not in read_only
-    assert "file_format_guide" not in full + read_only
+    assert "call file_format_guide for that format" in full
+    assert "call file_format_guide for that format" in read_only
 
 
 def prompt_validated():
