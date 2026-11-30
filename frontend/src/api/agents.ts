@@ -113,6 +113,13 @@ export interface AgentDocumentItem {
   source_folder_id: string | null
 }
 
+/** The three file switches. The server stores all-off as null. */
+export interface AgentFiles {
+  media_upload: 'image'[]
+  document_upload: boolean
+  document_output: boolean
+}
+
 export interface AgentInput {
   name: string
   description: string | null
@@ -122,6 +129,7 @@ export interface AgentInput {
   params: AgentParams
   structured_output_id: string | null
   web_search: WebSearchSetting | null
+  files: AgentFiles | null
   skill_ids: string[]
   tool_ids: string[]
   folders: AgentFolderRule[]
