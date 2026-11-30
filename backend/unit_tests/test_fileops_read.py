@@ -1,11 +1,12 @@
 """Tests for the fileops text and CSV readers and the single recording point."""
 
 import io
+import os
 import zipfile
 
 import pytest
 
-from app.services.sandbox.fileops import readers, render
+from app.services.sandbox.fileops import browse, readers, render
 from app.services.sandbox.fileops.state import RunState
 
 
@@ -159,3 +160,108 @@ def test_library_kinds_answer_that_the_image_is_needed_and_record_nothing(state)
     assert out["ok"] is False
     assert "sandbox image readers" in out["text"]
     assert state.ledger.get(name) is None
+
+
+# -- list and find ----------------------------------------------------------- #
+
+
+def put_output(state, name, content="x"):
+    with open(f"{state.output_dir}/{name}", "w") as handle:
+        handle.write(content)
+
+
+def test_list_files_merges_sorts_and_paginates(state):
+    for i in range(205):
+        put(state, f"f{i:03d}.txt", "x")
+    put(state, "b.txt", "data")
+    put_output(state, "b.txt", "output-version")
+    put(state, "Zeta.txt", "z")
+    put(state, "alpha.txt", "a")
+    os.mkdir(f"{state.data_dir}/sub")
+    out = browse.list_files(state, {"path": ".", "limit": 200})
+    lines = out["text"].split("\n")
+    assert lines[-1] == '[fileops: showing 1-200 of 209 entries. Next: list_files(path=".", offset=200)]'
+    body = lines[:-1]
+    assert len(body) == 201  # header + 200 entries
+    names = [line.split("\t")[0] for line in body[1:]]
+    assert names == sorted(names, key=lambda n: (n.casefold(), n))
+    nxt = browse.list_files(state, {"path": ".", "limit": 200, "offset": 200})
+    assert nxt["text"].endswith("End of file.]")
+    full = browse.list_files(state, {"path": ".", "limit": 500})["text"].split("\n")
+    assert full[0] == "name\tsize\ttype\tmtime\tsource"
+    row = next(line for line in full if line.startswith("b.txt\t"))
+    cells = row.split("\t")
+    assert cells[1] == str(len("output-version"))
+    assert cells[2] == "text/plain"
+    assert cells[3].endswith("Z") and "T" in cells[3]
+    assert cells[4] == "output"
+    assert any(line.startswith("sub/\t") for line in full)
+
+
+def test_list_files_recursive_walks_data_subdirectories(state):
+    os.makedirs(f"{state.data_dir}/sub/deep")
+    put(state, "sub/one.csv", "a\n1\n")
+    put(state, "sub/deep/two.md", "# t")
+    flat = browse.list_files(state, {"path": "."})["text"]
+    assert "sub/one.csv" not in flat
+    deep = browse.list_files(state, {"path": ".", "recursive": True})["text"]
+    assert "sub/one.csv\t" in deep and "sub/deep/two.md\t" in deep
+
+
+def test_list_files_on_a_missing_path_says_what_to_do(state):
+    out = browse.list_files(state, {"path": "nope"})
+    assert out["ok"] is False
+    assert "not found" in out["text"]
+
+
+def test_find_files_double_star(state):
+    os.makedirs(f"{state.data_dir}/sub/deep")
+    put(state, "top.csv", "a")
+    put(state, "sub/mid.csv", "a")
+    put(state, "sub/deep/low.csv", "a")
+    put(state, "sub/note.txt", "a")
+    put(state, "x1.csv", "a")
+    out = browse.find(state, {"pattern": "**/*.csv"})["text"]
+    for name in ("top.csv", "sub/mid.csv", "sub/deep/low.csv"):
+        assert name in out
+    assert "note.txt" not in out
+    shallow = browse.find(state, {"pattern": "*.csv"})["text"]
+    assert "top.csv" in shallow and "sub/mid.csv" not in shallow
+    one = browse.find(state, {"pattern": "x?.csv"})["text"]
+    assert "x1.csv" in one and "top.csv" not in one
+    limited = browse.find(state, {"pattern": "**/*.csv", "limit": 2})["text"].split("\n")
+    assert len(limited) == 3
+    assert limited[-1].startswith("[fileops: showing 1-2 of 4 matches. Next: find_files(")
+
+
+def test_find_files_with_no_match_says_so(state):
+    out = browse.find(state, {"pattern": "*.zzz"})
+    assert out["ok"] is True
+    assert "no files match" in out["text"].lower()
+
+
+@pytest.mark.parametrize(
+    "pattern,path,expected",
+    [
+        ("*.csv", "a.csv", True),
+        ("*.csv", "d/a.csv", False),
+        ("**/*.csv", "a.csv", True),
+        ("**/*.csv", "d/e/a.csv", True),
+        ("d/**", "d/e/f.txt", True),
+        ("?.txt", "a.txt", True),
+        ("?.txt", "ab.txt", False),
+        ("a.b", "axb", False),
+        ("[x].txt", "[x].txt", True),
+        ("d/*/z", "d/y/z", True),
+        ("d/*/z", "d/y/w/z", False),
+    ],
+)
+def test_glob_to_regex_table(pattern, path, expected):
+    assert bool(browse.glob_to_regex(pattern).fullmatch(path)) is expected
+
+
+def test_list_and_find_leave_no_ledger_entry(state):
+    put(state, "a.txt", "x")
+    browse.list_files(state, {"path": "."})
+    browse.find(state, {"pattern": "*"})
+    assert state.ledger.get("a.txt") is None

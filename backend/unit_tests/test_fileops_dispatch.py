@@ -16,8 +16,12 @@ def state(tmp_path):
     return RunState(str(tmp_path / "data"), str(tmp_path / "output"), str(tmp_path / "work"))
 
 
-def test_read_op_returns_the_result_shape(state):
-    out = dispatch_module.dispatch("read", {"path": "a.txt"}, state)
+@pytest.mark.parametrize(
+    "op,args",
+    [("read", {"path": "a.txt"}), ("list", {"path": "."}), ("find", {"pattern": "*.txt"})],
+)
+def test_read_op_returns_the_result_shape(state, op, args):
+    out = dispatch_module.dispatch(op, args, state)
     assert set(out) == {"ok", "text", "images", "delta", "delivered", "not_delivered"}
     assert out["ok"] is True
 

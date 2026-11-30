@@ -6,12 +6,12 @@ with one plain sentence. Only an unknown op name is a programming error.
 
 from __future__ import annotations
 
-from . import readers, render
+from . import browse, readers, render
 
 READ_OPS = frozenset({"inspect", "list", "find", "grep", "read"})
 MUTATING_OPS = frozenset({"write", "edit"})
 
-_HANDLERS = {"read": readers.read}
+_HANDLERS = {"read": readers.read, "list": browse.list_files, "find": browse.find}
 
 
 def dispatch(op: str, args: dict, state) -> dict:
