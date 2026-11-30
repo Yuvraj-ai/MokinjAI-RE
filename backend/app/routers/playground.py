@@ -8,6 +8,7 @@ never a 403 leak.
 
 import asyncio
 import json
+from collections.abc import Sequence
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, UploadFile
@@ -21,6 +22,7 @@ from app.logging import logger
 from app.middleware.rbac import require_workspace_role
 from app.models.agent import Agent
 from app.models.chat import ChatMessage, ChatSession
+from app.models.chat_file import ChatFile
 from app.models.execution import Execution
 from app.models.llm_profile import LlmProfile
 from app.models.workspace import WorkspaceMember
@@ -235,7 +237,9 @@ def _to_response(row: ChatSession) -> ChatSessionResponse:
     )
 
 
-def _to_message_response(row: ChatMessage) -> ChatMessageResponse:
+def _to_message_response(
+    row: ChatMessage, attachments: Sequence[ChatFileResponse] = ()
+) -> ChatMessageResponse:
     return ChatMessageResponse(
         id=row.id,
         session_id=row.session_id,
@@ -250,8 +254,39 @@ def _to_message_response(row: ChatMessage) -> ChatMessageResponse:
         execution_id=row.execution_id,
         output_format=row.output_format or DEFAULT_OUTPUT_FORMAT,
         openui_repair=row.openui_repair,
+        attachments=list(attachments),
         created_at=row.created_at,
     )
+
+
+async def _attachments_by_message(
+    db: AsyncSession, workspace_id: str, session_id: str
+) -> dict[str, list[ChatFileResponse]]:
+    """Every linked chat file of the session in one query, grouped by message id.
+
+    Files persisted in one turn share a created_at (the transaction's now()), so the
+    filename and id break ties into a stable order.
+    """
+    rows = (
+        (
+            await db.execute(
+                select(ChatFile)
+                .where(
+                    ChatFile.workspace_id == workspace_id,
+                    ChatFile.session_id == session_id,
+                    ChatFile.message_id.is_not(None),
+                )
+                .order_by(ChatFile.created_at, ChatFile.filename, ChatFile.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    now = datetime.now(timezone.utc)
+    grouped: dict[str, list[ChatFileResponse]] = {}
+    for row in rows:
+        grouped.setdefault(row.message_id, []).append(chat_file_response(row, now))
+    return grouped
 
 
 async def _load_session(
@@ -355,9 +390,13 @@ async def get_session(
         .scalars()
         .all()
     )
+    attachments = await _attachments_by_message(db, workspace_id, session_id)
     detail = ChatSessionDetailResponse(
         **_to_response(row).model_dump(),
-        messages=[_to_message_response(message) for message in messages],
+        messages=[
+            _to_message_response(message, attachments.get(message.id, []))
+            for message in messages
+        ],
     )
     return detail
 

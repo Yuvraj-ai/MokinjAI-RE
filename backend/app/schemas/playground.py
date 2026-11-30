@@ -5,6 +5,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.chat_file import ChatFileResponse
 from app.services.output_formats import ALL_OUTPUT_FORMATS, DEFAULT_OUTPUT_FORMAT
 
 
@@ -47,6 +48,9 @@ class ChatMessageResponse(BaseModel):
     # the feature have none and read as Markdown.
     output_format: str = DEFAULT_OUTPUT_FORMAT
     openui_repair: dict[str, Any] | None = None
+    # Chat files linked to this message (uploads on a user turn, generated files on a
+    # reply), with their status so an expired file can read "no longer available".
+    attachments: list[ChatFileResponse] = []
     created_at: datetime
 
 
