@@ -145,3 +145,13 @@ def test_xlsx_office_section():
 def test_xlsx_base_only_paragraph():
     assert "cannot recalculate" in pack_text("xlsx", False)
     assert "cannot recalculate" not in pack_text("xlsx", True)
+
+
+def test_docx_office_section():
+    assert "office_render" in pack_text("docx", True)
+    assert "office_render" not in pack_text("docx", False)
+
+
+def test_docx_base_only_paragraph():
+    assert "layout was not checked" in pack_text("docx", False)
+    assert "layout was not checked" not in pack_text("docx", True)
