@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from . import kinds, render
 from .limits import FIND_DEFAULT_LIMIT, GREP_DEFAULT_LIMIT, LEDGER_HASH_MAX_BYTES, LIST_DEFAULT_LIMIT
 from .paths import Entry
-from .validators import MAX_ZIP_ENTRIES, FileOpsError, is_encrypted, is_macro_enabled, zip_entry_count
+from .validators import MAX_ZIP_ENTRIES, FileOpsError, is_encrypted, is_macro_enabled, zip_entry_count, zip_precheck
 
 _HEAD_BYTES = 512
 _SNIFF_BYTES = 64 * 1024
@@ -351,6 +351,11 @@ def inspect(state, args: dict) -> dict:
         if ratio is not None:
             lines.append(f"zip_ratio: {ratio}")
     try:
+        if data.startswith(b"PK\x03\x04"):
+            # R6: the archive pre-check runs before any library opens an OOXML file.
+            if not readable:
+                raise FileOpsError("zip_limits", "archive too large to check")
+            zip_precheck(data)
         lines.extend(_library_details(kind, resolved.real))
     except Exception:  # noqa: BLE001 - missing libraries or an unreadable file omit the field
         pass

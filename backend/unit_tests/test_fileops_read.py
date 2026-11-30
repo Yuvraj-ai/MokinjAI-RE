@@ -443,3 +443,18 @@ def test_read_of_a_zip_bomb_docx_is_refused_before_opening(state, monkeypatch):
     assert out["text"] == "'bomb.docx' failed the archive safety check (zip_limits); it was not opened"
     assert calls == []
     assert state.ledger.get("bomb.docx") is None
+
+
+def test_inspect_of_a_zip_bomb_xlsx_never_opens_it_with_openpyxl(state, monkeypatch):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_BZIP2) as archive:
+        archive.writestr("[Content_Types].xml", b"<Types/>")
+        archive.writestr("xl/workbook.xml", b"<workbook/>")
+        archive.writestr("xl/worksheets/sheet1.xml", b"\x00" * 20_000_000)
+    put(state, "bomb.xlsx", buffer.getvalue(), binary=True)
+    calls = []
+    monkeypatch.setattr(readers.office, "sheet_summaries", lambda real: calls.append(real) or ["x"])
+    out = browse.inspect(state, {"path": "bomb.xlsx"})
+    assert out["ok"] is True
+    assert "sheets:" not in out["text"]
+    assert calls == []
