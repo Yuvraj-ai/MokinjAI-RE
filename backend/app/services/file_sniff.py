@@ -6,18 +6,16 @@ uses it as a type check only; chat uploads and generated files add
 `strict_validate` on top.
 """
 
-import io
-import zipfile
-
 from app.services.sandbox.fileops import (
-    MAX_ZIP_ENTRIES,
     FileOpsError,
     is_encrypted,
     strict_json,
     strict_utf8,
-    zip_entry_count,
     zip_precheck,
 )
+
+# `content_family` and `_office_family` live in fileops.kinds; the names stay exported here.
+from app.services.sandbox.fileops.kinds import _office_family, content_family  # noqa: F401
 from app.utils.errors import BadRequestException
 
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -51,12 +49,6 @@ _FAMILY_MIME = {
     "pptx": PPTX,
 }
 
-_OOXML_MAIN_PART = {
-    "word/document.xml": "docx",
-    "xl/workbook.xml": "xlsx",
-    "ppt/presentation.xml": "pptx",
-}
-
 _TEXT_TYPES = frozenset({"text/plain", "text/markdown", "text/csv", "application/json"})
 
 _EXTENSION_MIME = {
@@ -74,42 +66,6 @@ class FileTypeError(BadRequestException):
 
 class FileInvalidError(BadRequestException):
     """The content fails a strict rule (`invalid_file: <code>`)."""
-
-
-def _office_family(data: bytes) -> str:
-    count = zip_entry_count(data)
-    if count is None or count > MAX_ZIP_ENTRIES:
-        return "binary"
-    try:
-        with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            names = set(zf.namelist())
-    except (zipfile.BadZipFile, RuntimeError, ValueError, OSError, NotImplementedError):
-        return "binary"
-    if "[Content_Types].xml" not in names:
-        return "binary"
-    for part, family in _OOXML_MAIN_PART.items():
-        if part in names:
-            return family
-    return "binary"
-
-
-def content_family(data: bytes) -> str:
-    """The family of the bytes: an image or document type, `text` or `binary`."""
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "png"
-    if data.startswith(b"\xff\xd8\xff"):
-        return "jpeg"
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return "webp"
-    if data.startswith((b"GIF87a", b"GIF89a")):
-        return "gif"
-    if data.startswith(b"%PDF-"):
-        return "pdf"
-    if data.startswith(b"PK\x03\x04"):
-        return _office_family(data)
-    if b"\x00" in data:
-        return "binary"
-    return "text"
 
 
 def _text_mime(allow_list: frozenset[str], declared: str | None, filename: str | None) -> str:

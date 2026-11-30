@@ -92,7 +92,9 @@ def test_a_pdf_header_followed_by_a_zip_is_pdf_family():
 
 def test_a_zip_with_too_many_entries_is_not_opened(monkeypatch):
     data = zip_bytes({"[Content_Types].xml": b"<T/>", "word/document.xml": b"<w/>", "a": b"", "b": b"", "c": b""})
-    monkeypatch.setattr(file_sniff, "MAX_ZIP_ENTRIES", 3)
+    from app.services.sandbox.fileops import kinds
+
+    monkeypatch.setattr(kinds, "MAX_ZIP_ENTRIES", 3)  # the limit is read where content_family now lives
 
     def boom(*args, **kwargs):
         raise AssertionError("zip must not be opened")
