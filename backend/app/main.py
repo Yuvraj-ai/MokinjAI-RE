@@ -38,6 +38,7 @@ from app.websocket.execution_ws import execution_websocket
 from app.services.otp_store import otp_store
 from app.services.sessions import prune_expired_sessions
 from app.database import async_session
+from app.services.file_sweeper import file_sweep_loop
 
 settings = get_settings()
 
@@ -79,8 +80,10 @@ async def lifespan(app: FastAPI):
             seconds_until_prune -= 60
 
     cleanup_task = asyncio.create_task(cleanup_loop())
+    sweep_task = asyncio.create_task(file_sweep_loop(settings.FILES_SWEEP_INTERVAL_SECONDS))
     yield
     cleanup_task.cancel()
+    sweep_task.cancel()
     logger.info("Application shutdown")
 
 

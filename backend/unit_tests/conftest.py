@@ -316,3 +316,38 @@ def pytest_collection_modifyitems(config, items):
         if "docker" in item.keywords:
             item.add_marker(skip)
 
+
+# --------------------------------------------------------------------------- #
+# Isolation from the real database and bucket (file store spec R21)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.fixture
+def memory_storage():
+    """The one in-memory storage a test sees through every patched `get_storage`."""
+    from unit_tests.fakes_storage import MemoryStorage
+
+    return MemoryStorage()
+
+
+@pytest.fixture(autouse=True)
+def isolate_purge_side_effects(session_factory, memory_storage, monkeypatch):
+    """Delete endpoints schedule a background purge that opens its own session and calls
+    `get_storage()`. Point both at the test database and `memory_storage` so no test
+    reaches the repo-root `.env` database or bucket. A test may patch again."""
+    import importlib
+
+    monkeypatch.setattr("app.services.file_sweeper.async_session", session_factory)
+    for name in (
+        "app.services.file_sweeper",
+        "app.routers.files",
+        "app.routers.playground",
+        "app.routers.chat_files",
+    ):
+        try:
+            module = importlib.import_module(name)
+        except ModuleNotFoundError:
+            continue
+        if hasattr(module, "get_storage"):
+            monkeypatch.setattr(f"{name}.get_storage", lambda: memory_storage)
+
