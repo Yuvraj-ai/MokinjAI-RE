@@ -326,11 +326,35 @@ async def _run_test(
     )
 
 
-def _sources_blob(sources: dict[str, str], default_window: bool) -> dict | None:
+def _sources_blob(
+    sources: dict[str, str], default_window: bool, inputs_unconfirmed: bool = False
+) -> dict | None:
     blob: dict = dict(sources)
     if default_window:
         blob["default_window"] = True
+    if inputs_unconfirmed:
+        blob["inputs_unconfirmed"] = True
     return blob or None
+
+
+def _resolve_inputs(m: ModelInput, row: LlmProfile | None) -> tuple[list[str], str | None, bool]:
+    """(modalities, inputs source, unconfirmed) for a submitted hosted row.
+
+    The server decides what is a user edit; a client can never claim a source or the flag.
+    """
+    stored = (row.metadata_sources or {}) if row is not None else {}
+    if row is not None and "input_modalities" not in m.model_fields_set:
+        # An older client never clobbers a stored value.
+        return (
+            normalise_input_modalities(row.input_modalities),
+            stored.get("inputs"),
+            bool(stored.get("inputs_unconfirmed")),
+        )
+    modalities = normalise_input_modalities(m.input_modalities)
+    if row is None or modalities != normalise_input_modalities(row.input_modalities):
+        # A new row or a changed value is a user edit: user-owned, no source, not flagged.
+        return modalities, None, False
+    return modalities, stored.get("inputs"), bool(stored.get("inputs_unconfirmed"))
 
 
 async def _discover_models(provider: str, api_key: str) -> tuple[ListResult, list[DiscoveredModel]]:
@@ -352,7 +376,8 @@ def _apply_discovered(row: LlmProfile, found: DiscoveredModel) -> None:
     row.input_price_per_million = found.input_price or 0.0
     row.output_price_per_million = found.output_price or 0.0
     row.cache_price_per_million = found.cache_read_price or 0.0
-    row.metadata_sources = _sources_blob(found.sources, found.default_window)
+    row.metadata_sources = _sources_blob(found.sources, found.default_window, found.inputs_unconfirmed)
+    row.input_modalities = found.input_modalities
 
 
 async def _run_hosted(
@@ -423,6 +448,7 @@ async def _run_hosted(
                 and not lookup_max_input_tokens(request.provider, m.model_id)
             )
             row = existing_models.get(m.id) if m.id else None
+            stored_row = row
             if row is None:
                 row = LlmProfile(workspace_id=workspace_id)
                 row.connection = conn
@@ -437,7 +463,12 @@ async def _run_hosted(
             row.input_price_per_million = m.input_price_per_million
             row.output_price_per_million = m.output_price_per_million
             row.cache_price_per_million = m.cache_price_per_million
-            row.metadata_sources = _sources_blob(dict(m.sources), window_defaulted)
+            modalities, inputs_source, unconfirmed = _resolve_inputs(m, stored_row)
+            row_sources = {k: v for k, v in m.sources.items() if k != "inputs"}
+            if inputs_source:
+                row_sources["inputs"] = inputs_source
+            row.input_modalities = modalities
+            row.metadata_sources = _sources_blob(row_sources, window_defaulted, unconfirmed)
             if m.model_id in listed_ids:
                 row.status, row.last_error = "verified", None
             else:
@@ -465,6 +496,7 @@ async def _run_hosted(
         ],
         provider=response,
         defaulted=defaulted,
+        inputs_unconfirmed=[m.model_id for m in response.models if m.inputs_unconfirmed],
     )
 
 

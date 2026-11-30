@@ -100,6 +100,8 @@ def _as_input(model, **changes):
         "cache_price_per_million": model["cache_price_per_million"],
         "sources": model["sources"],
         "default_window": model["default_window"],
+        "input_modalities": model["input_modalities"],
+        "inputs_unconfirmed": model["inputs_unconfirmed"],
     }
     data.update(changes)
     return data
@@ -557,3 +559,175 @@ async def test_hosted_create_with_zero_chat_models_is_not_saved(
     assert body["connection"]["field"] == "api_key"
     assert body["connection"]["error"] == "This key has no chat models available"
     assert (await db_session.execute(select(LlmProviderConnection))).scalars().all() == []
+
+
+# --- model Inputs (Text, Image) -------------------------------------------------------
+
+INPUT_LISTED = [
+    _listed("claude-a", display_name="Claude A", context_window=200000, max_output_tokens=64000, image_input=True),
+    _listed("claude-nolimit"),
+]
+
+
+async def _post_models(client, headers, workspace, provider, models):
+    response = await client.post(
+        _url(workspace, f"/{provider['id']}/test"),
+        json=_body(api_key="", models=models),
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def _create_with_inputs(client, headers, workspace, monkeypatch):
+    state = _patch(monkeypatch, listed=INPUT_LISTED)
+    created = await _create(client, headers, workspace)
+    models = {m["model_id"]: m for m in created["provider"]["models"]}
+    return state, created, models["claude-a"], models["claude-nolimit"]
+
+
+@pytest.mark.asyncio
+async def test_create_stores_modalities_source_and_flag(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    _, created, a, nolimit = await _create_with_inputs(client, auth_headers, test_workspace, monkeypatch)
+    assert a["input_modalities"] == ["text", "image"]
+    assert a["sources"]["inputs"] == "anthropic"
+    assert a["inputs_unconfirmed"] is False
+    assert nolimit["input_modalities"] == ["text"]
+    assert "inputs" not in nolimit["sources"]
+    assert nolimit["inputs_unconfirmed"] is True
+    row = (
+        await db_session.execute(select(LlmProfile).where(LlmProfile.model_id == "claude-nolimit"))
+    ).scalar_one()
+    assert row.metadata_sources["inputs_unconfirmed"] is True
+    assert created["inputs_unconfirmed"] == ["claude-nolimit"]
+
+
+@pytest.mark.asyncio
+async def test_update_without_input_modalities_keeps_stored_inputs_source_and_flag(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    _, created, a, nolimit = await _create_with_inputs(client, auth_headers, test_workspace, monkeypatch)
+    models = []
+    for m in (a, nolimit):
+        data = _as_input(m)
+        data.pop("input_modalities")
+        data.pop("inputs_unconfirmed")
+        models.append(data)
+    body = await _post_models(client, auth_headers, test_workspace, created["provider"], models)
+    after = {m["model_id"]: m for m in body["provider"]["models"]}
+    assert after["claude-a"]["input_modalities"] == ["text", "image"]
+    assert after["claude-a"]["sources"]["inputs"] == "anthropic"
+    assert after["claude-nolimit"]["inputs_unconfirmed"] is True
+    assert after["claude-nolimit"]["input_modalities"] == ["text"]
+
+
+@pytest.mark.asyncio
+async def test_update_with_changed_inputs_drops_source_and_flag_whatever_the_client_sent(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    _, created, a, nolimit = await _create_with_inputs(client, auth_headers, test_workspace, monkeypatch)
+    models = [
+        _as_input(nolimit, input_modalities=["text", "image"], inputs_unconfirmed=True),
+        _as_input(a, input_modalities=["text"], sources=a["sources"]),
+    ]
+    body = await _post_models(client, auth_headers, test_workspace, created["provider"], models)
+    after = {m["model_id"]: m for m in body["provider"]["models"]}
+    assert after["claude-nolimit"]["input_modalities"] == ["text", "image"]
+    assert after["claude-nolimit"]["inputs_unconfirmed"] is False
+    assert "inputs" not in after["claude-nolimit"]["sources"]
+    assert after["claude-a"]["input_modalities"] == ["text"]
+    assert "inputs" not in after["claude-a"]["sources"]
+    assert after["claude-a"]["inputs_unconfirmed"] is False
+    assert body["inputs_unconfirmed"] == []
+
+
+@pytest.mark.asyncio
+async def test_update_with_equal_inputs_keeps_stored_source_and_flag(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    _, created, a, nolimit = await _create_with_inputs(client, auth_headers, test_workspace, monkeypatch)
+    models = [_as_input(a, name="Renamed"), _as_input(nolimit)]
+    body = await _post_models(client, auth_headers, test_workspace, created["provider"], models)
+    after = {m["model_id"]: m for m in body["provider"]["models"]}
+    assert after["claude-a"]["name"] == "Renamed"
+    assert after["claude-a"]["sources"]["inputs"] == "anthropic"
+    assert after["claude-nolimit"]["inputs_unconfirmed"] is True
+
+
+@pytest.mark.asyncio
+async def test_client_sent_inputs_source_and_flag_are_ignored(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    _, created, a, nolimit = await _create_with_inputs(client, auth_headers, test_workspace, monkeypatch)
+    provider = created["provider"]
+    # The creator edits both rows, so both become user-owned.
+    edited = [
+        _as_input(a, input_modalities=["text"]),
+        _as_input(nolimit, input_modalities=["text", "image"]),
+    ]
+    body = await _post_models(client, auth_headers, test_workspace, provider, edited)
+    owned = {m["model_id"]: m for m in body["provider"]["models"]}
+    assert all("inputs" not in m["sources"] and not m["inputs_unconfirmed"] for m in owned.values())
+
+    # (1) A user-owned row that claims a source and the flag stays user-owned.
+    forged = [
+        _as_input(owned["claude-a"], sources={"inputs": "openrouter"}, inputs_unconfirmed=True),
+        _as_input(owned["claude-nolimit"]),
+    ]
+    body = await _post_models(client, auth_headers, test_workspace, provider, forged)
+    after = {m["model_id"]: m for m in body["provider"]["models"]}
+    assert "inputs" not in after["claude-a"]["sources"]
+    assert after["claude-a"]["inputs_unconfirmed"] is False
+
+    # (3) A new row that claims both stores neither.
+    new = {
+        "model_id": "claude-new",
+        "name": "New",
+        "context_window": 1000,
+        "input_price_per_million": 0,
+        "output_price_per_million": 0,
+        "cache_price_per_million": 0,
+        "sources": {"inputs": "openrouter"},
+        "inputs_unconfirmed": True,
+    }
+    body = await _post_models(
+        client, auth_headers, test_workspace, provider, [_as_input(m) for m in after.values()] + [new]
+    )
+    added = {m["model_id"]: m for m in body["provider"]["models"]}["claude-new"]
+    assert "inputs" not in added["sources"]
+    assert added["inputs_unconfirmed"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_flagged_row_stays_flagged_when_the_client_clears_the_flag(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    _, created, a, nolimit = await _create_with_inputs(client, auth_headers, test_workspace, monkeypatch)
+    models = [_as_input(a), _as_input(nolimit, inputs_unconfirmed=False)]
+    body = await _post_models(client, auth_headers, test_workspace, created["provider"], models)
+    after = {m["model_id"]: m for m in body["provider"]["models"]}
+    assert after["claude-nolimit"]["inputs_unconfirmed"] is True
+
+
+@pytest.mark.asyncio
+async def test_hand_added_hosted_row_is_user_owned(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    _, created, a, nolimit = await _create_with_inputs(client, auth_headers, test_workspace, monkeypatch)
+    new = {
+        "model_id": "claude-hand",
+        "name": "Hand",
+        "context_window": 1000,
+        "input_price_per_million": 0,
+        "output_price_per_million": 0,
+        "cache_price_per_million": 0,
+        "input_modalities": ["text", "image"],
+    }
+    models = [_as_input(a), _as_input(nolimit), new]
+    body = await _post_models(client, auth_headers, test_workspace, created["provider"], models)
+    hand = {m["model_id"]: m for m in body["provider"]["models"]}["claude-hand"]
+    assert hand["input_modalities"] == ["text", "image"]
+    assert "inputs" not in hand["sources"]
+    assert hand["inputs_unconfirmed"] is False
