@@ -30,6 +30,7 @@ backend/
   services (selected):
     agent_runtime / agent_composition / agent_capabilities / agent_tools / agent_validation / agent_dependencies
     agent_resilience (tool retry/error/failure-limit middleware, ToolTimeoutError, queue limits)
+    file_guides/ (instruction packs: xlsx, docx, pptx, pdf, common; loader renders {{office}} sections)
     llm_backfill (turns legacy LLM profiles into provider connections + models)
     structured_output (pure compiler, no DB)   skill (compiler)   tool_schema (AST extraction)
     connector_catalog / connector_runtime      web_search         model_profiles / llm_probe
