@@ -52,7 +52,8 @@ def test_openrouter_limits_when_provider_has_none_and_name_falls_back():
 def test_langchain_limits_when_openrouter_empty_and_no_prices():
     # gpt-4o-mini has a LangChain card; OpenRouter returned nothing.
     [m] = discover("openai", [_listed("gpt-4o-mini")], {})
-    assert m.sources == {"limits": "langchain"}
+    # The card also answers image input, so the inputs source is present; the groups under test are not.
+    assert m.sources["limits"] == "langchain"
     assert m.input_price is None and m.output_price is None and m.cache_read_price is None
     assert "prices" not in m.sources
     assert m.name == "gpt-4o-mini"
@@ -133,3 +134,82 @@ def test_openai_embedding_and_other_non_chat_ids_are_always_dropped(monkeypatch)
 def test_openai_normal_gpt_id_is_kept():
     catalog = {"openai/gpt-4o": _entry(context_window=128000, text_output=True)}
     assert [m.model_id for m in discover("openai", [_listed("gpt-4o")], catalog)] == ["gpt-4o"]
+
+
+# --- image input ----------------------------------------------------------------------
+
+
+def _card(monkeypatch, image_input):
+    monkeypatch.setattr(
+        "app.services.model_discovery.langchain_card",
+        lambda provider, model_id: _entry(image_input=image_input),
+    )
+
+
+def test_provider_answer_wins_and_names_the_provider(monkeypatch):
+    _card(monkeypatch, False)
+    catalog = {"anthropic/claude-x": _entry(image_input=False)}
+    [m] = discover("anthropic", [_listed("claude-x", image_input=True)], catalog)
+    assert m.input_modalities == ["text", "image"]
+    assert m.sources["inputs"] == "anthropic"
+    assert m.inputs_unconfirmed is False
+
+
+def test_provider_source_names_per_provider(monkeypatch):
+    _card(monkeypatch, None)
+    [g] = discover("gemini", [_listed("gem-x", chat=True, image_input=True)], {})
+    assert g.sources["inputs"] == "google"
+    catalog = {"openai/gpt-x": _entry(text_output=True)}
+    [o] = discover("openai", [_listed("gpt-x", image_input=True)], catalog)
+    assert o.sources["inputs"] == "openai"
+
+
+def test_openrouter_answers_when_the_provider_is_silent(monkeypatch):
+    _card(monkeypatch, None)
+    catalog = {"anthropic/claude-x": _entry(image_input=True)}
+    [m] = discover("anthropic", [_listed("claude-x")], catalog)
+    assert m.input_modalities == ["text", "image"]
+    assert m.sources["inputs"] == "openrouter"
+
+
+def test_langchain_answers_last(monkeypatch):
+    _card(monkeypatch, True)
+    catalog = {"anthropic/claude-x": _entry(image_input=None)}
+    [m] = discover("anthropic", [_listed("claude-x")], catalog)
+    assert m.input_modalities == ["text", "image"]
+    assert m.sources["inputs"] == "langchain"
+    assert m.inputs_unconfirmed is False
+
+
+def test_false_is_an_answer_and_is_not_overridden(monkeypatch):
+    _card(monkeypatch, True)
+    catalog = {"anthropic/claude-x": _entry(image_input=True)}
+    [m] = discover("anthropic", [_listed("claude-x", image_input=False)], catalog)
+    assert m.input_modalities == ["text"]
+    assert m.sources["inputs"] == "anthropic"
+    assert m.inputs_unconfirmed is False
+
+
+def test_openrouter_false_is_confirmed_text_only(monkeypatch):
+    _card(monkeypatch, True)
+    catalog = {"anthropic/claude-x": _entry(image_input=False)}
+    [m] = discover("anthropic", [_listed("claude-x")], catalog)
+    assert m.input_modalities == ["text"]
+    assert m.sources["inputs"] == "openrouter"
+    assert m.inputs_unconfirmed is False
+
+
+def test_no_answer_is_text_only_and_flagged(monkeypatch):
+    _card(monkeypatch, None)
+    [m] = discover("anthropic", [_listed("claude-x")], {})
+    assert m.input_modalities == ["text"]
+    assert "inputs" not in m.sources
+    assert m.inputs_unconfirmed is True
+
+
+def test_limits_and_prices_sources_are_unchanged_by_inputs(monkeypatch):
+    _card(monkeypatch, None)
+    catalog = {"anthropic/claude-x": _entry(input_price=3.0, output_price=15.0)}
+    listed = [_listed("claude-x", context_window=200000, max_output_tokens=64000)]
+    [m] = discover("anthropic", listed, catalog)
+    assert m.sources == {"limits": "anthropic", "prices": "openrouter"}

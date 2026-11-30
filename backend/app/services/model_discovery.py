@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from app.services.model_catalog import CatalogEntry, langchain_card, match_openrouter
+from app.services.model_inputs import normalise_input_modalities
 from app.services.provider_models import ListedModel
 
 DEFAULT_CONTEXT_WINDOW = 120_000
@@ -15,6 +16,7 @@ DEFAULT_CONTEXT_WINDOW = 120_000
 _NON_CHAT_WORDS = ("embedding", "moderation", "tts", "whisper", "dall-e", "transcribe")
 
 _LIMITS_SOURCE = {"anthropic": "anthropic", "gemini": "google"}
+_INPUTS_SOURCE = {"openai": "openai", "anthropic": "anthropic", "gemini": "google"}
 
 
 @dataclass
@@ -28,6 +30,8 @@ class DiscoveredModel:
     cache_read_price: float | None
     sources: dict[str, str] = field(default_factory=dict)
     default_window: bool = False
+    input_modalities: list[str] = field(default_factory=lambda: ["text"])
+    inputs_unconfirmed: bool = False
 
 
 def _is_chat(provider: str, listed: ListedModel, router: CatalogEntry | None, card: CatalogEntry | None) -> bool:
@@ -96,6 +100,18 @@ def discover(
             sources["prices"] = "openrouter"
 
         name = item.display_name or (router.name if router else None) or item.model_id
+        # Inputs: provider list, then OpenRouter, then LangChain. The first answer wins and
+        # False is an answer; only None falls through. No answer: text only, flagged.
+        image: bool | None = None
+        for source, answer in (
+            (_INPUTS_SOURCE[provider], item.image_input),
+            ("openrouter", router.image_input if router else None),
+            ("langchain", card.image_input if card else None),
+        ):
+            if answer is not None:
+                image = answer
+                sources["inputs"] = source
+                break
         out.append(
             DiscoveredModel(
                 model_id=item.model_id,
@@ -107,6 +123,8 @@ def discover(
                 cache_read_price=cache_price,
                 sources=sources,
                 default_window=default_window,
+                input_modalities=normalise_input_modalities(["image"] if image else []),
+                inputs_unconfirmed=image is None,
             )
         )
     return out
