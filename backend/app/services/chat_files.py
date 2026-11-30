@@ -22,6 +22,8 @@ from app.config import get_settings
 from app.models.chat_file import ChatFile
 from app.models.knowledge import DOCUMENT_STATUS_STORED, Document, FileFolder
 from app.schemas.chat_file import ChatFileResponse, PreviewKind
+from app.services.file_switches import resolve_file_switches
+from app.services.model_inputs import accepts_image
 from app.services.file_sniff import (
     CHAT_UPLOAD_MIME_TYPES,
     DOCX,
@@ -136,8 +138,20 @@ def chat_upload_ceiling() -> int:
 
 
 def check_upload_allowed(agent, profile, category: str) -> None:
-    """Seam for area h: decide whether this agent accepts this category of upload."""
-    return None
+    """Refuse an upload the agent's file switches or its model do not allow.
+
+    The switch is checked before the model, so an agent with the switch off answers
+    `media_upload_off` whatever the model accepts. Other categories are unchanged.
+    """
+    switches = resolve_file_switches(agent)
+    if category == "document":
+        if not switches.document_upload:
+            raise BadRequestException("document_upload_off")
+    elif category == "image":
+        if not switches.media_upload:
+            raise BadRequestException("media_upload_off")
+        if not accepts_image(getattr(profile, "input_modalities", None)):
+            raise BadRequestException("media_type_not_supported")
 
 
 async def _remove_quietly(storage, key: str) -> None:

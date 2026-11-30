@@ -19,8 +19,14 @@ from unit_tests.file_samples import (
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
-async def _agent(db, workspace_id, name="Helper"):
-    agent = Agent(workspace_id=workspace_id, name=name, llm_profile_id=None, system_prompt="", params={})
+DOCUMENT_UPLOAD_ON = {"document_upload": True, "document_output": False, "media_upload": []}
+
+
+async def _agent(db, workspace_id, name="Helper", files=DOCUMENT_UPLOAD_ON):
+    agent = Agent(
+        workspace_id=workspace_id, name=name, llm_profile_id=None, system_prompt="", params={},
+        files=files,
+    )
     db.add(agent)
     await db.commit()
     await db.refresh(agent)
@@ -148,10 +154,53 @@ async def test_the_seam_can_refuse_before_anything_is_stored(
     assert memory_storage.objects == {}
 
 
-async def test_image_upload_answers_400_media_type_not_supported_until_area_i(upload, chat_session):
-    res = await upload(chat_session.id, "a.png", png_bytes(), "image/png")
+async def test_image_upload_answers_400_media_type_not_supported_until_area_i(
+    upload, db_session, test_workspace
+):
+    agent = await _agent(
+        db_session, test_workspace.id, "Imager",
+        files={"document_upload": True, "document_output": False, "media_upload": ["image"]},
+    )
+    chat = await _session(db_session, test_workspace.id, agent.id)
+    res = await upload(chat.id, "a.png", png_bytes(), "image/png")
     assert res.status_code == 400
     assert "media_type_not_supported" in res.text
+
+
+async def test_upload_route_answers_the_codes(upload, db_session, test_workspace):
+    off = await _agent(db_session, test_workspace.id, "Off", files=None)
+    off_session = await _session(db_session, test_workspace.id, off.id)
+    res = await upload(off_session.id, "plan.docx", minimal_docx(), DOCX)
+    assert res.status_code == 400
+    assert res.json() == {"detail": "document_upload_off"}
+
+    docs = await _agent(db_session, test_workspace.id, "Docs")
+    docs_session = await _session(db_session, test_workspace.id, docs.id)
+    res = await upload(docs_session.id, "a.png", png_bytes(), "image/png")
+    assert res.status_code == 400
+    assert res.json() == {"detail": "media_upload_off"}
+    res = await upload(docs_session.id, "plan.docx", minimal_docx(), DOCX)
+    assert res.status_code == 201
+
+    imager = await _agent(
+        db_session, test_workspace.id, "Imager2", files={"media_upload": ["image"]}
+    )
+    imager_session = await _session(db_session, test_workspace.id, imager.id)
+    res = await upload(imager_session.id, "a.png", png_bytes(), "image/png")
+    assert res.status_code == 400
+    assert res.json() == {"detail": "media_type_not_supported"}
+
+
+async def test_v1_session_upload_is_404_before_the_seam(
+    upload, db_session, test_workspace, test_user
+):
+    agent = await _agent(db_session, test_workspace.id, "V1", files=None)
+    key, _ = await create_key(
+        db_session, workspace_id=test_workspace.id, user_id=test_user.id, name="K2"
+    )
+    v1_session = await _session(db_session, test_workspace.id, agent.id, api_key_id=key.id)
+    res = await upload(v1_session.id, "plan.docx", minimal_docx(), DOCX)
+    assert res.status_code == 404
 
 
 async def test_json_upload_is_refused_400_type_not_allowed(upload, chat_session):

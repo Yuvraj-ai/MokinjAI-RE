@@ -2,6 +2,7 @@
 
 import hashlib
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
@@ -29,8 +30,14 @@ from unit_tests.fakes_storage import MemoryStorage
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
-async def _session(db, workspace_id, user_id=None, name="Helper"):
-    agent = Agent(workspace_id=workspace_id, name=name, llm_profile_id=None, system_prompt="", params={})
+DOCUMENT_UPLOAD_ON = {"document_upload": True, "document_output": False, "media_upload": []}
+
+
+async def _session(db, workspace_id, user_id=None, name="Helper", files=DOCUMENT_UPLOAD_ON):
+    agent = Agent(
+        workspace_id=workspace_id, name=name, llm_profile_id=None, system_prompt="", params={},
+        files=files,
+    )
     db.add(agent)
     await db.commit()
     await db.refresh(agent)
@@ -144,8 +151,9 @@ def test_max_bytes_for_each_type(monkeypatch):
     assert chat_upload_ceiling() == 33
 
 
-def test_check_upload_allowed_allows_by_default():
-    assert check_upload_allowed(object(), object(), "document") is None
+def test_check_upload_allowed_allows_a_document_with_the_switch_on():
+    agent = SimpleNamespace(files={"document_upload": True})
+    assert check_upload_allowed(agent, object(), "document") is None
 
 
 @pytest.mark.asyncio
@@ -172,11 +180,14 @@ async def test_store_chat_upload_writes_bytes_then_inserts_the_row(db_session, t
 
 @pytest.mark.asyncio
 async def test_store_chat_upload_image_is_refused_until_area_i(db_session, test_workspace, test_user):
-    agent, session = await _session(db_session, test_workspace.id)
+    agent, session = await _session(
+        db_session, test_workspace.id, files={"media_upload": ["image"]}
+    )
+    profile = SimpleNamespace(input_modalities=["text", "image"])
     storage = MemoryStorage()
     with pytest.raises(BadRequestException) as exc:
         await store_chat_upload(
-            db_session, storage, session=session, agent=agent, profile=None,
+            db_session, storage, session=session, agent=agent, profile=profile,
             user_id=test_user.id, filename="a.png", data=fs.png_bytes(),
         )
     assert exc.value.detail == "media_type_not_supported"
