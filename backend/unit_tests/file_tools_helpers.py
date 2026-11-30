@@ -130,9 +130,10 @@ async def setup_agent(db_session, workspace, *, attach: list[str] = ()):
 def install_runtime(monkeypatch, session_factory, *, capture: Capture) -> None:
     monkeypatch.setattr("app.services.agent_runtime.async_session", session_factory)
 
-    def make_session(config, validated, data_dir):
+    def make_session(config, validated, data_dir, persist_output=False):
         session = DockerLikeSession(
             data_dir=data_dir,
+            persist_output=persist_output,
             tools=InMemoryToolSource({row.name: row.code for row in validated.workspace_tools}),
         )
         capture.sessions.append(session)
@@ -150,6 +151,7 @@ def install_runtime(monkeypatch, session_factory, *, capture: Capture) -> None:
                 validated,
                 kwargs.get("output_format"),
                 kwargs.get("unavailable"),
+                kwargs.get("file_block"),
             )
         )
         return FakeGraph(capture)

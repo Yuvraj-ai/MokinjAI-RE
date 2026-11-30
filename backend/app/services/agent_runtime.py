@@ -58,7 +58,7 @@ from app.services.agent_tools import (
     subagent_tool,
     user_tool,
 )
-from app.services.file_switches import FileSwitches
+from app.services.file_switches import FileSwitches, resolve_file_switches
 from app.services.model_inputs import tool_images_enabled
 from app.services.connector_runtime import load_connector_tools
 from app.services.output_formats import (
@@ -590,11 +590,15 @@ def _sandbox_config(
 
 
 def _make_session(
-    config: SandboxConfig, validated: ValidatedAgent, data_dir: str | None
+    config: SandboxConfig,
+    validated: ValidatedAgent,
+    data_dir: str | None,
+    persist_output: bool = False,
 ) -> SandboxSession:
     return SandboxSession(
         config=config,
         data_dir=data_dir,
+        persist_output=persist_output,
         tools=InMemoryToolSource({row.name: row.code for row in validated.workspace_tools}),
     )
 
@@ -868,6 +872,7 @@ async def stream_turn(
     *,
     emit_content_reset: bool = False,
     session_created_by_turn: bool = False,
+    file_features: bool = False,
 ) -> AsyncIterator[dict[str, Any]]:
     """Run one playground turn (spec §6-7): persist both messages, stream the
     v2 protocol, and keep the assistant row's activity log identical to what
@@ -880,6 +885,9 @@ async def stream_turn(
     sandbox: Any | None = None
     staging: Path | None = None
     slot: SlotRequest | None = None
+    file_switches: FileSwitches | None = None
+    persist_output = False
+    session_created_by: str | None = None  # the delivery step stamps generated files with it
 
     content_parts: list[str] = []
     reasoning_parts: list[str] = []
@@ -992,7 +1000,13 @@ async def stream_turn(
             staging, filenames, missing_files = await _stage_files(
                 validated.attached_documents
             )
-            sandbox_config, slot = _plan_slot(workspace_id, validated)
+            # Only the Playground opts in; `/v1` and subagents never reach the resolver.
+            file_switches = resolve_file_switches(agent) if file_features else None
+            persist_output = file_switches is not None and file_switches.document_output
+            session_created_by = chat_session.created_by
+            sandbox_config, slot = _plan_slot(
+                workspace_id, validated, persist_output=persist_output
+            )
             unavailable: list[str] = [
                 f"File {name} (not found in storage)" for name in missing_files
             ]
@@ -1019,7 +1033,10 @@ async def stream_turn(
 
         async with async_session() as db:
             sandbox = _make_session(
-                sandbox_config, validated, str(staging) if staging else None
+                sandbox_config,
+                validated,
+                str(staging) if staging else None,
+                persist_output=persist_output,
             )
             tools = await build_tools(
                 db,
@@ -1029,6 +1046,7 @@ async def stream_turn(
                 depth=0,
                 filenames=filenames,
                 unavailable=unavailable,
+                file_switches=file_switches,
             )
             graph = build_graph(
                 validated,
@@ -1037,6 +1055,16 @@ async def stream_turn(
                 streaming=True,
                 output_format=output_format,
                 unavailable=unavailable,
+                file_block=(
+                    file_prompt_block(file_switches, write=persist_output)
+                    if file_switches is not None
+                    and (
+                        file_switches.document_upload
+                        or persist_output
+                        or validated.attached_documents
+                    )
+                    else None
+                ),
             )
             await _bump_run_usage(db, workspace_id, validated)
             await db.commit()
