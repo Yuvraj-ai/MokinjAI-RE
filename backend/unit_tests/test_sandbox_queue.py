@@ -141,7 +141,7 @@ from unit_tests.test_playground_chat import (  # noqa: E402
 
 
 def _plan_with(request):
-    def plan(workspace_id, validated):
+    def plan(workspace_id, validated, **_options):
         return SandboxConfig.from_settings(), request
 
     return plan
