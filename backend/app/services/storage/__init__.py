@@ -10,6 +10,9 @@ from app.services.storage.base import (
     ObjectNotFoundError,
     StorageBackend,
     StorageError,
+    build_chat_upload_key,
+    build_chat_upload_model_key,
+    build_generated_key,
     build_storage_key,
 )
 from app.services.storage.filesystem import FilesystemStorage
@@ -21,6 +24,9 @@ __all__ = [
     "S3Storage",
     "StorageBackend",
     "StorageError",
+    "build_chat_upload_key",
+    "build_chat_upload_model_key",
+    "build_generated_key",
     "build_storage_key",
     "get_storage",
 ]

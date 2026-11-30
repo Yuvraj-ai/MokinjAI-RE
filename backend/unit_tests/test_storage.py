@@ -20,11 +20,16 @@ from app.config import get_settings
 from app.services.storage import get_storage
 from app.services.storage.base import (
     ObjectNotFoundError,
+    StorageBackend,
     StorageError,
+    build_chat_upload_key,
+    build_chat_upload_model_key,
+    build_generated_key,
     build_storage_key,
 )
 from app.services.storage.filesystem import FilesystemStorage
 from app.services.storage.s3 import S3Storage
+from unit_tests.fakes_storage import MemoryStorage
 
 
 def test_the_key_is_workspace_and_document_scoped():
@@ -186,3 +191,73 @@ def test_the_s3_client_uses_path_style_addressing():
         access_key_id="k", secret_access_key="s",
     )
     assert storage._client.meta.config.s3["addressing_style"] == "path"
+
+
+# --- File store (area e), Task 1: key prefixes, delete_all_versions, copy_file ---
+
+
+def test_chat_and_generated_keys_have_their_own_leading_prefix():
+    assert build_chat_upload_key("ws-1", "f-1") == "chat-uploads/ws-1/f-1"
+    assert build_chat_upload_model_key("ws-1", "f-1") == "chat-uploads/ws-1/f-1.model"
+    assert build_generated_key("ws-1", "f-1") == "generated/ws-1/f-1"
+    for key in (
+        build_chat_upload_key("ws-1", "f-1"),
+        build_chat_upload_model_key("ws-1", "f-1"),
+        build_generated_key("ws-1", "f-1"),
+    ):
+        assert not key.startswith("workspaces/")
+
+
+def test_the_new_key_builders_take_only_ids():
+    for fn in (build_chat_upload_key, build_chat_upload_model_key, build_generated_key):
+        assert list(inspect.signature(fn).parameters) == ["workspace_id", "file_id"]
+
+
+async def test_filesystem_delete_all_versions_removes_the_object_and_is_idempotent(tmp_path):
+    storage = FilesystemStorage(tmp_path)
+    await storage.upload_file("k", b"x", content_type="text/plain")
+
+    await storage.delete_all_versions("k")
+    await storage.delete_all_versions("k")
+
+    assert await storage.exists("k") is False
+
+
+async def test_filesystem_copy_file_copies_bytes_and_keeps_the_source(tmp_path):
+    storage = FilesystemStorage(tmp_path)
+    await storage.upload_file("a/src", b"payload", content_type="text/plain")
+
+    await storage.copy_file("a/src", "b/dst")
+
+    assert await storage.download_file("a/src") == b"payload"
+    assert await storage.download_file("b/dst") == b"payload"
+
+
+async def test_filesystem_copy_file_of_a_missing_source_raises_object_not_found(tmp_path):
+    storage = FilesystemStorage(tmp_path)
+    with pytest.raises(ObjectNotFoundError):
+        await storage.copy_file("missing", "dst")
+
+
+async def test_filesystem_copy_file_refuses_a_destination_outside_the_root(tmp_path):
+    storage = FilesystemStorage(tmp_path / "root")
+    await storage.upload_file("src", b"x", content_type="text/plain")
+    with pytest.raises(StorageError):
+        await storage.copy_file("src", "../escape")
+
+
+def test_the_memory_storage_double_implements_every_protocol_member():
+    expected = {
+        "upload_file",
+        "download_file",
+        "delete_file",
+        "delete_all_versions",
+        "copy_file",
+        "exists",
+    }
+    declared = {
+        name for name, value in vars(StorageBackend).items() if not name.startswith("_") and callable(value)
+    }
+    assert declared == expected
+    for name in expected:
+        assert callable(getattr(MemoryStorage, name))

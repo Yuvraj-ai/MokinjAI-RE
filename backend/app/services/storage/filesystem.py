@@ -1,5 +1,6 @@
 """Bytes on the local disk. ADR-011's fallback, and the default in development."""
 
+import shutil
 from pathlib import Path
 
 from app.services.storage.base import ObjectNotFoundError, StorageError
@@ -43,6 +44,18 @@ class FilesystemStorage:
         path = self._path(key)
         if path.is_file():
             path.unlink()
+
+    async def delete_all_versions(self, key: str) -> None:
+        # The filesystem keeps one version per key.
+        await self.delete_file(key)
+
+    async def copy_file(self, source_key: str, dest_key: str) -> None:
+        source = self._path(source_key)
+        dest = self._path(dest_key)
+        if not source.is_file():
+            raise ObjectNotFoundError(source_key)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, dest)
 
     async def exists(self, key: str) -> bool:
         return self._path(key).is_file()

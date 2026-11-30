@@ -36,6 +36,17 @@ class StorageBackend(Protocol):
         """Remove `key`. Removing a key that is not there is not an error."""
         ...
 
+    async def delete_all_versions(self, key: str) -> None:
+        """Remove every stored version of exactly `key`; an absent key is not an error."""
+        ...
+
+    async def copy_file(self, source_key: str, dest_key: str) -> None:
+        """Server-side copy of the current version of `source_key` to `dest_key`.
+
+        Raises ObjectNotFoundError if the source is not there.
+        """
+        ...
+
     async def exists(self, key: str) -> bool:
         """Whether `key` is present.
 
@@ -55,3 +66,18 @@ def build_storage_key(workspace_id: str, document_id: str) -> str:
     defence: a hostile name has nowhere to enter the key.
     """
     return f"workspaces/{workspace_id}/files/{document_id}"
+
+
+def build_chat_upload_key(workspace_id: str, file_id: str) -> str:
+    """Key of a chat upload's original bytes. Takes ids only, like `build_storage_key`."""
+    return f"chat-uploads/{workspace_id}/{file_id}"
+
+
+def build_chat_upload_model_key(workspace_id: str, file_id: str) -> str:
+    """Key of the model-facing copy of a chat upload (a sibling of the original)."""
+    return f"chat-uploads/{workspace_id}/{file_id}.model"
+
+
+def build_generated_key(workspace_id: str, file_id: str) -> str:
+    """Key of a file an agent generated during a run."""
+    return f"generated/{workspace_id}/{file_id}"
