@@ -46,6 +46,14 @@ class PayloadTooLargeException(AppException):
         )
 
 
+class GoneException(AppException):
+    def __init__(self, detail: str = "File no longer available"):
+        super().__init__(
+            status_code=status.HTTP_410_GONE,
+            detail=detail,
+        )
+
+
 class OTPException(AppException):
     """Raised for OTP-related errors (invalid, expired, rate limited)."""
     pass

@@ -106,6 +106,26 @@ class Settings(BaseSettings):
     # transport limit: see the spec's section 3.
     STORAGE_MAX_UPLOAD_BYTES: int = 95 * 1024 * 1024
 
+    # File store (chat uploads and generated files): expiry, sweeper, chat upload
+    # caps, table preview caps, preview worker limits, optional lifecycle key.
+    FILES_EXPIRY_DAYS: int = 30
+    FILES_SWEEP_INTERVAL_SECONDS: int = 900
+    FILES_SWEEP_BATCH: int = 100
+    CHAT_DOCUMENT_MAX_BYTES_OOXML: int = 20 * 1024 * 1024
+    CHAT_DOCUMENT_MAX_BYTES_PDF: int = 50 * 1024 * 1024
+    CHAT_DOCUMENT_MAX_BYTES_TEXT: int = 10 * 1024 * 1024
+    PREVIEW_TABLE_MAX_ROWS: int = 200
+    PREVIEW_TABLE_MAX_COLUMNS: int = 50
+    PREVIEW_TABLE_MAX_SHEETS: int = 10
+    PREVIEW_WORKER_CPU_SECONDS: int = 10
+    PREVIEW_WORKER_MEMORY_MB: int = 512
+    PREVIEW_WORKER_WALL_SECONDS: float = 20.0
+    PREVIEW_WORKER_MAX_OUTPUT_BYTES: int = 8 * 1024 * 1024
+    PREVIEW_WORKER_CONCURRENCY: int = 2
+    # Separate key pair for the B2 lifecycle CLI; empty = use the runtime key.
+    STORAGE_S3_LIFECYCLE_ACCESS_KEY_ID: str = ""
+    STORAGE_S3_LIFECYCLE_SECRET_ACCESS_KEY: str = ""
+
     model_config = {"env_file": ENV_FILE, "extra": "ignore"}
 
 
