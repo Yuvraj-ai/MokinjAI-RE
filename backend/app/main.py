@@ -31,6 +31,7 @@ from app.routers import (
     cloud_connections,
     imports,
     activity,
+    chat_files,
 )
 from app.routers.public import router as public_router
 from app.utils.errors import AppException
@@ -122,6 +123,9 @@ app.include_router(workspaces.router, prefix="/api/workspaces", tags=["workspace
 app.include_router(workflows.router, prefix="/api/workspaces/{workspace_id}/workflows", tags=["workflows"])
 app.include_router(executions.router, prefix="/api/workspaces/{workspace_id}", tags=["executions"])
 app.include_router(files.router, prefix="/api/workspaces/{workspace_id}/files", tags=["files"])
+app.include_router(
+    chat_files.router, prefix="/api/workspaces/{workspace_id}/chat-files", tags=["chat-files"]
+)
 app.include_router(prompts.router, prefix="/api/workspaces/{workspace_id}/prompts", tags=["prompts"])
 app.include_router(llm_profiles.router, prefix="/api/workspaces/{workspace_id}/llm-profiles", tags=["llm-profiles"])
 app.include_router(llm_providers.router, prefix="/api/workspaces/{workspace_id}/llm-providers", tags=["llm-providers"])
