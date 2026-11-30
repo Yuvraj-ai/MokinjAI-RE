@@ -91,6 +91,8 @@ class ContainerSpec:
     output_max_files: int = 50
     output_max_total_bytes: int = 209_715_200
     office_tmpfs_mb: int = 0
+    # Persist mode (file tools): /app/output lasts for the whole run. The session sets it.
+    persist_output: bool = False
 
     def __post_init__(self) -> None:
         for name in HARDENING_LIMITS:
@@ -126,6 +128,29 @@ class ContainerSpec:
         return os.path.join(self.host_ipc_dir, self.socket_name)
 
 
+def persist_kernel_flags(spec: ContainerSpec) -> list[str]:
+    """Kernel arguments for persist mode; empty otherwise, so a run without file
+    features starts the kernel with exactly the legacy command."""
+    if not spec.persist_output:
+        return []
+    return [
+        "--max-output-files", str(spec.output_max_files),
+        "--max-output-bytes", str(spec.output_max_total_bytes),
+        "--persist-output",
+    ]
+
+
+# What the host says when a kernel predates persist mode and rejects the flags.
+REBUILD_MESSAGE = (
+    "The sandbox image does not support persistent output; "
+    "rebuild mokinjay-sandbox and update the sandbox daemon."
+)
+
+
+def kernel_rejected_flags(log: str) -> bool:
+    return "unrecognized arguments" in log
+
+
 @dataclass(frozen=True)
 class SandboxConfig:
     """The sandbox's limits, resolved once from `Settings`.
@@ -158,6 +183,8 @@ class SandboxConfig:
     shm_mb: int = 64
     output_max_files: int = 50
     output_max_total_bytes: int = 209_715_200
+    office_tmpfs_mb: int = 0
+    output_tmpfs_margin_mb: int = 16
 
     @classmethod
     def from_settings(cls, settings=None) -> "SandboxConfig":
@@ -184,6 +211,7 @@ class SandboxConfig:
             shm_mb=settings.SANDBOX_SHM_MB,
             output_max_files=settings.SANDBOX_OUTPUT_MAX_FILES,
             output_max_total_bytes=settings.SANDBOX_OUTPUT_MAX_TOTAL_BYTES,
+            output_tmpfs_margin_mb=settings.SANDBOX_OUTPUT_TMPFS_MARGIN_MB,
         )
 
     def container_spec(self, *, run_id: str, host_root: str) -> ContainerSpec:
@@ -208,6 +236,7 @@ class SandboxConfig:
             shm_mb=self.shm_mb,
             output_max_files=self.output_max_files,
             output_max_total_bytes=self.output_max_total_bytes,
+            office_tmpfs_mb=self.office_tmpfs_mb,
         )
 
     @property
@@ -219,6 +248,28 @@ class SandboxConfig:
         if value.endswith("m"):
             return int(value[:-1])
         raise ValueError(f"Unsupported memory limit {self.memory!r}")
+
+    def with_persisted_output(self, *, office_tmpfs_mb: int = 0) -> "SandboxConfig":
+        """The config for a run whose /app/output lasts for the whole run (spec R14).
+
+        The output tmpfs holds the byte cap plus a margin, and the container's memory
+        covers it, the office tmpfs and the work tmpfs on top of at least 512 MB.
+        """
+        output_tmpfs_mb = (
+            -(-self.output_max_total_bytes // 2**20) + self.output_tmpfs_margin_mb
+        )
+        memory_mb = (
+            max(self.memory_mb, 512)
+            + output_tmpfs_mb
+            + office_tmpfs_mb
+            + self.work_tmpfs_mb
+        )
+        return replace(
+            self,
+            memory=f"{memory_mb}m",
+            output_tmpfs_mb=output_tmpfs_mb,
+            office_tmpfs_mb=office_tmpfs_mb,
+        )
 
     def tiered(self, max_file_bytes: int) -> "SandboxConfig":
         """The config for a run whose largest attached file is `max_file_bytes`.
@@ -357,6 +408,7 @@ class SubprocessBackend:
                     "--data-dir", self._spec.host_data_dir,
                     "--work-dir", self._spec.host_work_dir,
                     "--output-dir", self._spec.host_output_dir,
+                    *persist_kernel_flags(self._spec),
                 ],
                 stdout=log,
                 stderr=subprocess.STDOUT,
@@ -434,6 +486,8 @@ def _await_socket(
             return
         if process.poll() is not None:
             log_output = get_log()
+            if kernel_rejected_flags(log_output):
+                raise SandboxError(ErrorKind.CONTAINER_ERROR, REBUILD_MESSAGE, log_output)
             raise SandboxError(
                 ErrorKind.CONTAINER_ERROR,
                 "The sandbox kernel exited before it was ready.",

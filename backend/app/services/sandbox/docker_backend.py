@@ -16,7 +16,14 @@ import time
 from datetime import datetime, timezone
 
 from app.logging import logger
-from app.services.sandbox.backends import ContainerSpec, _collect_files, kernel_failure
+from app.services.sandbox.backends import (
+    REBUILD_MESSAGE,
+    ContainerSpec,
+    _collect_files,
+    kernel_failure,
+    kernel_rejected_flags,
+    persist_kernel_flags,
+)
 from app.services.sandbox.errors import ErrorKind, SandboxError
 from app.services.sandbox.output_caps import read_tar_capped
 from app.services.sandbox.protocol import JobRequest, KernelResponse, send_request
@@ -93,7 +100,6 @@ class DockerBackend:
             f"Sandbox container {self._container_id[:12]} up for {self._spec.name}"
         )
 
-        kernel_env = " ".join(f"{key}={value}" for key, value in KERNEL_ENV)
         exec_result = subprocess.run(
             [
                 self._docker_bin,
@@ -102,14 +108,7 @@ class DockerBackend:
                 self._container_id,
                 "sh",
                 "-c",
-                (
-                    f"exec env -i {kernel_env} python {KERNEL_PATH_IN_IMAGE} "
-                    f"--socket {IPC_DIR}/{self._spec.socket_name} "
-                    f"--data-dir {DATA_DIR} "
-                    f"--work-dir {WORK_DIR} "
-                    f"--output-dir {OUTPUT_DIR} "
-                    f"> {IPC_DIR}/kernel.log 2>&1"
-                ),
+                self._kernel_command(),
             ],
             capture_output=True,
             text=True,
@@ -128,6 +127,20 @@ class DockerBackend:
         except SandboxError:
             self.stop()
             raise
+
+    def _kernel_command(self) -> str:
+        """The `sh -c` body that starts the kernel. Persist flags only in persist mode."""
+        kernel_env = " ".join(f"{key}={value}" for key, value in KERNEL_ENV)
+        flags = "".join(f"{flag} " for flag in persist_kernel_flags(self._spec))
+        return (
+            f"exec env -i {kernel_env} python {KERNEL_PATH_IN_IMAGE} "
+            f"--socket {IPC_DIR}/{self._spec.socket_name} "
+            f"--data-dir {DATA_DIR} "
+            f"--work-dir {WORK_DIR} "
+            f"--output-dir {OUTPUT_DIR} "
+            f"{flags}"
+            f"> {IPC_DIR}/kernel.log 2>&1"
+        )
 
     def stop(self) -> None:
         container_id, self._container_id = self._container_id, None
@@ -278,6 +291,8 @@ class DockerBackend:
                 )
             if os.path.exists(self._spec.host_socket_path):
                 return
+            if self._spec.persist_output and kernel_rejected_flags(self._kernel_log_text()):
+                raise SandboxError(ErrorKind.CONTAINER_ERROR, REBUILD_MESSAGE)
             time.sleep(0.05)
         raise SandboxError(
             ErrorKind.CONTAINER_ERROR,
@@ -295,6 +310,16 @@ class DockerBackend:
             timeout=self._command_timeout,
         )
         return result.returncode == 0 and result.stdout.strip() == "true"
+
+    def _kernel_log_text(self) -> str:
+        try:
+            with open(
+                os.path.join(self._spec.host_ipc_dir, "kernel.log"),
+                "r", encoding="utf-8", errors="replace",
+            ) as handle:
+                return handle.read()
+        except OSError:
+            return ""
 
     def _container_logs(self) -> str:
         logs = []

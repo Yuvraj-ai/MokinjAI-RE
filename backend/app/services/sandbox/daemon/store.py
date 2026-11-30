@@ -121,6 +121,9 @@ def _int_spec_values(fields: dict) -> dict[str, int]:
 def _container_spec(session_id: str, root: Path, fields: dict) -> ContainerSpec:
     """Build the spec here: host paths never arrive over the network."""
     limits = _int_spec_values(fields)
+    persist_output = fields.get("persist_output", False)
+    if not isinstance(persist_output, bool):
+        raise InvalidSession("persist_output must be a boolean")
     try:
         return ContainerSpec(
             name=session_id,
@@ -134,6 +137,7 @@ def _container_spec(session_id: str, root: Path, fields: dict) -> ContainerSpec:
             output_tmpfs_mb=int(fields.get("output_tmpfs_mb") or 64),
             work_tmpfs_mb=int(fields.get("work_tmpfs_mb") or 64),
             max_run_seconds=int(fields.get("max_run_seconds") or 1800),
+            persist_output=persist_output,
             **limits,
         )
     except ValueError as exc:

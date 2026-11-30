@@ -71,6 +71,7 @@ def _spec_fields(spec: ContainerSpec) -> dict:
         "output_max_files": spec.output_max_files,
         "output_max_total_bytes": spec.output_max_total_bytes,
         "office_tmpfs_mb": spec.office_tmpfs_mb,
+        "persist_output": spec.persist_output,
     }
 
 

@@ -59,6 +59,8 @@ class Settings(BaseSettings):
     SANDBOX_MEMORY: str = "256m"
     SANDBOX_CPUS: str = "0.5"
     SANDBOX_OUTPUT_TMPFS_MB: int = 64
+    # Headroom added to the output tmpfs of a persist-mode run, on top of the byte cap.
+    SANDBOX_OUTPUT_TMPFS_MARGIN_MB: int = 16
     SANDBOX_WORK_TMPFS_MB: int = 64
     SANDBOX_TIMEOUT_SECONDS: float = 30.0
     SANDBOX_KERNEL_GRACE_SECONDS: float = 10.0
