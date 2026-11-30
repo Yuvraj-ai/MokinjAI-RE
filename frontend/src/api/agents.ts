@@ -34,6 +34,8 @@ export interface AgentCapabilities {
   context_window?: number | null
   /** Reply formats this model may be asked for, Markdown first. Server-decided. */
   output_formats?: OutputFormat[]
+  /** What the model accepts as input; Text always, Image when the model accepts it. */
+  input_modalities: ('text' | 'image')[]
 }
 
 export type OutputFormat = 'markdown' | 'openui'

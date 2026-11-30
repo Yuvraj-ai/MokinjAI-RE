@@ -7,7 +7,10 @@ export type SourceName = 'openrouter' | 'google' | 'anthropic' | 'openai' | 'lan
 export interface ModelSources {
   limits?: SourceName
   prices?: SourceName
+  inputs?: SourceName
 }
+
+export type InputModality = 'text' | 'image'
 
 export interface ProviderModel {
   id: string
@@ -25,6 +28,9 @@ export interface ProviderModel {
   usable: boolean
   sources: ModelSources
   default_window: boolean
+  input_modalities: InputModality[]
+  /** Hosted rows whose image support no source answered; treated as text only. */
+  inputs_unconfirmed: boolean
 }
 
 export interface Provider {
@@ -53,6 +59,7 @@ export interface ModelInput {
   cache_price_per_million: number
   sources?: ModelSources
   default_window?: boolean
+  input_modalities?: InputModality[]
 }
 
 export interface ProviderTestInput {
@@ -74,6 +81,8 @@ export interface ProviderTestResponse {
   provider: Provider | null
   /** Model ids saved with the default context window. */
   defaulted?: string[]
+  /** Model ids of the saved connection whose image support is not confirmed (hosted only). */
+  inputs_unconfirmed?: string[]
 }
 
 export interface ProviderSyncResponse extends Provider {

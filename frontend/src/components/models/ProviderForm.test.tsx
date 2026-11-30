@@ -11,6 +11,8 @@ vi.hoisted(() => {
 const api = vi.hoisted(() => ({ testProvider: vi.fn(), syncProvider: vi.fn(), lookupContextWindow: vi.fn() }))
 vi.mock('../../api/llmProviders', () => ({ testProvider: api.testProvider, syncProvider: api.syncProvider }))
 vi.mock('../../api/llmProfiles', () => ({ lookupContextWindow: api.lookupContextWindow }))
+const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }))
+vi.mock('../../lib/toast', () => ({ toast: toasts }))
 
 afterEach(() => {
   cleanup()
@@ -153,8 +155,10 @@ describe('ProviderForm', () => {
         status: 'verified',
         last_error: null,
         usable: true,
-        sources: { limits: 'openrouter' },
+        sources: { limits: 'openrouter', inputs: 'langchain' },
         default_window: false,
+        input_modalities: ['text'],
+        inputs_unconfirmed: false,
       },
     ],
   }
@@ -268,6 +272,91 @@ describe('ProviderForm', () => {
     expect(body.className).toContain('min-h-0')
     expect(body.className).toContain('flex-1')
     expect(body.className).toContain('overflow-y-auto')
+  })
+
+  describe('model Inputs', () => {
+    const flaggedProvider: Provider = {
+      ...hostedProvider,
+      models: [{ ...hostedProvider.models[0], sources: {}, inputs_unconfirmed: true }],
+    }
+    const saved = (provider: Provider, extra: Partial<ProviderTestResponse> = {}) => ({
+      ...partial,
+      saved: true,
+      models: [],
+      provider,
+      defaulted: [],
+      ...extra,
+    })
+    const testButton = () => screen.getByRole('button', { name: /Test connection/ })
+
+    it('sends input_modalities for a custom model and defaults to text only', async () => {
+      api.testProvider.mockResolvedValue(partial)
+      render(<ProviderForm workspaceId="w" provider={null} onClose={() => {}} onSaved={() => {}} />)
+      fillBasics()
+      await act(async () => {
+        fireEvent.click(testButton())
+      })
+      const first = api.testProvider.mock.calls[0][2].models[0]
+      expect(first.input_modalities).toEqual(['text'])
+      expect('inputs_unconfirmed' in first).toBe(false)
+      expect('sources' in first).toBe(false)
+      fireEvent.click(screen.getByLabelText('Image input'))
+      await act(async () => {
+        fireEvent.click(testButton())
+      })
+      expect(api.testProvider.mock.calls[1][2].models[0].input_modalities).toEqual(['text', 'image'])
+    })
+
+    it('sends modalities, not provenance, for an edited hosted model', async () => {
+      api.testProvider.mockResolvedValue(saved(flaggedProvider))
+      render(<ProviderForm workspaceId="w" provider={flaggedProvider} onClose={() => {}} onSaved={() => {}} />)
+      fireEvent.click(screen.getByLabelText('Expand GPT X'))
+      expect(screen.getByText(/inputs not confirmed/)).toBeTruthy()
+      fireEvent.click(screen.getByLabelText('Image input'))
+      expect(screen.queryByText(/inputs not confirmed/)).toBeNull()
+      await act(async () => {
+        fireEvent.click(testButton())
+      })
+      const sent = api.testProvider.mock.calls[0][2].models[0]
+      expect(sent.input_modalities).toEqual(['text', 'image'])
+      expect('inputs_unconfirmed' in sent).toBe(false)
+      expect(sent.sources).toEqual({})
+    })
+
+    it('keeps the stored inputs source in sources when only the name changes', async () => {
+      api.testProvider.mockResolvedValue(saved(hostedProvider))
+      render(<ProviderForm workspaceId="w" provider={hostedProvider} onClose={() => {}} onSaved={() => {}} />)
+      fireEvent.click(screen.getByLabelText('Expand GPT X'))
+      fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Renamed' } })
+      await act(async () => {
+        fireEvent.click(testButton())
+      })
+      const sent = api.testProvider.mock.calls[0][2].models[0]
+      expect(sent.sources).toEqual({ limits: 'openrouter', inputs: 'langchain' })
+      expect(sent.input_modalities).toEqual(['text'])
+    })
+
+    it('saved toast counts models with inputs not confirmed', async () => {
+      api.testProvider.mockResolvedValue(saved(hostedProvider, { inputs_unconfirmed: ['a', 'b'] }))
+      render(<ProviderForm workspaceId="w" provider={hostedProvider} onClose={() => {}} onSaved={() => {}} />)
+      await act(async () => {
+        fireEvent.click(testButton())
+      })
+      expect(toasts.success).toHaveBeenCalledWith('Connection saved', expect.stringContaining('2 with inputs not confirmed'))
+    })
+
+    it('sync toast adds the unconfirmed count', async () => {
+      api.syncProvider.mockResolvedValue({
+        ...flaggedProvider,
+        added: 1,
+        retired: 0,
+      })
+      render(<ProviderForm workspaceId="w" provider={hostedProvider} onClose={() => {}} onSaved={() => {}} />)
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Sync models' }))
+      })
+      expect(toasts.success).toHaveBeenCalledWith('Models synced', '1 added, 0 retired, 1 with inputs not confirmed')
+    })
   })
 
   it('hosted edit omits models when no row changed', async () => {

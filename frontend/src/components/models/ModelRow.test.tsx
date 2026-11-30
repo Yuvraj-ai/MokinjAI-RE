@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import ModelRow, { type ModelDraft } from './ModelRow'
-import { applyFieldEdit } from './applyFieldEdit'
+import type { LlmProvider } from '../../api/llmProfiles'
+import { applyFieldEdit, applyInputsEdit } from './applyFieldEdit'
 
 vi.hoisted(() => {
   window.matchMedia ??= ((query: string) =>
@@ -22,16 +23,19 @@ const draft: ModelDraft = {
   input_price_per_million: '1',
   output_price_per_million: '2',
   cache_price_per_million: '0',
+  input_image: false,
 }
 
-function Harness({ onRemove = () => {}, onChange = vi.fn() }) {
+function Harness({ onRemove = () => {}, onChange = vi.fn(), onInputsChange = vi.fn(), model = draft }) {
   const [open, setOpen] = useState(false)
   return (
     <ModelRow
-      model={draft}
+      model={model}
+      kind="custom"
       expanded={open}
       onToggle={() => setOpen((v) => !v)}
       onChange={onChange}
+      onInputsChange={onInputsChange}
       onRemove={onRemove}
     />
   )
@@ -72,6 +76,8 @@ describe('ModelRow', () => {
         expanded={false}
         onToggle={() => {}}
         onChange={() => {}}
+        onInputsChange={() => {}}
+        kind="custom"
         onRemove={() => {}}
       />
     )
@@ -86,6 +92,8 @@ describe('ModelRow', () => {
         expanded={false}
         onToggle={() => {}}
         onChange={() => {}}
+        onInputsChange={() => {}}
+        kind="custom"
         onRemove={() => {}}
       />
     )
@@ -100,6 +108,8 @@ describe('ModelRow', () => {
         result={{ ok: false, error: 'Not tested because the connection failed', untested: true }}
         onToggle={() => {}}
         onChange={() => {}}
+        onInputsChange={() => {}}
+        kind="custom"
         onRemove={() => {}}
       />
     )
@@ -115,8 +125,17 @@ describe('ModelRow', () => {
     sources: { limits: 'openrouter', prices: 'anthropic' },
     default_window: false,
   }
-  const rowFor = (model: ModelDraft, expanded: boolean) => (
-    <ModelRow model={model} expanded={expanded} onToggle={() => {}} onChange={() => {}} onRemove={() => {}} modelIdReadOnly />
+  const rowFor = (model: ModelDraft, expanded: boolean, kind: LlmProvider = 'openai') => (
+    <ModelRow
+      model={model}
+      kind={kind}
+      expanded={expanded}
+      onToggle={() => {}}
+      onChange={() => {}}
+      onInputsChange={() => {}}
+      onRemove={() => {}}
+      modelIdReadOnly
+    />
   )
 
   it('shows plain source lines only when expanded', () => {
@@ -153,5 +172,59 @@ describe('ModelRow', () => {
     expect(out.sources).toEqual({ prices: 'anthropic' })
     expect(out.default_window).toBe(true)
     expect(applyFieldEdit(hosted, 'input_price_per_million', '3').sources).toEqual({ limits: 'openrouter' })
+  })
+
+  it('shows a fixed Text input and an unchecked Image input checkbox in the expanded row', () => {
+    const { rerender } = render(rowFor(draft, false, 'custom'))
+    expect(screen.queryByLabelText('Image input')).toBeNull()
+    rerender(rowFor(draft, true, 'custom'))
+    const text = screen.getByLabelText('Text') as HTMLButtonElement
+    expect(text.getAttribute('aria-checked')).toBe('true')
+    expect(text.disabled).toBe(true)
+    expect(screen.getByLabelText('Image input').getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('calls onInputsChange when the Image input checkbox is toggled', () => {
+    const onInputsChange = vi.fn()
+    render(<Harness onInputsChange={onInputsChange} />)
+    fireEvent.click(screen.getByLabelText('Expand GPT-4o'))
+    fireEvent.click(screen.getByLabelText('Image input'))
+    expect(onInputsChange).toHaveBeenCalledWith(true)
+  })
+
+  it('shows the Image input checkbox as checked for an image model', () => {
+    render(rowFor({ ...hosted, input_image: true }, true))
+    expect(screen.getByLabelText('Image input').getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('shows plain source text for a sourced Inputs value, and none for Custom', () => {
+    const { rerender } = render(rowFor({ ...hosted, sources: { inputs: 'langchain' } }, true))
+    const line = screen.getByText('source: langchain')
+    expect(line.className).toBe('text-[10.5px] text-ink-subtle')
+    rerender(rowFor({ ...draft }, true, 'custom'))
+    expect(screen.queryByText(/^source:/)).toBeNull()
+  })
+
+  it('shows the unconfirmed note for a flagged hosted row only', () => {
+    const flagged = { ...hosted, sources: {}, inputs_unconfirmed: true }
+    const { rerender } = render(rowFor(flagged, true, 'openai'))
+    const note = screen.getByText(/inputs not confirmed/)
+    expect(note.className).toBe('text-[10.5px] text-ink-subtle')
+    rerender(rowFor(flagged, true, 'custom'))
+    expect(screen.queryByText(/inputs not confirmed/)).toBeNull()
+  })
+
+  it('applyInputsEdit stores the value, drops the inputs source and clears the flag', () => {
+    const start: ModelDraft = {
+      ...hosted,
+      sources: { limits: 'openai', inputs: 'openrouter' },
+      inputs_unconfirmed: true,
+      input_image: false,
+    }
+    const edited = applyInputsEdit(start, true)
+    expect(edited.input_image).toBe(true)
+    expect(edited.sources).toEqual({ limits: 'openai' })
+    expect(edited.inputs_unconfirmed).toBe(false)
+    expect(applyFieldEdit(start, 'context_window', '5').sources).toEqual({ inputs: 'openrouter' })
   })
 })

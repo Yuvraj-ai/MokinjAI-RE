@@ -1,5 +1,16 @@
 import type { ModelDraft, ModelField } from './ModelRow'
 
+/** A tick or untick of Image input is a user edit: the value is stored, its source and the unconfirmed flag go. */
+export function applyInputsEdit(model: ModelDraft, image: boolean): ModelDraft {
+  const next: ModelDraft = { ...model, input_image: image, inputs_unconfirmed: false }
+  if (model.sources) {
+    const sources = { ...model.sources }
+    delete sources.inputs
+    next.sources = sources
+  }
+  return next
+}
+
 /** Applies one edit; editing a limit or price removes the source that no longer describes it. */
 export function applyFieldEdit(model: ModelDraft, field: ModelField, value: string): ModelDraft {
   const next: ModelDraft = { ...model, [field]: value }

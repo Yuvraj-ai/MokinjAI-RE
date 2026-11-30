@@ -7,7 +7,7 @@ import { toast } from '../../lib/toast'
 import { lookupContextWindow, type LlmProvider } from '../../api/llmProfiles'
 import { syncProvider, testProvider, type ModelInput, type Provider } from '../../api/llmProviders'
 import ModelRow, { type ModelDraft, type ModelField } from './ModelRow'
-import { applyFieldEdit } from './applyFieldEdit'
+import { applyFieldEdit, applyInputsEdit } from './applyFieldEdit'
 import { requestErrorMessage, useProviderTest } from './useProviderTest'
 
 const PROVIDERS: { value: LlmProvider; label: string }[] = [
@@ -37,6 +37,7 @@ function emptyModel(): ModelDraft {
     input_price_per_million: '',
     output_price_per_million: '',
     cache_price_per_million: '',
+    input_image: false,
   }
 }
 
@@ -56,11 +57,14 @@ function draftsFrom(provider: Provider): ModelDraft[] {
     savedError: m.last_error,
     sources: m.sources ?? {},
     default_window: m.default_window ?? false,
+    input_image: (m.input_modalities ?? []).includes('image'),
+    inputs_unconfirmed: m.inputs_unconfirmed ?? false,
   }))
 }
 
 const optionalInt = (value: string): number | null => (value.trim() ? Number(value) : null)
 const price = (value: string): number => (value.trim() ? Number(value) : 0)
+const unconfirmedNote = (count: number): string => (count ? `, ${count} with inputs not confirmed` : '')
 
 interface ProviderFormProps {
   workspaceId: string
@@ -105,6 +109,7 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved, 
         input_price_per_million: price(m.input_price_per_million),
         output_price_per_million: price(m.output_price_per_million),
         cache_price_per_million: price(m.cache_price_per_million),
+        input_modalities: m.input_image ? ['text', 'image'] : ['text'],
         ...(f.kind === 'custom' ? {} : { sources: m.sources ?? {}, default_window: m.default_window ?? false }),
       }))
       // Hosted providers keep their stored models unless the rows were edited.
@@ -166,6 +171,12 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved, 
     setModels((rows) => rows.map((m) => (m.key === key ? applyFieldEdit(m, field, value) : m)))
   }
 
+  function updateInputs(key: string, image: boolean) {
+    touch()
+    setRowsDirty(true)
+    setModels((rows) => rows.map((m) => (m.key === key ? applyInputsEdit(m, image) : m)))
+  }
+
   function changeKind(next: LlmProvider) {
     touch()
     setKind(next)
@@ -194,7 +205,11 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved, 
       touch()
       reset()
       onSynced?.()
-      toast.success('Models synced', `${result.added} added, ${result.retired} retired`)
+      toast.success(
+        'Models synced',
+        `${result.added} added, ${result.retired} retired` +
+          unconfirmedNote(result.models.filter((m) => m.inputs_unconfirmed).length)
+      )
     } catch (error) {
       toast.error('Could not sync models', requestErrorMessage(error))
     } finally {
@@ -271,9 +286,10 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved, 
       if (hosted) {
         const n = result.provider?.models.length ?? 0
         const d = result.defaulted?.length ?? 0
+        const u = result.inputs_unconfirmed?.length ?? 0
         toast.success(
           'Connection saved',
-          `${n} model${n === 1 ? '' : 's'}` + (d ? `, ${d} with a default context window` : '')
+          `${n} model${n === 1 ? '' : 's'}` + (d ? `, ${d} with a default context window` : '') + unconfirmedNote(u)
         )
       } else if (failed > 0) {
         toast.warning(`Connection saved with ${failed} failed model${failed === 1 ? '' : 's'}`, name.trim())
@@ -410,12 +426,14 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved, 
                 <ModelRow
                   key={m.key}
                   model={m}
+                  kind={kind}
                   expanded={expanded.has(m.key)}
                   result={test.rowResults[index]}
                   canRemove={hosted || models.length > 1}
                   modelIdReadOnly={hosted && m.id !== null}
                   onToggle={() => toggle(m.key)}
                   onChange={(field, value) => updateModel(m.key, field, value)}
+                  onInputsChange={(image) => updateInputs(m.key, image)}
                   onRemove={() => removeModel(m.key)}
                   onModelIdBlur={() => void fillContextWindow(m)}
                 />

@@ -1,6 +1,8 @@
 import { ChevronDown, ChevronRight, Trash2 } from 'lucide-react'
 import { Input, Label } from '../ui/Field'
+import { Checkbox } from '../ui/Controls'
 import { cn } from '../../lib/utils'
+import type { LlmProvider } from '../../api/llmProfiles'
 import type { ModelSources } from '../../api/llmProviders'
 import type { RowResult } from './useProviderTest'
 
@@ -19,23 +21,29 @@ export interface ModelDraft {
   /** Saved status, shown until a test replaces it. */
   savedStatus?: 'verified' | 'failed' | 'retired' | null
   savedError?: string | null
-  /** Where the limits and prices came from (hosted providers). */
+  /** Where the limits, prices and inputs came from (hosted providers). */
   sources?: ModelSources
   default_window?: boolean
+  /** Whether the model accepts image input (Text is always accepted). */
+  input_image: boolean
+  /** Hosted rows whose image support no source answered; treated as text only until edited or synced. */
+  inputs_unconfirmed?: boolean
 }
 
 export type ModelField = Exclude<
   keyof ModelDraft,
-  'key' | 'id' | 'savedStatus' | 'savedError' | 'sources' | 'default_window'
+  'key' | 'id' | 'savedStatus' | 'savedError' | 'sources' | 'default_window' | 'input_image' | 'inputs_unconfirmed'
 >
 
 
 interface ModelRowProps {
   model: ModelDraft
+  kind: LlmProvider
   expanded: boolean
   result?: RowResult
   onToggle: () => void
   onChange: (field: ModelField, value: string) => void
+  onInputsChange: (image: boolean) => void
   onRemove: () => void
   onModelIdBlur?: () => void
   canRemove?: boolean
@@ -54,10 +62,12 @@ const SOURCE_LINE = 'text-[10.5px] text-ink-subtle'
 
 export default function ModelRow({
   model,
+  kind,
   expanded,
   result,
   onToggle,
   onChange,
+  onInputsChange,
   onRemove,
   onModelIdBlur,
   canRemove = true,
@@ -148,6 +158,27 @@ export default function ModelRow({
             <p className={SOURCE_LINE}>context window not confirmed — default 120,000 used</p>
           )}
           {model.sources?.limits && <p className={SOURCE_LINE}>source: {model.sources.limits}</p>}
+          <fieldset className="border-0 m-0 p-0 min-w-0">
+            <legend className="text-sm font-medium text-ink mb-1.5">Inputs</legend>
+            <div className="flex items-center gap-5 text-sm text-ink">
+              <span className="inline-flex items-center gap-2">
+                <Checkbox checked disabled label="Text" onChange={() => {}} />
+                Text
+              </span>
+              <span className="inline-flex items-center gap-2">
+                <Checkbox checked={model.input_image} label="Image input" onChange={onInputsChange} />
+                Image input
+              </span>
+            </div>
+            <div className="mt-1 space-y-0.5 empty:hidden">
+              {model.sources?.inputs && <p className={SOURCE_LINE}>source: {model.sources.inputs}</p>}
+              {kind !== 'custom' && model.inputs_unconfirmed && (
+                <p className={SOURCE_LINE}>
+                  inputs not confirmed, treated as text only until you tick Image input or sync
+                </p>
+              )}
+            </div>
+          </fieldset>
           <div className="grid grid-cols-2 gap-3">
             {field('compaction_at_tokens', 'Compaction threshold', '80% of window')}
           </div>

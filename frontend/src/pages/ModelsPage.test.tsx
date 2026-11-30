@@ -34,6 +34,8 @@ function model(i: number): ProviderModel {
     usable: true,
     sources: {},
     default_window: false,
+    input_modalities: ['text'],
+    inputs_unconfirmed: false,
   }
 }
 
