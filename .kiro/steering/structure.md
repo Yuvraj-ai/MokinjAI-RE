@@ -47,7 +47,7 @@ backend/
     workers/table_preview (CSV/XLSX preview worker)
     sandbox/fileops/ (kernel-side file tools, copied into the image: path resolver over /app/output then /app/data, read ledger,
                    readers, list/find/grep/inspect, write/edit, output manifest, validation, caps and quarantine; stdlib-only validators)
-    file_switches (FileSwitches and resolve_file_switches: Document upload, attached library files, Document output)
+    file_switches (FileSwitches and resolve_file_switches: Document upload, attached library files, Document output; stored in agents.files, validated by agent_validation.normalise_files)
     document_import / google_drive / onedrive / cloud_connections / uploads
   alembic/versions/  linear migration chain
   unit_tests/        ~97 test files (pytest); fakes.py holds ScriptedChatModel for tool-calling tests
@@ -60,7 +60,7 @@ frontend/src/
   pages/             Activity (dashboard), ActivityLogs, Agents, Playground, ApiKeys(+Detail), Dashboard(workflows), WorkflowEditor,
                      ExecutionHistory (retired, replaced by ActivityLogs, kept unrouted),
                      Prompts, StructuredOutputs, Files, DataSources, Skills, ModelsPage (route /models; LlmProfilesPage retired, unrouted), Tools, Connectors, Login
-  components/        agents/ (config dialog, pickers), models/ (provider connections, ModelRow with source lines), activity/, apikeys/, files/, skills/, structured-output/,
+  components/        agents/ (config dialog, pickers, AgentFileSwitches), models/ (provider connections, ModelRow with source lines), activity/, apikeys/, files/, skills/, structured-output/,
                      tools/ (CodeMirror editor), ui/ (shared primitives, Spinner, Badge), flow/ (legacy canvas),
                      execution/, auth/, layout/, dashboard/ (legacy workflow list)
   store/             Zustand (auth, workflow, execution, theme)

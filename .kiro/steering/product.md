@@ -27,7 +27,7 @@ Flow: build agent -> expose endpoint -> external app calls it with an API key.
 
 ## Agents
 
-An agent composes: model (+ params: temperature, max tokens, reasoning, stream, top_p, seed, stop), optional structured output, optional web search (Exa, Tavily, or provider-native), a source prompt (provenance only), tools, skills, connectors, files, data sources, and subagents (cycles rejected). Composition is validated at run start. Nothing is frozen into a compiled column.
+An agent composes: model (+ params: temperature, max tokens, reasoning, stream, top_p, seed, stop), optional structured output, optional web search (Exa, Tavily, or provider-native), a source prompt (provenance only), tools, skills, connectors, files, data sources, three Files switches (Image upload, Document upload, Document output; all off by default), and subagents (cycles rejected). Composition is validated at run start. Nothing is frozen into a compiled column.
 
 ## Activity dashboard and logs
 

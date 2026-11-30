@@ -48,7 +48,7 @@ inclusion: always
 - **Skills:** `@SkillName` composes skills, `/ToolName` auto-attaches tools. LLM sees a menu and loads full content via `read_skill`. Reject cycles, self-reference, and missing targets.
 - **Connectors:** predefined catalog only. Model A auth (builder-owned credentials); `auth_scope` is the future path to per-user auth.
 - **Files:** attached files cannot be deleted. Agent folder attachments are snapshotted into `agent_documents` with per-file exclusions. `documents.vector_ids` stays a Text placeholder until retrieval is designed (a test pins it).
-- **Agents:** composition validated at run start, nothing frozen. Deleting a referenced model or connection returns 409. Agent duplication does not copy data-source attachments (known gap).
+- **Agents:** composition validated at run start, nothing frozen. Deleting a referenced model or connection returns 409. Agent duplication does not copy data-source attachments (known gap). File switches live in `agents.files` (NULL is all off); they are validated on write by `normalise_files` and never in `saved_input`, so `/v1` and run-time revalidation gain no error path. A stored value that is malformed reads as off (`resolve_file_switches`).
 - **Conflicts** return 409, not 400.
 - **Token counts:** server exact (`o200k_base`); the frontend live editor uses a word-based estimate labelled `~N tokens`.
 
