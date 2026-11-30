@@ -458,3 +458,10 @@ def test_inspect_of_a_zip_bomb_xlsx_never_opens_it_with_openpyxl(state, monkeypa
     assert out["ok"] is True
     assert "sheets:" not in out["text"]
     assert calls == []
+
+
+def test_fit_budget_counts_base64_length():
+    from app.services.sandbox.fileops.readers import images
+
+    assert images.fit_budget(["a" * 5, "b" * 5, "c" * 5], limit=12) == (["a" * 5, "b" * 5], 1)
+    assert images.fit_budget(["a" * 20], limit=12) == ([], 1)

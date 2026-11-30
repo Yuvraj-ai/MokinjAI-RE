@@ -14,6 +14,7 @@ the bytes into the host data directory, which the container mounts read-only.
 import base64
 import contextlib
 import dataclasses
+import json
 import os
 import re
 import subprocess
@@ -206,3 +207,152 @@ def test_encrypted_xlsx_read_is_ok_false_text(tmp_path):
         assert out["ok"] is False
         assert out["text"].startswith("could not open 'locked.xlsx' as XLSX:")
         assert "encrypted" in out["text"] and "Traceback" not in out["text"]
+
+
+# -- PDF and image readers (Task 12b) ----------------------------------------- #
+
+PDF_CODE = """
+from reportlab.lib.pagesizes import A4
+from reportlab.pdfgen import canvas
+c = canvas.Canvas(path, pagesize=A4)
+for n in range(1, {pages} + 1):
+    c.drawString(72, 700, 'Hello page %d' % n)
+    if n == 1:
+        c.rect(72, 500, 200, 60)
+        c.line(172, 500, 172, 560)
+        c.line(72, 530, 272, 530)
+        c.drawString(80, 540, 'cellA')
+        c.drawString(180, 540, 'cellB')
+        c.drawString(80, 510, 'cellC')
+        c.drawString(180, 510, 'cellD')
+    c.showPage()
+c.save()
+"""
+
+BLANK_PDF_CODE = """
+from reportlab.lib.pagesizes import A4
+from reportlab.pdfgen import canvas
+c = canvas.Canvas(path, pagesize=A4)
+c.showPage()
+c.save()
+"""
+
+NOISE_PDF_CODE = """
+import os
+from PIL import Image
+from reportlab.pdfgen import canvas
+Image.frombytes('RGB', (2000, 2000), os.urandom(2000 * 2000 * 3)).save('/app/work/fx/noise.png')
+c = canvas.Canvas(path, pagesize=(2000, 2000))
+for n in range(4):
+    c.drawImage('/app/work/fx/noise.png', 0, 0, 2000, 2000)
+    c.showPage()
+c.save()
+"""
+
+
+def test_pdf_text_tables_and_no_text_layer(tmp_path):
+    with persist_backend(tmp_path) as backend:
+        make_fixture(backend, "t.pdf", PDF_CODE.format(pages=2))
+        make_fixture(backend, "blank.pdf", BLANK_PDF_CODE)
+        out = fileop(backend, "read", path="t.pdf")
+        assert out["ok"] is True, out
+        assert "[page 1]" in out["text"] and "Hello page 1" in out["text"] and "Hello page 2" in out["text"]
+        assert "cellA" in out["text"] and "cellD" in out["text"]
+        assert "pages." in out["text"] and "End of file" in out["text"]
+        blank = fileop(backend, "read", path="blank.pdf")
+        assert "no text layer on this page" in blank["text"]
+
+
+def test_pdf_page_images_are_capped(tmp_path):
+    with persist_backend(tmp_path) as backend:
+        make_fixture(backend, "six.pdf", PDF_CODE.format(pages=6))
+        out = fileop(backend, "read", path="six.pdf", pages="1-6", **{"as": "images"})
+        assert out["ok"] is True, out
+        assert len(out["images"]) == 4
+        assert "2 page(s) left out" in out["text"]
+        for item in out["images"]:
+            data = base64.b64decode(item["base64"])
+            assert data[:2] == b"\xff\xd8" and item["mime_type"] == "image/jpeg"
+        code = (
+            "import base64, io, json\nfrom PIL import Image\n"
+            f"items = {[i['base64'] for i in out['images']]!r}\n"
+            "print(json.dumps([max(Image.open(io.BytesIO(base64.b64decode(b))).size) for b in items]))\n"
+        )
+        sides = json.loads(run_python(backend, code).stdout)
+        assert all(side <= 2000 for side in sides), sides
+
+
+def test_page_images_stop_at_the_base64_budget(tmp_path):
+    with persist_backend(tmp_path) as backend:
+        run_python(backend, "import os\nos.makedirs('/app/work/fx', exist_ok=True)\npath = '/app/output/noise.pdf'\n" + NOISE_PDF_CODE)
+        out = fileop(backend, "read", path="noise.pdf", pages="1-4", timeout=90, **{"as": "images"})
+        assert out["ok"] is True, out["text"]
+        assert sum(len(i["base64"]) for i in out["images"]) <= 12 * 2**20
+        assert len(out["images"]) < 4
+        assert "left out" in out["text"]
+
+
+def test_library_image_returns_an_image_block(tmp_path):
+    alpha_code = "from PIL import Image\nImage.new('RGBA', (10, 20), (255, 0, 0, 100)).save(path)\n"
+    big_code = "from PIL import Image\nImage.new('RGB', (4000, 1000), (0, 128, 0)).save(path, quality=95)\n"
+    with persist_backend(tmp_path) as backend:
+        make_fixture(backend, "alpha.png", alpha_code)
+        make_fixture(backend, "big.jpg", big_code)
+        alpha = fileop(backend, "read", path="alpha.png")
+        assert alpha["ok"] is True and alpha["images"][0]["mime_type"] == "image/png"
+        assert "dimensions: 10x20" in alpha["text"]
+        big = fileop(backend, "read", path="big.jpg")
+        assert big["images"][0]["mime_type"] == "image/jpeg"
+        code = (
+            "import base64, io\nfrom PIL import Image\n"
+            f"print(Image.open(io.BytesIO(base64.b64decode({big['images'][0]['base64']!r}))).size)"
+        )
+        assert run_python(backend, code).stdout.strip() == "(2000, 500)"
+
+
+def test_images_false_on_a_pdf_returns_metadata_and_the_sentence(tmp_path):
+    with persist_backend(tmp_path) as backend:
+        make_fixture(backend, "t.pdf", PDF_CODE.format(pages=2))
+        out = fileop(backend, "read", path="t.pdf", images=False, **{"as": "images"})
+        assert out["ok"] is True and out["images"] == []
+        assert "pages: 2" in out["text"] and "cannot receive images inside a tool result" in out["text"]
+
+
+def test_images_false_on_a_library_image_returns_metadata_and_the_sentence(tmp_path):
+    with persist_backend(tmp_path) as backend:
+        make_fixture(backend, "a.png", "from PIL import Image\nImage.new('RGB', (10, 20)).save(path)\n")
+        out = fileop(backend, "read", path="a.png", images=False)
+        assert out["ok"] is True and out["images"] == []
+        assert "dimensions: 10x20" in out["text"] and "cannot receive images inside a tool result" in out["text"]
+
+
+def test_as_images_on_docx_is_refused_with_the_text(tmp_path):
+    with persist_backend(tmp_path) as backend:
+        make_fixture(backend, "d.docx", "import docx\ndocx.Document().save(path)\n")
+        for flag in (True, False):
+            out = fileop(backend, "read", path="d.docx", images=flag, **{"as": "images"})
+            assert out["ok"] is False
+            assert 'as="images" works on PDF files and images' in out["text"]
+
+
+def test_inspect_reports_pages_and_dimensions(tmp_path):
+    with persist_backend(tmp_path) as backend:
+        make_fixture(backend, "three.pdf", PDF_CODE.format(pages=3))
+        make_fixture(backend, "a.png", "from PIL import Image\nImage.new('RGB', (10, 20)).save(path)\n")
+        assert "pages: 3" in fileop(backend, "inspect", path="three.pdf")["text"]
+        assert "dimensions: 10x20" in fileop(backend, "inspect", path="a.png")["text"]
+
+
+def test_grep_catastrophic_regex_times_out_in_the_image(tmp_path):
+    import time
+
+    with persist_backend(tmp_path) as backend:
+        make_fixture(backend, "a.txt", "open(path, 'w').write('a' * 40 + 'b')")
+        started = time.monotonic()
+        response = backend.run(
+            JobRequest(kind="fileop", tool_name="grep", tool_args={"pattern": "(a+)+$", "path": "a.txt"}, timeout=1),
+            timeout=30,
+        )
+        assert time.monotonic() - started < 10
+        assert response.status == "timeout"
+        assert run_python(backend, "print('alive')").stdout.strip() == "alive"

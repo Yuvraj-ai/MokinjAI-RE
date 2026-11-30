@@ -6,19 +6,28 @@ import os
 
 from .. import kinds, render
 from ..validators import FileOpsError, is_encrypted, zip_precheck
-from . import office, text
+from . import images, office, pdf, text
 
 _LIBRARY_KINDS = frozenset({"docx", "xlsx", "pptx", "pdf", "png", "jpeg", "webp", "gif"})
 _SNIFF_BYTES = 64 * 1024
 _NEEDS_IMAGE = "this file type needs the sandbox image readers"
 _OOXML = ("docx", "xlsx", "pptx")
-_FORMAT = {"docx": "DOCX", "xlsx": "XLSX", "pptx": "PPTX"}
+_IMAGE_KINDS = frozenset({"png", "jpeg", "webp", "gif"})
+_FORMAT = {"docx": "DOCX", "xlsx": "XLSX", "pptx": "PPTX", "pdf": "PDF", **{k: "image" for k in _IMAGE_KINDS}}
+_AS_IMAGES = 'as="images" works on PDF files and images'
 _OPAQUE = frozenset({"zip", "ole", "binary"})
 
 
 def _library_reader(kind: str):
     """Looked up at call time so a test can replace a reader."""
-    return {"docx": office.read_docx, "xlsx": office.read_xlsx, "pptx": office.read_pptx}.get(kind)
+    if kind in _IMAGE_KINDS:
+        return images.read
+    return {
+        "docx": office.read_docx,
+        "xlsx": office.read_xlsx,
+        "pptx": office.read_pptx,
+        "pdf": pdf.read,
+    }.get(kind)
 
 
 def _reason(exc: Exception) -> str:
@@ -26,7 +35,7 @@ def _reason(exc: Exception) -> str:
 
 
 def library_read(state, resolved, args: dict, kind: str) -> dict:
-    """Office readers (PDF and image readers arrive with the next task).
+    """Office, PDF and image readers.
 
     The archive pre-check runs before any library opens an OOXML file, and any
     exception from a library becomes one sentence: a reader never raises.
@@ -84,6 +93,8 @@ def read(state, args: dict) -> dict:
     extension = name.rsplit(".", 1)[-1].lower() if "." in name else ""
     if kind in _OPAQUE and extension in _OOXML:
         kind = extension  # a damaged or encrypted Office file is reported as one, not as a zip
+    if args.get("as") == "images" and kind != "pdf" and kind not in _IMAGE_KINDS:
+        return render.result(False, _AS_IMAGES)
     if kind == "text":
         result = text.read(state, resolved, args)
     elif kind == "zip":

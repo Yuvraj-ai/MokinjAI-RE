@@ -265,6 +265,15 @@ def _library_details(kind: str, real: str) -> list[str]:
         from .readers import office
 
         return [f"sheets: {', '.join(office.sheet_summaries(real))}"]
+    if kind == "pdf":
+        from .readers import pdf
+
+        return [f"pages: {pdf.page_count(real)}"]
+    if kind in ("png", "jpeg", "webp", "gif"):
+        from .readers import images
+
+        width, height, mode = images.dimensions(real)
+        return [f"dimensions: {width}x{height}", f"mode: {mode}"]
     return []
 
 
