@@ -15,6 +15,7 @@ import Modal from '../ui/Modal'
 import ImageViewer from './preview/ImageViewer'
 import PdfViewer from './preview/PdfViewer'
 import ProblemNotice from './preview/ProblemNotice'
+import TextViewer from './preview/TextViewer'
 
 interface FilePreviewDialogProps {
   workspaceId: string
@@ -118,6 +119,8 @@ function Body({
       return <ImageViewer {...viewer} />
     case 'pdf':
       return <PdfViewer {...viewer} />
+    case 'text':
+      return <TextViewer {...viewer} />
     default:
       return <ProblemNotice problem="no_preview" />
   }
