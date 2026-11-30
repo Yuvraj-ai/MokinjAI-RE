@@ -137,7 +137,8 @@ function openStream(
   sessionId: string,
   content: string,
   outputFormat: OutputFormat,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  attachmentIds: string[] = []
 ): Promise<Response> {
   const base = import.meta.env.VITE_API_URL || ''
   const token = localStorage.getItem('access_token')
@@ -149,7 +150,11 @@ function openStream(
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: JSON.stringify({ content, output_format: outputFormat }),
+      body: JSON.stringify({
+        content,
+        output_format: outputFormat,
+        ...(attachmentIds.length > 0 ? { attachment_ids: attachmentIds } : {}),
+      }),
       signal,
     }
   )
@@ -204,12 +209,20 @@ export async function* streamSessionChat(
   sessionId: string,
   content: string,
   outputFormat: OutputFormat = 'markdown',
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  attachmentIds: string[] = []
 ): AsyncGenerator<PlaygroundEvent> {
-  let response = await openStream(workspaceId, sessionId, content, outputFormat, signal)
+  let response = await openStream(workspaceId, sessionId, content, outputFormat, signal, attachmentIds)
   if (response.status === 401) {
     if (await refreshAccessToken()) {
-      response = await openStream(workspaceId, sessionId, content, outputFormat, signal)
+      response = await openStream(
+        workspaceId,
+        sessionId,
+        content,
+        outputFormat,
+        signal,
+        attachmentIds
+      )
     }
   }
   if (response.status === 401) {
