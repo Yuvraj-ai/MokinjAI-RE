@@ -117,8 +117,13 @@ MARKERS: dict[str, list[str]] = {
         "duplicate", "text_frame.text", "svg", "emf", "placeholder", "group shapes",
         "smartart", "overflow", "structural edits", "a # sign",
     ],
+    "pdf": [
+        "pypdf", "pdfplumber", "pypdfium2", "no text layer", "reportlab", "escape",
+        "cve-2023-33733", "5.1.0", "paragraph", "registerfont", "ttfont", "dejavu", "cjk",
+        "cannot be converted",
+    ],
 }
-PACK_NAMES: list[str] = ["common", "xlsx", "docx", "pptx"]
+PACK_NAMES: list[str] = ["common", "xlsx", "docx", "pptx", "pdf"]
 
 
 def pack_text(name: str, office: bool) -> str:
@@ -169,3 +174,7 @@ def test_pptx_office_section():
 def test_pptx_base_only_paragraph():
     assert "overflow was not checked" in pack_text("pptx", False)
     assert "overflow was not checked" not in pack_text("pptx", True)
+
+
+def test_pdf_pack_has_no_office_sections():
+    assert pack_text("pdf", True) == pack_text("pdf", False)
