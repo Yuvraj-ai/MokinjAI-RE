@@ -96,3 +96,67 @@ def test_namespace_and_inputs_behaviour_unchanged(tmp_path):
         assert reply["stdout"].splitlines() == ["42", "data"]
         gone = k.python(f"import os; print(os.path.exists({inputs_file!r}))")
         assert gone["stdout"] == "False\n"
+
+
+# -- Task 8b: the fileop job -------------------------------------------------- #
+
+
+def test_read_only_fileop_reply_carries_files_in_persist_mode(tmp_path):
+    with running_kernel(tmp_path, persist=True) as k:
+        k.python(_write(tmp_path, "a.txt"))
+        reply = k.fileop("read", path="a.txt")
+    assert reply["status"] == "ok"
+    assert reply["files"]["delta"] == EMPTY_DELTA
+    assert reply["files"]["not_delivered"] == []
+    assert [item["name"] for item in reply["files"]["delivered"]] == ["a.txt"]
+
+
+def test_fileop_read_over_the_socket(tmp_path):
+    with running_kernel(tmp_path, persist=True) as k:
+        k.python(_write(tmp_path, "a.txt", "one\ntwo\n"))
+        reply = k.fileop("read", path="a.txt")
+    assert reply["result"]["ok"] is True
+    assert "one" in reply["result"]["text"]
+    assert "[fileops:" in reply["result"]["text"]
+
+
+def test_fileop_write_then_python_change_makes_edit_stale(tmp_path):
+    with running_kernel(tmp_path, persist=True) as k:
+        wrote = k.fileop("write", path="a.md", content="one\ntwo\n")
+        assert wrote["result"]["ok"] is True
+        assert wrote["files"]["delta"]["added"] == ["a.md"]
+        assert wrote["files"]["delivered"][0]["name"] == "a.md"
+        k.python(_write(tmp_path, "a.md", "changed\n"))
+        edited = k.fileop("edit", path="a.md", old_string="changed", new_string="x")
+    assert edited["status"] == "ok"
+    assert edited["result"]["ok"] is False
+
+
+def test_unknown_fileop_is_a_kernel_error(tmp_path):
+    with running_kernel(tmp_path, persist=True) as k:
+        reply = k.fileop("bogus")
+    assert reply["status"] == "error"
+    assert reply["error_type"] == "ValueError"
+    assert "files" in reply
+
+
+def test_fileop_write_refused_without_persist_flag(tmp_path):
+    with running_kernel(tmp_path) as k:
+        reply = k.fileop("write", path="a.md", content="x")
+        assert reply["status"] == "ok"
+        assert reply["result"]["ok"] is False
+        assert "document output is not enabled for this run" in reply["result"]["text"]
+        assert "files" not in reply
+        assert k.outputs() == {}
+
+
+def test_grep_catastrophic_regex_times_out_and_kernel_survives(tmp_path):
+    import time
+
+    with running_kernel(tmp_path, persist=True) as k:
+        k.python(_write(tmp_path, "a.txt", "a" * 40 + "b"))
+        started = time.monotonic()
+        reply = k.fileop("grep", timeout=1, pattern="(a+)+$", path="a.txt")
+        assert time.monotonic() - started < 5
+        assert reply["status"] == "timeout"
+        assert k.python("print('alive')")["stdout"] == "alive\n"

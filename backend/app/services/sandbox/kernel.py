@@ -153,7 +153,7 @@ class Kernel:
                 self.data_dir,
                 self.output_dir,
                 self.work_dir,
-                persist_output=True,
+                persist_output=self.persist_output,
                 max_files=self.max_output_files,
                 max_bytes=self.max_output_bytes,
             )
@@ -220,7 +220,12 @@ class Kernel:
         if kind not in ("python", "tool"):
             reply = self._run_job(payload)
             try:
-                reply.setdefault("files", self._reply_files())
+                result = reply.get("result")
+                if kind == "fileop" and payload.get("op") in ("write", "edit") and isinstance(result, dict) and "delta" in result:
+                    # write and edit already ran `finish_call`: their report is the call's.
+                    reply["files"] = {key: result[key] for key in ("delta", "delivered", "not_delivered")}
+                else:
+                    reply.setdefault("files", self._reply_files())
             except Exception:
                 pass
             return reply
@@ -287,12 +292,24 @@ class Kernel:
             return self._run_python(payload)
         if kind == "tool":
             return self._run_tool(payload)
+        if kind == "fileop":
+            return self._run_fileop(payload)
         raise ValueError(f"unknown job kind {kind!r}")
 
     def _run_python(self, payload):
         code = compile(payload.get("code") or "", "<sandbox>", "exec")
         exec(code, self.namespace)
         return None
+
+    def _run_fileop(self, payload):
+        """One guarded file operation. Imported lazily, like the run state.
+
+        Write and edit do their own `begin_call` and `finish_call` inside the dispatch
+        function; with no persist flag the dispatch function refuses them in plain text.
+        """
+        from fileops.dispatch import dispatch as fileops_dispatch
+
+        return fileops_dispatch(payload.get("op"), payload.get("args") or {}, self._run_state())
 
     def _run_tool(self, payload):
         """Run one user-defined tool, in a fresh namespace, with `ctx` injected.
