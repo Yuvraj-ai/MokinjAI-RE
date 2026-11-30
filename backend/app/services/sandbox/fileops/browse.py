@@ -181,18 +181,19 @@ def _grep_lines(entry: Entry) -> list[str] | None:
     return text.splitlines()
 
 
-def _content_rows(entry: Entry, lines: list[str], hits: list[int], context: int) -> list[str]:
+def _content_rows(entry: Entry, lines: list[str], hits: list[int], context: int) -> list[tuple[str, bool]]:
+    """Rows as (text, is_hit); context rows and group separators are not hits."""
     shown: set[int] = set()
     for index in hits:
         shown.update(range(max(index - context, 0), min(index + context, len(lines) - 1) + 1))
     hit_set = set(hits)
-    rows: list[str] = []
+    rows: list[tuple[str, bool]] = []
     previous = -2
     for index in sorted(shown):
         if context and previous >= 0 and index != previous + 1:
-            rows.append("--")
+            rows.append(("--", False))
         sep = ":" if index in hit_set else "-"
-        rows.append(f"{entry.virtual}{sep}{index + 1}{sep}{lines[index]}")
+        rows.append((f"{entry.virtual}{sep}{index + 1}{sep}{lines[index]}", index in hit_set))
         previous = index
     return rows
 
@@ -216,6 +217,8 @@ def grep(state, args: dict) -> dict:
     limit = _int(args.get("limit"), GREP_DEFAULT_LIMIT, 1)
     skipped = 0
     rows: list[str] = []
+    hit_flags: list[bool] = []
+    taken_hits = 0
     total = 0
     for entry in _grep_targets(state, path, args.get("glob")):
         lines = _grep_lines(entry)
@@ -226,12 +229,13 @@ def grep(state, args: dict) -> dict:
         if not hits:
             continue
         if mode == "content":
-            for index in hits:
-                total += 1
-            if len(rows) < limit * (1 + 2 * context) + 1 and total <= limit + len(hits):
-                taken = hits[: max(limit - (total - len(hits)), 0)]
-                if taken:
-                    rows.extend(_content_rows(entry, lines, taken, context))
+            total += len(hits)
+            room = limit - taken_hits
+            if room > 0:
+                for text, is_hit in _content_rows(entry, lines, hits[:room], context):
+                    rows.append(text)
+                    hit_flags.append(is_hit)
+                taken_hits += min(room, len(hits))
         else:
             total += 1
             if len(rows) < limit:
@@ -241,9 +245,7 @@ def grep(state, args: dict) -> dict:
     if total == 0:
         return render.result(True, f"No matches for '{pattern}' under '{path}'.{suffix}")
     keep = render.fit(rows)
-    shown = sum(1 for r in rows[:keep] if mode != "content" or r != "--" and r[len(r.split(":", 1)[0]) : len(r.split(":", 1)[0]) + 1] == ":")
-    if mode != "content":
-        shown = keep
+    shown = sum(hit_flags[:keep]) if mode == "content" else keep
     nxt = None if shown >= total else f'grep_files(pattern="{pattern}", path="{path}", output="{mode}", limit={total})'
     foot = render.footer(1, shown, total, unit, next_call=nxt)
     if suffix:
@@ -339,7 +341,7 @@ def inspect(state, args: dict) -> dict:
         encrypted = ("yes" if is_encrypted(data) else "no") if readable else "unknown"
     except FileOpsError:
         macros = encrypted = "unknown"
-    lines.extend([f"macros: {macros}", f"encrypted: {encrypted}"])
+    lines.extend(["encoding: binary", f"macros: {macros}", f"encrypted: {encrypted}"])
     if kind in _ZIP_KINDS and readable:
         ratio = _zip_ratio(data)
         if ratio is not None:

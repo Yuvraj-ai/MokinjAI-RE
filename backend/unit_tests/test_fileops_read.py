@@ -403,3 +403,25 @@ def test_inspect_without_libraries_omits_library_fields(state):
     assert out["ok"] is True
     assert "sheets:" not in out["text"]
     assert _fields(out["text"])["macros"] == "no"
+
+
+def test_grep_content_counts_hits_not_context_rows(state):
+    put(state, "a.md", "k: v\nhit one\nk: w\nfiller\nhit two\nk: x\n")
+    out = browse.grep(state, {"pattern": "hit", "path": ".", "output": "content", "context": 1, "limit": 1})["text"]
+    assert "a.md-1-k: v" in out and "a.md:2:hit one" in out
+    assert "hit two" not in out
+    assert "showing 1-1 of 2 matches" in out
+    assert "limit=2" in out
+
+
+def test_grep_content_limit_spans_files_with_context(state):
+    put(state, "a.md", "hit\nx\nhit\n")
+    put(state, "b.md", "hit\n")
+    out = browse.grep(state, {"pattern": "hit", "path": ".", "output": "content", "context": 1, "limit": 2})["text"]
+    assert out.count(":hit") == 2 and "b.md" not in out
+    assert "of 3 matches" in out
+
+
+def test_inspect_binary_file_reports_binary_encoding(state):
+    put(state, "x.bin", b"\x00\x01\x02\x03" * 10, binary=True)
+    assert _fields(browse.inspect(state, {"path": "x.bin"})["text"])["encoding"] == "binary"
