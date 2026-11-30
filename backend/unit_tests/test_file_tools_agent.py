@@ -270,6 +270,7 @@ from unit_tests.file_tools_helpers import DockerLikeSession  # noqa: E402
 
 READ = {"inspect_file", "list_files", "find_files", "grep_files", "read_file"}
 WRITE = {"write_file", "edit_file"}
+GUIDE = {"file_format_guide"}
 
 
 @pytest.fixture
@@ -312,7 +313,7 @@ async def test_gating_matrix(db_session, test_workspace, upload, output, attache
     names = set(await tool_names(db_session, test_workspace, make_validated(attached=attached), switches))
     expected = set()
     if upload or attached or output:
-        expected |= READ | {"execute_python"}
+        expected |= READ | {"execute_python"} | GUIDE
     if output:
         expected |= WRITE
     assert names == expected
@@ -343,7 +344,7 @@ async def test_subprocess_session_gets_no_file_tools(db_session, test_workspace)
 async def test_auto_backend_session_attaches_file_tools(db_session, test_workspace):
     session = DockerLikeSession(config=SandboxConfig(backend="auto"))
     names = set(await tool_names(db_session, test_workspace, make_validated(), FileSwitches(True, True, False), session))
-    assert names == READ | WRITE | {"execute_python"}
+    assert names == READ | WRITE | {"execute_python"} | GUIDE
 
 
 def test_subagent_runner_passes_no_switches():
@@ -396,7 +397,7 @@ async def test_connector_and_builtin_tools_named_like_file_tools_are_skipped(
         depth=0, filenames=[], unavailable=unavailable, file_switches=ON,
     )
     assert all(t.description != "theirs" for t in tools)
-    assert {t.name for t in tools} == READ | WRITE | {"execute_python"}
+    assert {t.name for t in tools} == READ | WRITE | {"execute_python"} | GUIDE
     assert sorted(unavailable) == [
         "Tool list_files (name reserved by a built-in file tool)",
         "Tool read_file (name reserved by a built-in file tool)",
@@ -404,9 +405,27 @@ async def test_connector_and_builtin_tools_named_like_file_tools_are_skipped(
     assert len([r for r in warnings_log.records if "reserved" in r.getMessage()]) == 2
 
 
-async def test_file_format_guide_name_not_reserved_by_attachment_yet(db_session, test_workspace):
-    validated = make_validated(workspace_tools=[user_row("file_format_guide")], effective_tools=("file_format_guide",))
-    assert "file_format_guide" in await tool_names(db_session, test_workspace, validated, ON)
+@pytest.mark.parametrize("name", ["file_format_guide", "FILE_FORMAT_GUIDE"])
+async def test_user_tool_named_file_format_guide_is_skipped(db_session, test_workspace, warnings_log, name):
+    validated = make_validated(workspace_tools=[user_row(name)], effective_tools=(name,))
+    unavailable: list[str] = []
+    names = await tool_names(db_session, test_workspace, validated, ON, unavailable=unavailable)
+    assert names.count("file_format_guide") == 1 and "FILE_FORMAT_GUIDE" not in names
+    assert unavailable == [f"Tool {name} (name reserved by a built-in file tool)"]
+    assert len([r for r in warnings_log.records if "reserved" in r.getMessage()]) == 1
+
+
+@pytest.mark.parametrize("switches", [ON, FileSwitches(True, False, False)])
+async def test_guide_attaches_right_after_execute_python(db_session, test_workspace, switches):
+    names = await tool_names(db_session, test_workspace, make_validated(), switches)
+    assert names[-2:] == ["execute_python", "file_format_guide"]
+
+
+async def test_guide_not_attached_without_file_features(db_session, test_workspace):
+    assert await tool_names(db_session, test_workspace, make_validated(attached=True), None) == ["execute_python"]
+    assert await tool_names(db_session, test_workspace, make_validated(), FileSwitches(False, False, False)) == []
+    subprocess_session = DockerLikeSession(config=SandboxConfig(backend="subprocess"))
+    assert await tool_names(db_session, test_workspace, make_validated(), ON, subprocess_session) == []
 
 
 async def test_collision_ignored_when_features_off(db_session, test_workspace):

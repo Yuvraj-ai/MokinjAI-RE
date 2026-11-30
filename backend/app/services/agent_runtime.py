@@ -49,6 +49,7 @@ from app.services.agent_composition import (
 from app.services.agent_dependencies import DEFAULT_MAX_SUBAGENT_DEPTH
 from app.services.agent_tools import (
     describe_data_source_tool,
+    file_format_guide_tool,
     file_read_tools,
     file_write_tools,
     query_data_source_tool,
@@ -410,6 +411,7 @@ def _attach_file_tools(
     file_tools.append(
         sandbox_python_tool(session, filenames, mode="persist" if write else "files")
     )
+    file_tools.append(file_format_guide_tool())
     reserved = {tool.name.lower() for tool in file_tools}
     kept: list[BaseTool | dict[str, Any]] = []
     for tool in tools:
