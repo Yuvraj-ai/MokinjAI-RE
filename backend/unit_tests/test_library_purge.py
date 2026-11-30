@@ -163,3 +163,45 @@ async def test_deleting_a_library_file_does_not_touch_chat_files(
     async with session_factory() as db:
         row = await db.get(ChatFile, chat_id)
         assert row.purge_pending is False and row.purged_at is None
+
+
+async def _workspace_with_two_files(client, auth_headers, workspace_id):
+    first = await upload(client, auth_headers, workspace_id, name="a.txt")
+    second = await upload(client, auth_headers, workspace_id, name="b.txt", body=b"second")
+    return [build_storage_key(workspace_id, d["id"]) for d in (first, second)]
+
+
+async def test_workspace_delete_writes_purge_rows_and_purges_every_version(
+    client, auth_headers, test_workspace, session_factory, memory_storage, monkeypatch
+):
+    monkeypatch.setattr("app.routers.workspaces.get_storage", lambda: memory_storage)
+    keys = await _workspace_with_two_files(client, auth_headers, test_workspace.id)
+
+    response = await client.delete(f"/api/workspaces/{test_workspace.id}", headers=auth_headers)
+
+    assert response.status_code == 200, response.text
+    for key in keys:
+        assert ("delete_all_versions", key) in memory_storage.calls
+        assert key not in memory_storage.objects
+    rows = await purge_rows(session_factory)
+    assert sorted(r.storage_key for r in rows) == sorted(keys)
+    assert all(r.purged_at is not None for r in rows)
+
+
+async def test_workspace_delete_with_a_failed_purge_leaves_it_pending_until_a_sweep(
+    client, auth_headers, test_workspace, session_factory, memory_storage, monkeypatch
+):
+    monkeypatch.setattr("app.routers.workspaces.get_storage", lambda: memory_storage)
+    keys = await _workspace_with_two_files(client, auth_headers, test_workspace.id)
+    memory_storage.fail_delete_all_versions = 1
+
+    response = await client.delete(f"/api/workspaces/{test_workspace.id}", headers=auth_headers)
+
+    assert response.status_code == 200, response.text
+    rows = await purge_rows(session_factory)
+    assert len(rows) == len(keys)
+    assert any(r.purged_at is None for r in rows)
+
+    async with session_factory() as db:
+        await run_sweep(db, memory_storage, datetime.now(timezone.utc), 10)
+    assert all(r.purged_at is not None for r in await purge_rows(session_factory))

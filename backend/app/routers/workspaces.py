@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import delete, select
 from app.database import get_db
@@ -16,7 +16,9 @@ from app.schemas.workspace import (
 )
 from app.middleware.auth import get_current_user
 from app.middleware.rbac import require_workspace_role
-from app.services.storage import StorageError, get_storage
+from app.models.storage_purge import StoragePurge
+from app.services.file_sweeper import purge_in_background
+from app.services.storage import get_storage
 from app.utils.errors import NotFoundException, ForbiddenException, BadRequestException
 
 router = APIRouter()
@@ -106,6 +108,7 @@ async def update_workspace(
 @router.delete("/{workspace_id}")
 async def delete_workspace(
     workspace_id: str,
+    background: BackgroundTasks,
     _member: WorkspaceMember = Depends(require_workspace_role("owner")),
     db: AsyncSession = Depends(get_db),
 ):
@@ -131,14 +134,15 @@ async def delete_workspace(
     await db.execute(delete(AgentDocument).where(AgentDocument.document_id.in_(document_ids)))
     await db.execute(delete(Document).where(Document.workspace_id == workspace_id))
 
+    # Same transaction as the row deletes: the purge is never lost, and the sweeper
+    # retries it until every version is gone.
+    for key in keys:
+        db.add(StoragePurge(storage_key=key))
     await db.delete(workspace)
     await db.commit()
 
-    for key in keys:
-        try:
-            await get_storage().delete_file(key)
-        except StorageError:
-            logger.exception(f"Orphaned object left behind at {key!r}")
+    if keys:
+        background.add_task(purge_in_background, get_storage())
 
     logger.info(f"Workspace {workspace_id} deleted")
     return {"success": True}
