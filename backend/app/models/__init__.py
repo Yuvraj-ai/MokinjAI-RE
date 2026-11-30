@@ -15,6 +15,8 @@ from app.models.skill import Skill
 from app.models.external_database import ExternalDatabaseConnection
 from app.models.connector import ConnectorInstance
 from app.models.chat import ChatMessage, ChatSession
+from app.models.chat_file import ChatFile
+from app.models.storage_purge import StoragePurge
 from app.models.agent import (
     Agent,
     AgentConnector,
@@ -50,6 +52,8 @@ __all__ = [
     "ConnectorInstance",
     "ChatSession",
     "ChatMessage",
+    "ChatFile",
+    "StoragePurge",
     "Agent",
     "AgentTool",
     "AgentSkill",
