@@ -27,7 +27,11 @@ WORK_DIR = "/app/work"
 OUTPUT_DIR = "/app/output"
 IPC_DIR = "/app/ipc"
 KERNEL_PATH_IN_IMAGE = "/app/kernel.py"
+OFFICE_DIR = "/app/office"
 SWEEP_LABEL = "mokinjay.sandbox=1"
+# Appended to every writable tmpfs: nothing in scratch space may be executed, run setuid
+# or act as a device node.
+TMPFS_HARDENING = "noexec,nosuid,nodev"
 
 
 class DockerBackend:
@@ -211,12 +215,24 @@ class DockerBackend:
             "--cpus", self._spec.cpus,
             "--network", self._spec.network,
             "--user", self._spec.user,
-            "--tmpfs", f"{WORK_DIR}:size={self._spec.work_tmpfs_mb}m,mode=1777",
-            "--tmpfs", f"{OUTPUT_DIR}:size={self._spec.output_tmpfs_mb}m,mode=1777",
+            "--cap-drop", "ALL",
+            "--security-opt", "no-new-privileges=true",
+            "--pids-limit", str(self._spec.pids_limit),
+            "--ulimit", f"nofile={self._spec.ulimit_nofile}:{self._spec.ulimit_nofile}",
+            "--ulimit", f"fsize={self._spec.ulimit_fsize_bytes}:{self._spec.ulimit_fsize_bytes}",
+            "--ulimit", f"nproc={self._spec.ulimit_nproc}:{self._spec.ulimit_nproc}",
+            "--tmpfs", f"{WORK_DIR}:size={self._spec.work_tmpfs_mb}m,mode=1777,{TMPFS_HARDENING}",
+            "--tmpfs", f"{OUTPUT_DIR}:size={self._spec.output_tmpfs_mb}m,mode=1777,{TMPFS_HARDENING}",
+            "--tmpfs", f"/dev/shm:size={self._spec.shm_mb}m,{TMPFS_HARDENING}",
             "-v", f"{self._spec.host_ipc_dir}:{IPC_DIR}:rw",
             "-v", f"{self._spec.host_data_dir}:{DATA_DIR}:ro",
             "--workdir", WORK_DIR,
         ]
+        if self._spec.office_tmpfs_mb > 0:
+            command[command.index("-v"):command.index("-v")] = [
+                "--tmpfs",
+                f"{OFFICE_DIR}:size={self._spec.office_tmpfs_mb}m,mode=1777,{TMPFS_HARDENING}",
+            ]
         if self._spec.read_only:
             command.append("--read-only")
         # The container's main process. Its exit is what bounds the container's life

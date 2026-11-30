@@ -181,3 +181,80 @@ def test_docker_collect_returns_empty_on_an_unsafe_name(tmp_path, monkeypatch):
     backend._container_id = "x"
 
     assert backend.collect_outputs() == []
+
+
+# -- docker run flags ------------------------------------------------------------ #
+
+FORBIDDEN_FLAGS = {"--privileged", "--cap-add", "--pid", "--ipc", "--userns", "--device"}
+
+
+def run_command(tmp_path, **config_overrides) -> list[str]:
+    from app.services.sandbox.docker_backend import DockerBackend
+
+    return DockerBackend(make_spec(tmp_path, **config_overrides))._run_command()
+
+
+def flag(command, name):
+    return command[command.index(name) + 1]
+
+
+def all_flags(command, name):
+    return [command[i + 1] for i, token in enumerate(command) if token == name]
+
+
+def test_command_has_cap_drop_and_no_cap_add(tmp_path):
+    command = run_command(tmp_path)
+    assert flag(command, "--cap-drop") == "ALL"
+    assert "--cap-add" not in command
+
+
+def test_command_has_no_new_privileges(tmp_path):
+    assert "no-new-privileges=true" in all_flags(run_command(tmp_path), "--security-opt")
+
+
+def test_command_has_pids_limit_from_spec(tmp_path):
+    assert flag(run_command(tmp_path, pids_limit=33), "--pids-limit") == "33"
+
+
+def test_command_has_three_ulimits(tmp_path):
+    spec = make_spec(tmp_path)
+    assert all_flags(run_command(tmp_path), "--ulimit") == [
+        f"nofile={spec.ulimit_nofile}:{spec.ulimit_nofile}",
+        f"fsize={spec.ulimit_fsize_bytes}:{spec.ulimit_fsize_bytes}",
+        f"nproc={spec.ulimit_nproc}:{spec.ulimit_nproc}",
+    ]
+
+
+def test_tmpfs_options_include_noexec_nosuid_nodev(tmp_path):
+    spec = make_spec(tmp_path)
+    tmpfs = all_flags(run_command(tmp_path), "--tmpfs")
+    assert f"/app/work:size={spec.work_tmpfs_mb}m,mode=1777,noexec,nosuid,nodev" in tmpfs
+    assert f"/app/output:size={spec.output_tmpfs_mb}m,mode=1777,noexec,nosuid,nodev" in tmpfs
+
+
+def test_dev_shm_tmpfs_and_no_ipc_flag(tmp_path):
+    command = run_command(tmp_path, shm_mb=48)
+    assert "/dev/shm:size=48m,noexec,nosuid,nodev" in all_flags(command, "--tmpfs")
+    assert not [t for t in command if t.split("=", 1)[0] == "--ipc"]
+
+
+def test_office_tmpfs_only_when_configured(tmp_path):
+    from dataclasses import replace
+
+    from app.services.sandbox.docker_backend import DockerBackend
+
+    default = DockerBackend(make_spec(tmp_path))._run_command()
+    assert not [t for t in all_flags(default, "--tmpfs") if t.startswith("/app/office")]
+
+    spec = replace(make_spec(tmp_path), office_tmpfs_mb=128)
+    command = DockerBackend(spec)._run_command()
+    assert "/app/office:size=128m,mode=1777,noexec,nosuid,nodev" in all_flags(command, "--tmpfs")
+
+
+def test_command_never_weakens_isolation(tmp_path):
+    for command in (run_command(tmp_path), run_command(tmp_path, memory="512m")):
+        assert not [t for t in command if t.split("=", 1)[0] in FORBIDDEN_FLAGS]
+        joined = " ".join(command)
+        assert "seccomp=unconfined" not in joined and "apparmor=unconfined" not in joined
+        assert flag(command, "--network") == "none"
+        assert "--read-only" in command
