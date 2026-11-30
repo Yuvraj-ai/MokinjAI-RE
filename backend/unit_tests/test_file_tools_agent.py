@@ -449,3 +449,83 @@ def test_system_prompt_places_the_block_before_unavailable():
 def test_system_prompt_unchanged_without_a_block():
     assert _system_prompt("Base.", prompt_validated()) == "Base."
     assert _system_prompt("Base.", prompt_validated(), file_block=None) == "Base."
+
+
+# -- Scripted runs through the real tool middleware (Task 14b) --------------- #
+
+from langchain.agents import create_agent  # noqa: E402
+from langchain_core.messages import AIMessage  # noqa: E402
+
+from app.services import agent_resilience  # noqa: E402
+from unit_tests.fakes import ScriptedChatModel, tool_call_message  # noqa: E402
+from unit_tests.file_tools_helpers import LedgerFakeSession, RecordingScriptedChatModel  # noqa: E402
+
+
+async def run_script(session, script, *, tool_images=False, model=None):
+    tools = [
+        *agent_tools.file_read_tools(session, tool_images=tool_images),
+        *agent_tools.file_write_tools(session),
+    ]
+    agent = create_agent(
+        model or ScriptedChatModel(script=list(script)), tools, middleware=agent_resilience.tool_middleware()
+    )
+    out = await agent.ainvoke({"messages": [("user", "go")]})
+    return [m for m in out["messages"] if isinstance(m, ToolMessage)], out
+
+
+async def test_scripted_read_then_edit_succeeds(tmp_path):
+    session = LedgerFakeSession(str(tmp_path))
+    target = tmp_path / "output" / "a.txt"
+    target.write_text("x\n")
+    messages, out = await run_script(
+        session,
+        [
+            tool_call_message("read_file", "1", {"path": "a.txt", "limit": 1000}),
+            tool_call_message("edit_file", "2", {"path": "a.txt", "old_string": "x", "new_string": "y"}),
+            AIMessage(content="done"),
+        ],
+    )
+    assert [m.status for m in messages] == ["success", "success"]
+    assert "-x" in messages[1].content and "+y" in messages[1].content
+    assert target.read_text() == "y\n"
+    assert out["messages"][-1].content == "done"
+
+
+async def test_scripted_edit_without_read_is_not_counted_as_a_failure(tmp_path):
+    session = LedgerFakeSession(str(tmp_path))
+    (tmp_path / "output" / "a.txt").write_text("x\n")
+    edit = {"path": "a.txt", "old_string": "x", "new_string": "y"}
+    messages, _ = await run_script(
+        session,
+        [
+            *[tool_call_message("edit_file", str(n), edit) for n in range(4)],
+            tool_call_message("read_file", "r", {"path": "a.txt"}),
+            tool_call_message("edit_file", "5", edit),
+            AIMessage(content="done"),
+        ],
+    )
+    first_four = messages[:4]
+    assert all("edit_file needs a read first" in m.content for m in first_four)
+    assert all(m.content != agent_resilience.TOOL_BLOCKED_MESSAGE for m in messages)
+    assert all(m.status != "error" for m in messages)
+    assert "+y" in messages[-1].content
+    assert (tmp_path / "output" / "a.txt").read_text() == "y\n"
+
+
+@pytest.mark.parametrize("tool_images", [True, False])
+async def test_scripted_image_result_reaches_the_next_model_call(tmp_path, tool_images):
+    image = {"mime_type": "image/jpeg", "base64": "QUJD"}
+    session = LedgerFakeSession(str(tmp_path), image=image)
+    (tmp_path / "output" / "a.txt").write_text("x\n")
+    model = RecordingScriptedChatModel(
+        script=[tool_call_message("read_file", "1", {"path": "a.txt"}), AIMessage(content="done")],
+        seen=[],
+    )
+    messages, _ = await run_script(session, [], tool_images=tool_images, model=model)
+    tool_message = [m for m in model.seen[1] if isinstance(m, ToolMessage)][0]
+    if tool_images:
+        assert isinstance(tool_message.content, list)
+        assert any(item.get("type") == "image" for item in tool_message.content)
+    else:
+        assert isinstance(tool_message.content, str)
+        assert session.calls[0][1]["images"] is False

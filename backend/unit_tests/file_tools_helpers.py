@@ -155,3 +155,61 @@ def install_runtime(monkeypatch, session_factory, *, capture: Capture) -> None:
         return FakeGraph(capture)
 
     monkeypatch.setattr("app.services.agent_runtime.build_graph", build_graph)
+
+
+# -- Task 14b: the real fileops guards behind a fake session ----------------- #
+
+import os  # noqa: E402
+
+from langchain_core.outputs import ChatGeneration, ChatResult  # noqa: E402
+
+from app.services.sandbox.fileops import RunState, run_op  # noqa: E402
+from app.services.sandbox.session import FileOpResult  # noqa: E402
+from unit_tests.fakes import ScriptedChatModel  # noqa: E402
+
+
+class LedgerFakeSession:
+    """`execute_fileop` runs the real fileops dispatch over a persist-mode RunState in a temp tree.
+
+    The guard texts a model sees are therefore the real ones. `image` is attached to every
+    `read` unless the call asked for `images=False`, like the kernel.
+    """
+
+    persist_output = True
+    uses_docker = True
+
+    def __init__(self, root, *, image: dict | None = None):
+        self.data_dir = os.path.join(root, "data")
+        self.output_dir = os.path.join(root, "output")
+        self.work_dir = os.path.join(root, "work")
+        for path in (self.data_dir, self.output_dir, self.work_dir):
+            os.makedirs(path, exist_ok=True)
+        self.state = RunState(self.data_dir, self.output_dir, self.work_dir, persist_output=True)
+        self.image = image
+        self.calls: list[tuple[str, dict]] = []
+
+    def execute_fileop(self, op, args=None, timeout=None):
+        args = dict(args or {})
+        self.calls.append((op, args))
+        payload = run_op(op, args, self.state)
+        images = list(payload.get("images") or [])
+        if op == "read" and self.image is not None and args.get("images") is not False:
+            images = [self.image]
+        return FileOpResult(
+            ok=bool(payload.get("ok")),
+            text=str(payload.get("text", "")),
+            images=images,
+            delivered=list(payload.get("delivered") or []),
+            not_delivered=list(payload.get("not_delivered") or []),
+        )
+
+
+class RecordingScriptedChatModel(ScriptedChatModel):
+    """A scripted model that keeps the messages of every call."""
+
+    seen: list = []
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
+        self.seen.append(list(messages))
+        message = self.script.pop(0)
+        return ChatResult(generations=[ChatGeneration(message=message)])
