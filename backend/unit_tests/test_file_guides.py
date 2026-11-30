@@ -113,8 +113,12 @@ MARKERS: dict[str, list[str]] = {
         "paragraph.text", "runs", "headers", "footers", "text boxes", "tracked changes",
         "add_comment", "styles", "page size", "layout",
     ],
+    "pptx": [
+        "duplicate", "text_frame.text", "svg", "emf", "placeholder", "group shapes",
+        "smartart", "overflow", "structural edits", "a # sign",
+    ],
 }
-PACK_NAMES: list[str] = ["common", "xlsx", "docx"]
+PACK_NAMES: list[str] = ["common", "xlsx", "docx", "pptx"]
 
 
 def pack_text(name: str, office: bool) -> str:
@@ -155,3 +159,13 @@ def test_docx_office_section():
 def test_docx_base_only_paragraph():
     assert "layout was not checked" in pack_text("docx", False)
     assert "layout was not checked" not in pack_text("docx", True)
+
+
+def test_pptx_office_section():
+    assert "office_render" in pack_text("pptx", True)
+    assert "office_render" not in pack_text("pptx", False)
+
+
+def test_pptx_base_only_paragraph():
+    assert "overflow was not checked" in pack_text("pptx", False)
+    assert "overflow was not checked" not in pack_text("pptx", True)
