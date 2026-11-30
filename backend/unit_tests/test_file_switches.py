@@ -36,3 +36,23 @@ def test_media_upload_empty_list_is_off():
 def test_malformed_value_is_all_off_and_warns(value, warnings_log):
     assert resolve_file_switches(SimpleNamespace(files=value)) == FileSwitches.off()
     assert len([r for r in warnings_log.records if "file switches" in r.getMessage()]) == 1
+
+
+async def test_persisted_files_value_resolves_through_the_agent_row(db_session, test_workspace):
+    from app.models.agent import Agent
+
+    on = Agent(
+        workspace_id=test_workspace.id, name="On", llm_profile_id=None, system_prompt="",
+        params={},
+        files={"media_upload": ["image"], "document_upload": True, "document_output": True},
+    )
+    off = Agent(
+        workspace_id=test_workspace.id, name="Off", llm_profile_id=None, system_prompt="",
+        params={}, files=None,
+    )
+    db_session.add_all([on, off])
+    await db_session.commit()
+    await db_session.refresh(on)
+    await db_session.refresh(off)
+    assert resolve_file_switches(on) == FileSwitches(True, True, True)
+    assert resolve_file_switches(off) == FileSwitches.off()

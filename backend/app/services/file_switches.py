@@ -1,6 +1,6 @@
 """An agent's file switches: which file features a run may use.
 
-Area h stores them in `agent.files`; until that column exists every agent reads as all off.
+They are stored in `agents.files` (NULL means all off; `schemas.agent.AgentFiles` is the shape).
 A malformed value never raises: it reads as all off and logs one warning.
 """
 
