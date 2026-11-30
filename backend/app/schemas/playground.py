@@ -1,9 +1,9 @@
 """Playground session schemas (plan Task 2)."""
 
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from app.schemas.chat_file import ChatFileResponse
 from app.services.output_formats import ALL_OUTPUT_FORMATS, DEFAULT_OUTPUT_FORMAT
@@ -59,11 +59,17 @@ class ChatSessionDetailResponse(ChatSessionResponse):
 
 
 class PlaygroundChatRequest(BaseModel):
-    # The same 32 000-char bound the old agents chat path enforced.
-    content: str = Field(min_length=1, max_length=32_000)
+    # The same 32 000-char bound the old agents chat path enforced. It may be empty (or
+    # whitespace) only when attachments are sent: see `message_not_empty`.
+    content: str = Field(max_length=32_000)
     # What the model is asked to generate for this turn. Validated against the
     # agent's current model in the router; omitted means Markdown.
     output_format: str = DEFAULT_OUTPUT_FORMAT
+    # Unsent uploads of this session. Only absurd input is a 422 here; the real limits
+    # are service checks that answer 400 (`check_attachment_ids`, `prepare_attachments`).
+    attachment_ids: list[Annotated[str, StringConstraints(max_length=64)]] = Field(
+        default_factory=list, max_length=100
+    )
 
     @field_validator("output_format")
     @classmethod
@@ -72,12 +78,11 @@ class PlaygroundChatRequest(BaseModel):
             raise ValueError(f"output_format must be one of {', '.join(ALL_OUTPUT_FORMATS)}")
         return value
 
-    @field_validator("content")
-    @classmethod
-    def content_not_blank(cls, value: str) -> str:
-        if not value.strip():
+    @model_validator(mode="after")
+    def message_not_empty(self) -> "PlaygroundChatRequest":
+        if not self.content.strip() and not self.attachment_ids:
             raise ValueError("the message cannot be empty")
-        return value
+        return self
 
 
 class OpenUIRepairRequest(BaseModel):

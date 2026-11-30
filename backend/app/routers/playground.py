@@ -41,8 +41,10 @@ from app.services.agent_runtime import stream_turn
 from app.middleware.auth import get_current_user
 from app.models.user import User
 from app.services.chat_files import (
+    check_attachment_ids,
     chat_upload_ceiling,
     mark_session_files_deleted,
+    prepare_attachments,
     store_chat_upload,
     to_response as chat_file_response,
 )
@@ -134,12 +136,28 @@ async def chat_in_session(
         require_supported(request.output_format, profile.context_window if profile else None)
     except UnsupportedOutputFormat as exc:
         raise BadRequestException(str(exc))
+    # The linking rule, the counts, the sizes and the switches are checked before anything
+    # is stored (400 codes); `stream_turn` checks again inside its own transaction.
+    attachment_ids = list(request.attachment_ids)
+    if attachment_ids:
+        check_attachment_ids(attachment_ids)
+        await prepare_attachments(
+            db,
+            workspace_id=workspace_id,
+            session_id=chat_session.id,
+            agent=agent,
+            profile=profile,
+            ids=attachment_ids,
+        )
+    input_data = {"content": request.content, "output_format": request.output_format}
+    if attachment_ids:
+        input_data["attachment_ids"] = attachment_ids
     execution = Execution(
         workspace_id=workspace_id,
         agent_id=chat_session.agent_id,
         status="running",
         trigger_type="chat",
-        input_data={"content": request.content, "output_format": request.output_format},
+        input_data=input_data,
         started_at=datetime.now(timezone.utc),
     )
     db.add(execution)

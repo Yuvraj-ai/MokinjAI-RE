@@ -407,6 +407,80 @@ def delivered_payload(rows: Sequence[ChatFile]) -> list[dict]:
     ]
 
 
+def _attachment_filters(workspace_id: str, session_id: str, ids: Sequence[str], now: datetime):
+    return (
+        ChatFile.id.in_(ids),
+        ChatFile.workspace_id == workspace_id,
+        ChatFile.session_id == session_id,
+        ChatFile.origin == "chat_upload",
+        ChatFile.deleted_at.is_(None),
+        ChatFile.purged_at.is_(None),
+        ChatFile.expires_at > now,
+        ChatFile.message_id.is_(None),
+    )
+
+
+def check_attachment_ids(ids: Sequence[str]) -> list[str]:
+    """Cheap id checks that need no query: duplicates and an absurd count."""
+    settings = get_settings()
+    listed = list(ids)
+    if len(set(listed)) != len(listed) or len(listed) > (
+        settings.IMAGE_MAX_PER_MESSAGE + settings.CHAT_DOCUMENT_MAX_PER_MESSAGE
+    ):
+        raise BadRequestException("too_many_attachments")
+    return listed
+
+
+async def prepare_attachments(
+    db: AsyncSession,
+    *,
+    workspace_id: str,
+    session_id: str,
+    agent,
+    profile,
+    ids: Sequence[str],
+    now: datetime | None = None,
+) -> list[ChatFile]:
+    """Read-only pre-check of the files a message names (no lock, no link).
+
+    Order: linking rule (`attachment_not_found`), counts per category
+    (`too_many_attachments`), each stored size against its cap (`file_too_large`), then
+    the agent's switches and the model (`check_upload_allowed`). Limits are read from
+    settings at call time, so a lowered limit also applies to files uploaded earlier.
+    """
+    unique = check_attachment_ids(ids)
+    if not unique:
+        return []
+    now = now or _now()
+    settings = get_settings()
+    rows = list(
+        (
+            await db.execute(
+                select(ChatFile)
+                .where(*_attachment_filters(workspace_id, session_id, unique, now))
+                .order_by(ChatFile.created_at, ChatFile.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if len(rows) != len(unique):
+        raise BadRequestException("attachment_not_found")
+    images = [row for row in rows if row.category == "image"]
+    documents = [row for row in rows if row.category == "document"]
+    if len(images) > settings.IMAGE_MAX_PER_MESSAGE or len(documents) > settings.CHAT_DOCUMENT_MAX_PER_MESSAGE:
+        raise BadRequestException("too_many_attachments")
+    for row in rows:
+        cap = settings.IMAGE_MAX_BYTES if row.category == "image" else max_bytes_for(row.mime_type)
+        if row.size > cap:
+            raise BadRequestException("file_too_large")
+    if images:
+        check_upload_allowed(agent, profile, "image")
+    if documents:
+        check_upload_allowed(agent, profile, "document")
+    return rows
+
+
 async def link_attachments(
     db: AsyncSession,
     *,
@@ -425,16 +499,7 @@ async def link_attachments(
         (
             await db.execute(
                 select(ChatFile)
-                .where(
-                    ChatFile.id.in_(unique),
-                    ChatFile.workspace_id == workspace_id,
-                    ChatFile.session_id == session_id,
-                    ChatFile.origin == "chat_upload",
-                    ChatFile.deleted_at.is_(None),
-                    ChatFile.purged_at.is_(None),
-                    ChatFile.expires_at > now,
-                    ChatFile.message_id.is_(None),
-                )
+                .where(*_attachment_filters(workspace_id, session_id, unique, now))
                 .with_for_update()
             )
         )
