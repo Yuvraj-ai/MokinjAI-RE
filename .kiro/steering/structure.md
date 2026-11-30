@@ -33,7 +33,7 @@ backend/
     llm_backfill (turns legacy LLM profiles into provider connections + models)
     structured_output (pure compiler, no DB)   skill (compiler)   tool_schema (AST extraction)
     connector_catalog / connector_runtime      web_search         model_profiles / llm_probe
-    model_catalog (OpenRouter daily fetch, ID matching, merge of sources)   provider_models / model_discovery (provider model lists, chat-model filter)
+    model_catalog (OpenRouter daily fetch, ID matching, merge of sources)   provider_models / model_discovery (provider model lists, chat-model filter)   model_inputs (Text/Image input modalities)
     api_keys (incl. agent access) / public_limits   sessions / otp_store / telegram / seed
     activity (dashboard + logs aggregations over executions)
     output_formats (Markdown/OpenUI eligibility, threshold, committed openui_prompt.txt)
