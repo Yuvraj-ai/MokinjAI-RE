@@ -1,5 +1,6 @@
 """Launcher core: arguments, job directories, environment, registry, flow (area d, Task 8)."""
 
+import ctypes
 import os
 import signal
 import subprocess
@@ -335,3 +336,138 @@ def test_sigterm_handler_is_installed_before_directories_are_made(rig, monkeypat
     monkeypatch.setattr(os, "mkdir", lambda *a, **k: (order.append("mkdir"), real_mkdir(*a, **k))[1])
     rig.main(good_argv())
     assert order[0] == "signal"
+
+
+# --- Task 9: seccomp deny-list -------------------------------------------------
+
+import struct
+
+X86 = "x86_64"
+ARM = "aarch64"
+ARCH = {X86: 0xC000003E, ARM: 0xC00000B7}
+NRS = {
+    X86: {"ptrace": 101, "vm_read": 310, "vm_write": 311, "socket": 41, "socketpair": 53, "seccomp": 317},
+    ARM: {"ptrace": 117, "vm_read": 270, "vm_write": 271, "socket": 198, "socketpair": 199, "seccomp": 277},
+}
+ALLOW = 0x7FFF0000
+KILL = 0x80000000
+EPERM_VERDICT = 0x00050001
+EAFNOSUPPORT_VERDICT = 0x00050000 | 97
+
+
+def run_bpf(program, nr, arch, args0=0):
+    """A minimal classic-BPF interpreter: LD abs, JEQ/JGE k, RET k."""
+    data = struct.pack("<IIQQ", nr, arch, 0, args0)
+    acc = 0
+    pc = 0
+    for _ in range(len(program) + 1):
+        code, jt, jf, k = program[pc]
+        if code == 0x20:
+            acc = struct.unpack_from("<I", data, k)[0]
+            pc += 1
+        elif code == 0x15:
+            pc += 1 + (jt if acc == k else jf)
+        elif code == 0x35:
+            pc += 1 + (jt if acc >= k else jf)
+        elif code == 0x06:
+            return k
+        else:
+            raise AssertionError(f"unsupported opcode {code:#x}")
+    raise AssertionError("program did not return")
+
+
+def test_first_instructions_check_the_architecture():
+    program = lo.build_filter(X86)
+    assert program[0] == (0x20, 0, 0, 4)
+    assert program[1] == (0x15, 1, 0, 0xC000003E)
+    assert program[2] == (0x06, 0, 0, 0x80000000)
+
+
+def test_foreign_architecture_is_killed():
+    assert run_bpf(lo.build_filter(X86), 0, ARCH[ARM]) == KILL
+    assert run_bpf(lo.build_filter(ARM), 0, ARCH[X86]) == KILL
+
+
+def test_x32_numbers_are_killed_on_x86_64():
+    assert run_bpf(lo.build_filter(X86), 0x40000000 + 1, ARCH[X86]) == KILL
+
+
+@pytest.mark.parametrize("machine", [X86, ARM])
+def test_ptrace_and_process_vm_return_eperm(machine):
+    program = lo.build_filter(machine)
+    for name in ("ptrace", "vm_read", "vm_write"):
+        assert run_bpf(program, NRS[machine][name], ARCH[machine]) == EPERM_VERDICT
+
+
+@pytest.mark.parametrize("machine", [X86, ARM])
+def test_socket_and_socketpair_allow_only_af_unix(machine):
+    program = lo.build_filter(machine)
+    for name in ("socket", "socketpair"):
+        nr = NRS[machine][name]
+        assert run_bpf(program, nr, ARCH[machine], args0=1) == ALLOW
+        for family in (2, 10, 16):
+            assert run_bpf(program, nr, ARCH[machine], args0=family) == EAFNOSUPPORT_VERDICT
+        assert run_bpf(program, nr, ARCH[machine], args0=(1 << 32) | 2) == EAFNOSUPPORT_VERDICT
+        assert run_bpf(program, nr, ARCH[machine], args0=(1 << 32) | 1) == ALLOW
+
+
+@pytest.mark.parametrize("machine", [X86, ARM])
+def test_other_syscalls_are_allowed(machine):
+    program = lo.build_filter(machine)
+    for nr in (0, 257 if machine == X86 else 56, 59 if machine == X86 else 221,
+               444, NRS[machine]["seccomp"], 425):
+        assert run_bpf(program, nr, ARCH[machine]) == ALLOW
+
+
+@pytest.mark.parametrize("machine", [X86, ARM])
+def test_every_jump_stays_inside_and_the_program_ends_in_ret(machine):
+    program = lo.build_filter(machine)
+    assert program[-1][0] == 0x06
+    for index, (code, jt, jf, _k) in enumerate(program):
+        if code in (0x15, 0x35):
+            assert index + 1 + jt < len(program)
+            assert index + 1 + jf < len(program)
+
+
+def test_pack_filter_is_eight_bytes_per_instruction():
+    program = lo.build_filter(X86)
+    packed = lo.pack_filter(program)
+    assert len(packed) == 8 * len(program)
+    assert packed[:8] == struct.pack("<HBBI", 0x20, 0, 0, 4)
+
+
+def test_unsupported_machine_raises():
+    with pytest.raises(lo.UnsupportedMachine):
+        lo.build_filter("riscv64")
+
+
+class FakeLibc:
+    def __init__(self, results=(0, 0)):
+        self.calls = []
+        self._results = list(results)
+
+    def prctl(self, *args):
+        self.calls.append(("prctl", args))
+        return self._results.pop(0)
+
+    def syscall(self, *args):
+        self.calls.append(("syscall", args))
+        return self._results.pop(0)
+
+
+def test_install_seccomp_calls_prctl_then_seccomp():
+    libc = FakeLibc()
+    lo.install_seccomp(X86, libc=libc)
+    assert libc.calls[0] == ("prctl", (38, 1, 0, 0, 0))
+    name, args = libc.calls[1]
+    assert name == "syscall"
+    assert args[:3] == (317, 1, 0)
+    # a pointer-sized argument: a plain int would be truncated to 32 bits by ctypes (EFAULT)
+    assert isinstance(args[3], ctypes.c_void_p) and args[3].value
+
+
+def test_install_seccomp_raises_oserror_on_failure():
+    with pytest.raises(OSError):
+        lo.install_seccomp(X86, libc=FakeLibc(results=(0, -1)))
+    with pytest.raises(OSError):
+        lo.install_seccomp(X86, libc=FakeLibc(results=(-1, 0)))

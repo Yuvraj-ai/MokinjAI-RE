@@ -14,11 +14,14 @@ directories. The LibreOffice child confines itself between fork and exec (see
 `child_confinement`).
 """
 
+import ctypes
 import os
+import platform
 import re
 import shutil
 import signal
 import stat
+import struct
 import subprocess
 import sys
 import time
@@ -141,6 +144,84 @@ def soffice_argv(paths: JobPaths, mode: str, source: str, target: str) -> list[s
         "--outdir", paths.out_dir,
         os.path.join(paths.in_dir, source),
     ]
+
+
+class UnsupportedMachine(Exception):
+    """No syscall table for this CPU architecture, so no seccomp filter can be built."""
+
+
+# seccomp_data layout: nr at 0, arch at 4, args[0] at 16 (low word first on both machines)
+_SD_NR, _SD_ARCH, _SD_ARG0 = 0, 4, 16
+_BPF_LD_ABS = 0x20
+_BPF_JEQ_K = 0x15
+_BPF_JGE_K = 0x35
+_BPF_RET_K = 0x06
+SECCOMP_ALLOW = 0x7FFF0000
+SECCOMP_KILL = 0x80000000  # SECCOMP_RET_KILL_PROCESS
+_X32_BIT = 0x40000000
+_AF_UNIX = 1
+_EPERM = 1
+_EAFNOSUPPORT = 97
+
+
+def _errno(code: int) -> int:
+    return 0x00050000 | code
+
+
+# machine -> (audit arch, ptrace, process_vm_readv, process_vm_writev, socket, socketpair, seccomp)
+_MACHINES = {
+    "x86_64": (0xC000003E, 101, 310, 311, 41, 53, 317),
+    "aarch64": (0xC00000B7, 117, 270, 271, 198, 199, 277),
+}
+
+
+def build_filter(machine: str) -> list[tuple[int, int, int, int]]:
+    """Classic BPF deny-list: block ptrace, process_vm_*, non-AF_UNIX sockets; allow the rest."""
+    if machine not in _MACHINES:
+        raise UnsupportedMachine(machine)
+    arch, ptrace, vm_read, vm_write, sock, sockpair, _seccomp = _MACHINES[machine]
+    program: list[tuple[int, int, int, int]] = [
+        (_BPF_LD_ABS, 0, 0, _SD_ARCH),
+        (_BPF_JEQ_K, 1, 0, arch),
+        (_BPF_RET_K, 0, 0, SECCOMP_KILL),
+        (_BPF_LD_ABS, 0, 0, _SD_NR),
+    ]
+    if machine == "x86_64":
+        program += [(_BPF_JGE_K, 0, 1, _X32_BIT), (_BPF_RET_K, 0, 0, SECCOMP_KILL)]
+    for nr in (ptrace, vm_read, vm_write):
+        program += [(_BPF_JEQ_K, 0, 1, nr), (_BPF_RET_K, 0, 0, _errno(_EPERM))]
+    program += [
+        (_BPF_JEQ_K, 1, 0, sock),                       # socket: go check the family
+        (_BPF_JEQ_K, 0, 4, sockpair),                   # not socketpair either: allow
+        (_BPF_LD_ABS, 0, 0, _SD_ARG0),
+        (_BPF_JEQ_K, 0, 1, _AF_UNIX),
+        (_BPF_RET_K, 0, 0, SECCOMP_ALLOW),
+        (_BPF_RET_K, 0, 0, _errno(_EAFNOSUPPORT)),
+        (_BPF_RET_K, 0, 0, SECCOMP_ALLOW),
+    ]
+    return program
+
+
+def pack_filter(instructions) -> bytes:
+    return b"".join(struct.pack("<HBBI", *ins) for ins in instructions)
+
+
+class _SockFprog(ctypes.Structure):
+    _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.c_void_p)]
+
+
+def install_seccomp(machine: str | None = None, *, libc=None) -> None:
+    """Set no_new_privs, then install the deny-list. Raises OSError when the kernel refuses."""
+    machine = machine or platform.machine()
+    program = build_filter(machine)
+    libc = libc or ctypes.CDLL(None, use_errno=True)
+    buffer = ctypes.create_string_buffer(pack_filter(program), 8 * len(program))
+    fprog = _SockFprog(len(program), ctypes.addressof(buffer))
+    if libc.prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
+        raise OSError(ctypes.get_errno(), "prctl(PR_SET_NO_NEW_PRIVS) failed")
+    # SECCOMP_SET_MODE_FILTER = 1
+    if libc.syscall(_MACHINES[machine][6], 1, 0, ctypes.c_void_p(ctypes.addressof(fprog))) != 0:
+        raise OSError(ctypes.get_errno(), "seccomp(SECCOMP_SET_MODE_FILTER) failed")
 
 
 def child_confinement(mode: str, paths: JobPaths) -> Callable[[], None] | None:
