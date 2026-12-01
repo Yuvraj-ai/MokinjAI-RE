@@ -311,9 +311,9 @@ describe('ProviderForm', () => {
       api.testProvider.mockResolvedValue(saved(flaggedProvider))
       render(<ProviderForm workspaceId="w" provider={flaggedProvider} onClose={() => {}} onSaved={() => {}} />)
       fireEvent.click(screen.getByLabelText('Expand GPT X'))
-      expect(screen.getByText(/inputs not confirmed/)).toBeTruthy()
+      expect(screen.getByText(/Inputs not confirmed/)).toBeTruthy()
       fireEvent.click(screen.getByLabelText('Image input'))
-      expect(screen.queryByText(/inputs not confirmed/)).toBeNull()
+      expect(screen.queryByText(/Inputs not confirmed/)).toBeNull()
       await act(async () => {
         fireEvent.click(testButton())
       })

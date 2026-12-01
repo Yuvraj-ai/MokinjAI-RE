@@ -62,6 +62,18 @@ describe('ModelRow', () => {
     expect(onChange).toHaveBeenCalledWith('context_window', '128000')
   })
 
+  it('wraps the header on a narrow screen so the inputs keep their width', () => {
+    render(<Harness />)
+    const modelId = screen.getByLabelText('Model ID')
+    const row = modelId.closest('div.flex-wrap') as HTMLElement
+    expect(row).not.toBeNull()
+    expect((modelId.parentElement as HTMLElement).className).toContain('basis-full')
+    const actions = screen.getByLabelText('Expand GPT-4o').parentElement as HTMLElement
+    expect(actions.className).toContain('order-first')
+    expect(actions.className).toContain('w-full')
+    expect(row.contains(actions)).toBe(true)
+  })
+
   it('calls onRemove from the delete button', () => {
     const onRemove = vi.fn()
     render(<Harness onRemove={onRemove} />)
@@ -208,10 +220,14 @@ describe('ModelRow', () => {
   it('shows the unconfirmed note for a flagged hosted row only', () => {
     const flagged = { ...hosted, sources: {}, inputs_unconfirmed: true }
     const { rerender } = render(rowFor(flagged, true, 'openai'))
-    const note = screen.getByText(/inputs not confirmed/)
-    expect(note.className).toBe('text-[10.5px] text-ink-subtle')
+    const note = screen.getByText(/Inputs not confirmed/)
+    expect(note.textContent).toBe(
+      'Inputs not confirmed: treated as text only until you tick Image input or sync.'
+    )
+    // Still small and colourless like the provenance lines, but a readable grey.
+    expect(note.className).toBe('text-[11px] text-ink-muted')
     rerender(rowFor(flagged, true, 'custom'))
-    expect(screen.queryByText(/inputs not confirmed/)).toBeNull()
+    expect(screen.queryByText(/Inputs not confirmed/)).toBeNull()
   })
 
   it('applyInputsEdit stores the value, drops the inputs source and clears the flag', () => {

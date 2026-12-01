@@ -45,7 +45,7 @@ export default function AgentFileSwitches({ value, onChange, error }: AgentFileS
         <div key={row.key} className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <span className="block text-[13px] text-ink">{row.label}</span>
-            <span className="block text-[10.5px] text-ink-subtle">{row.hint}</span>
+            <span className="block text-[11px] text-ink-muted">{row.hint}</span>
           </div>
           <Switch label={row.label} checked={isOn(row.key)} onChange={(next) => toggle(row.key, next)} />
         </div>

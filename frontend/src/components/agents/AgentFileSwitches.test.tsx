@@ -15,6 +15,13 @@ describe('AgentFileSwitches', () => {
     }
   })
 
+  it('never lets a switch shrink when the help text wraps', () => {
+    render(<AgentFileSwitches value={null} onChange={vi.fn()} />)
+    for (const name of ['Image upload', 'Document upload', 'Document output']) {
+      expect(screen.getByRole('switch', { name }).className).toContain('shrink-0')
+    }
+  })
+
   it('shows the hints', () => {
     render(<AgentFileSwitches value={null} onChange={vi.fn()} />)
     expect(screen.getByText('Users can attach images to a message.')).toBeTruthy()

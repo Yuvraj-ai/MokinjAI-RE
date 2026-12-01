@@ -20,7 +20,7 @@ export function Switch({
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cn(
-        'relative w-9 h-5 rounded-full border transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+        'relative shrink-0 w-9 h-5 rounded-full border transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
         checked ? 'bg-primary border-primary' : 'bg-surface-muted border-line',
         disabled && 'opacity-50 cursor-not-allowed',
       )}

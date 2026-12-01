@@ -90,8 +90,8 @@ export default function ModelRow({
   )
   return (
     <div className="rounded-xl border border-line bg-surface-muted/40 p-3">
-      <div className="flex items-end gap-2">
-        <div className="flex-1 min-w-0">
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="min-w-0 flex-1 basis-full sm:min-w-[8rem] sm:basis-0">
           <Label htmlFor={`${model.key}-model_id`}>Model ID</Label>
           <Input
             id={`${model.key}-model_id`}
@@ -102,7 +102,7 @@ export default function ModelRow({
             onBlur={onModelIdBlur}
           />
         </div>
-        <div className="flex-1 min-w-0">
+        <div className="min-w-0 flex-1 basis-full sm:min-w-[8rem] sm:basis-0">
           <Label htmlFor={`${model.key}-name`}>Display name</Label>
           <Input
             id={`${model.key}-name`}
@@ -111,39 +111,42 @@ export default function ModelRow({
             onChange={(e) => onChange('name', e.target.value)}
           />
         </div>
-        {state && (
-          <span
-            title={state.error ?? undefined}
-            className={cn(
-              'h-9 inline-flex items-center shrink-0 rounded-md px-2 text-[11px] font-medium',
-              state.untested || state.retired
-                ? 'bg-surface-muted text-ink-subtle'
-                : state.ok
-                  ? 'bg-status-success-soft text-status-success'
-                  : 'bg-status-error-soft text-status-error'
-            )}
+        {/* On a phone the status and buttons take the first line so both inputs keep their width. */}
+        <div className="order-first flex w-full items-end justify-end gap-2 sm:order-none sm:w-auto">
+          {state && (
+            <span
+              title={state.error ?? undefined}
+              className={cn(
+                'h-9 inline-flex items-center shrink-0 rounded-md px-2 text-[11px] font-medium',
+                state.untested || state.retired
+                  ? 'bg-surface-muted text-ink-subtle'
+                  : state.ok
+                    ? 'bg-status-success-soft text-status-success'
+                    : 'bg-status-error-soft text-status-error'
+              )}
+            >
+              {state.retired ? 'Retired' : state.untested ? 'Not tested' : state.ok ? 'Available' : 'Failed'}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={expanded}
+            aria-label={`${expanded ? 'Collapse' : 'Expand'} ${rowName}`}
+            className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-surface-muted"
           >
-            {state.retired ? 'Retired' : state.untested ? 'Not tested' : state.ok ? 'Available' : 'Failed'}
-          </span>
-        )}
-        <button
-          type="button"
-          onClick={onToggle}
-          aria-expanded={expanded}
-          aria-label={`${expanded ? 'Collapse' : 'Expand'} ${rowName}`}
-          className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-surface-muted"
-        >
-          {expanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-        </button>
-        <button
-          type="button"
-          onClick={onRemove}
-          disabled={!canRemove}
-          aria-label={`Remove ${rowName}`}
-          className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-status-error hover:bg-status-error-soft disabled:opacity-40"
-        >
-          <Trash2 className="w-4 h-4" />
-        </button>
+            {expanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={onRemove}
+            disabled={!canRemove}
+            aria-label={`Remove ${rowName}`}
+            className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-lg text-ink-muted hover:text-status-error hover:bg-status-error-soft disabled:opacity-40"
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+        </div>
       </div>
       {state && !state.ok && state.error && (
         <p className={cn('mt-2 text-xs', state.untested ? 'text-ink-muted' : 'text-status-error')}>{state.error}</p>
@@ -173,8 +176,8 @@ export default function ModelRow({
             <div className="mt-1 space-y-0.5 empty:hidden">
               {model.sources?.inputs && <p className={SOURCE_LINE}>source: {model.sources.inputs}</p>}
               {kind !== 'custom' && model.inputs_unconfirmed && (
-                <p className={SOURCE_LINE}>
-                  inputs not confirmed, treated as text only until you tick Image input or sync
+                <p className="text-[11px] text-ink-muted">
+                  Inputs not confirmed: treated as text only until you tick Image input or sync.
                 </p>
               )}
             </div>
