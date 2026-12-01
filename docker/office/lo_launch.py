@@ -269,10 +269,43 @@ _NET_CONNECT_TCP = 1 << 1
 # rights that may be attached to a file (not a directory) rule
 _FILE_RIGHTS = _FS_EXECUTE | _FS_WRITE_FILE | _FS_READ_FILE | _FS_TRUNCATE | _FS_IOCTL_DEV
 
-# Filled in from a traced run in Task 13b. Absolute, normalised, never under /app.
-READ_PATHS: list[str] = []
-EXEC_PATHS: list[str] = []
-DEVICE_PATHS: list[str] = []
+# From strace runs of Writer, Calc and Impress (render, recalculate, convert) on the
+# office image (docker/office/trace_paths.py, reduced by hand: bulk trees as directories,
+# /etc entries exact apart from /etc/fonts). Absolute, normalised, never under /app.
+# /proc is granted whole: soffice.bin reads /proc/self/maps, /proc/version, /proc/filesystems
+# and /proc/sys/vm/overcommit_memory, and /proc/self resolves per process.
+READ_PATHS: list[str] = [
+    "/etc/fonts",
+    "/etc/group",
+    "/etc/ld.so.cache",
+    "/etc/libreoffice",
+    "/etc/localtime",
+    "/etc/nsswitch.conf",
+    "/etc/passwd",
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/proc",
+    "/sys/devices/system/cpu/online",
+    "/usr",
+    "/var/cache/fontconfig",
+]
+# Execute rights: the soffice wrapper (an sh script) and what it runs, plus the dynamic
+# loader the kernel opens for every binary.
+EXEC_PATHS: list[str] = [
+    "/usr/bin/basename",
+    "/usr/bin/dash",
+    "/usr/bin/dirname",
+    "/usr/bin/grep",
+    "/usr/bin/ls",
+    "/usr/bin/sed",
+    "/usr/bin/soffice",
+    "/usr/bin/uname",
+    "/usr/lib/libreoffice/program/oosplash",
+    "/usr/lib/libreoffice/program/soffice",
+    "/usr/lib/libreoffice/program/soffice.bin",
+    "/usr/lib64/ld-linux-x86-64.so.2",
+    "/usr/local/bin/python3",
+]
+DEVICE_PATHS: list[str] = ["/dev/null", "/dev/urandom"]
 
 
 def handled_fs(abi: int) -> int:

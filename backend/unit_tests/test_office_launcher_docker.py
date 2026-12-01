@@ -321,3 +321,43 @@ def test_hyperlinks_survive_the_round_trip(box):
     assert "https://example.com/doc" in rels
     assert "<w:hyperlink" in document and "w:anchor=" in document
     box.cleanup(done.job)
+
+
+# -- Task 13b: traced Landlock path lists, conversions under `required` ---------- #
+
+
+def _required_matrix(box):
+    """Run the Task 11 matrix under `required` confinement; yields (label, done, target)."""
+    docx_bytes, xlsx_bytes, pptx_bytes = box.make_docx(), box.make_xlsx_formulas(), box.make_pptx()
+    for label, data, ext in (("writer", docx_bytes, "docx"), ("calc", xlsx_bytes, "xlsx"),
+                             ("impress", pptx_bytes, "pptx")):
+        yield f"render {label}", box.job(None, "render_pdf", data, ext, "pdf", "required"), "pdf"
+    yield "recalculate calc", box.job(None, "recalculate", xlsx_bytes, "xlsx", "xlsx", "required"), "xlsx"
+    for ext, source, target in (("doc", docx_bytes, "docx"), ("xls", xlsx_bytes, "xlsx"),
+                                ("ppt", pptx_bytes, "pptx")):
+        legacy = box.legacy(source, target, ext)
+        yield f"convert {ext}", box.job(None, "convert", legacy, ext, target, "required"), target
+
+
+def test_three_apps_convert_under_required_confinement(box):
+    import openpyxl
+
+    for label, done, target in _required_matrix(box):
+        assert done.outcome.exit_code == 0, f"{label}: {done.outcome.stderr}"
+        if target == "pdf":
+            assert done.read_out("input.pdf").startswith(b"%PDF"), label
+        elif label.startswith("recalculate"):
+            wb = openpyxl.load_workbook(io.BytesIO(done.read_out("input.xlsx")), data_only=True)
+            assert wb["Data"]["D1"].value == 30
+            assert wb["Data"]["D2"].value == 5500
+            assert wb["Data"]["D3"].value == "#DIV/0!"
+        box.cleanup(done.job)
+    assert box.ls("/app/office") == []
+
+
+def test_launcher_cleans_up_under_required_confinement(box):
+    # the launcher process itself is unconfined, so it can remove <job>.profile and <job>.tmp
+    for label, done, _target in _required_matrix(box):
+        assert done.outcome.exit_code == 0, f"{label}: {done.outcome.stderr}"
+        assert box.ls("/app/office") == [done.job], label
+        box.cleanup(done.job)
