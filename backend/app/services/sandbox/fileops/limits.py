@@ -25,4 +25,6 @@ JPEG_QUALITY = 80
 IMAGES_TOTAL_MAX_BYTES = 12 * MIB
 TABLE_CELL_CAP = 2000
 VALIDATION_BUDGET_S = 8.0
+# Largest input the office tools copy into a LibreOffice job.
+OFFICE_INPUT_MAX_BYTES = 20 * MIB
 FOOTER_PREFIX = "[fileops:"

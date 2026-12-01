@@ -19,6 +19,7 @@ class RunState:
         persist_output: bool = False,
         max_files: int = 50,
         max_bytes: int = 209_715_200,
+        office_dir: str = "/app/office",
     ):
         self.data_dir = data_dir
         self.output_dir = output_dir
@@ -26,6 +27,7 @@ class RunState:
         self.persist_output = persist_output
         self.max_files = max_files
         self.max_bytes = max_bytes
+        self.office_dir = office_dir
         self.root = VirtualRoot(output_dir, data_dir)
         self.ledger = Ledger()
         self.known: dict[str, FileInfo] = {}
