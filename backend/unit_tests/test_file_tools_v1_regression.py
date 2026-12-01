@@ -186,3 +186,38 @@ def test_public_router_untouched_by_agent_files():
         "normalise_files",
     ):
         assert name not in text
+
+
+@pytest.mark.asyncio
+async def test_v1_style_turn_with_all_switches_on_gets_no_office_features(
+    db_session, session_factory, test_workspace, monkeypatch, encryption_key
+):
+    from app.config import get_settings
+    from app.services import agent_runtime
+
+    agent, chat_session, execution = await setup_agent(
+        db_session, test_workspace, attach=["handbook.txt"]
+    )
+    agent.files = {"document_upload": True, "document_output": True, "media_upload": ["image"]}
+    capture = Capture()
+    install_runtime(monkeypatch, session_factory, capture=capture)
+    configs = []
+    make_session = agent_runtime._make_session
+
+    def spy_session(config, *args, **kwargs):
+        configs.append(config)
+        return make_session(config, *args, **kwargs)
+
+    monkeypatch.setattr(agent_runtime, "_make_session", spy_session)
+
+    events = [
+        event
+        async for event in stream_turn(test_workspace.id, chat_session.id, "hi", execution.id)
+    ]
+
+    assert events
+    assert configs and configs[-1].image == get_settings().SANDBOX_IMAGE
+    assert configs[-1].office_tmpfs_mb == 0
+    office = {"office_recalculate", "office_render", "office_convert"}
+    assert not {t.name for t in capture.tools} & office
+    assert "office_" not in capture.prompts[-1]

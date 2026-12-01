@@ -352,3 +352,88 @@ async def test_missing_office_image_falls_back_to_the_base_image_with_an_unavail
     ]
     assert len(cards) == 1 and text in cards[0]["data"]["names"]
     assert sum(1 for w in warnings if "office" in w.lower()) == 1
+
+
+# -- attachment, prompt block and guide (plan Task 20) --------------------- #
+
+from app.services.agent_runtime import (  # noqa: E402
+    FILE_PROMPT_OFFICE_RENDER,
+    FILE_PROMPT_OFFICE_WRITE,
+    build_tools,
+    file_prompt_block,
+)
+from app.services.file_switches import FileSwitches  # noqa: E402
+from app.services.sandbox.backends import SandboxConfig  # noqa: E402
+from unit_tests.file_tools_helpers import DockerLikeSession  # noqa: E402
+from unit_tests.test_file_tools_agent import make_validated, user_row, warnings_log  # noqa: E402,F401
+
+OFFICE_NAMES = {"office_recalculate", "office_render", "office_convert"}
+ON = FileSwitches(True, True, False)
+
+
+async def attached_tools(
+    db_session, workspace, switches, *, office, session=None, validated=None, unavailable=None
+):
+    return await build_tools(
+        db_session, workspace.id, validated or make_validated(), session or DockerLikeSession(),
+        depth=0, filenames=[], unavailable=unavailable, file_switches=switches,
+        **({"office": True} if office else {}),
+    )
+
+
+async def test_office_tools_attach_with_the_office_image(db_session, test_workspace):
+    tools = await attached_tools(db_session, test_workspace, ON, office=True)
+    assert OFFICE_NAMES <= {t.name for t in tools}
+    read_only = await attached_tools(
+        db_session, test_workspace, FileSwitches(True, False, False), office=True
+    )
+    assert {t.name for t in read_only} & OFFICE_NAMES == {"office_render"}
+    guide = {t.name: t for t in tools}["file_format_guide"]
+    assert "office_recalculate" in guide.invoke({"format": "xlsx"})
+
+
+async def test_office_tools_do_not_attach_without_office_or_docker(db_session, test_workspace):
+    tools = await attached_tools(db_session, test_workspace, ON, office=False)
+    assert not {t.name for t in tools} & OFFICE_NAMES
+    guide = {t.name: t for t in tools}["file_format_guide"]
+    assert "office_recalculate" not in guide.invoke({"format": "xlsx"})
+    subprocess_session = DockerLikeSession(config=SandboxConfig(backend="subprocess"))
+    tools = await attached_tools(
+        db_session, test_workspace, ON, office=True, session=subprocess_session
+    )
+    assert tools == []
+
+
+def test_prompt_block_mentions_the_office_tools():
+    assert FILE_PROMPT_OFFICE_RENDER == (
+        " Use office_render to look at a document before you deliver it."
+    )
+    assert FILE_PROMPT_OFFICE_WRITE == (
+        " Use office_recalculate after you save a workbook with formulas, and office_convert to "
+        "turn an old .doc, .xls, .ppt, .odt, .ods or .odp file into docx, xlsx or pptx."
+    )
+    plain = file_prompt_block(ON, write=True)
+    both = file_prompt_block(ON, write=True, office=True)
+    assert both == plain + FILE_PROMPT_OFFICE_RENDER + FILE_PROMPT_OFFICE_WRITE
+    for name in ("office_recalculate", "office_render", "office_convert"):
+        assert name in both
+    read_switches = FileSwitches(True, False, False)
+    read_only = file_prompt_block(read_switches, write=False, office=True)
+    assert read_only == file_prompt_block(read_switches, write=False) + FILE_PROMPT_OFFICE_RENDER
+    assert "office_recalculate" not in read_only and "office_render" in read_only
+    assert file_prompt_block(ON, write=True, office=False) == plain
+
+
+async def test_user_tool_named_like_an_office_tool_is_skipped(
+    db_session, test_workspace, warnings_log
+):
+    validated = make_validated(
+        workspace_tools=[user_row("office_render")], effective_tools=("office_render",)
+    )
+    unavailable: list[str] = []
+    tools = await attached_tools(
+        db_session, test_workspace, ON, office=True, validated=validated, unavailable=unavailable
+    )
+    assert [t.name for t in tools].count("office_render") == 1
+    assert unavailable == ["Tool office_render (name reserved by a built-in file tool)"]
+    assert any("reserved" in r.getMessage() for r in warnings_log.records)

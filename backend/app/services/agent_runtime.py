@@ -54,6 +54,7 @@ from app.services.agent_tools import (
     file_format_guide_tool,
     file_read_tools,
     file_write_tools,
+    office_tools,
     query_data_source_tool,
     query_document_data_source_tool,
     read_skill_tool,
@@ -274,6 +275,7 @@ async def build_tools(
     filenames: list[str] | None = None,
     unavailable: list[str] | None = None,
     file_switches: FileSwitches | None = None,
+    office: bool = False,
 ) -> list[BaseTool | dict[str, Any]]:
     """The run's tools. A component that fails to build is skipped and logged, and
     named in `unavailable` so the model can be told; it never fails the turn."""
@@ -389,7 +391,10 @@ async def build_tools(
     # The subprocess fallback cannot honour the mount contract, so it gets no tool.
     if file_switches is not None:
         if session.uses_docker:
-            _attach_file_tools(tools, session, validated, file_switches, filenames or [], unavailable)
+            _attach_file_tools(
+                tools, session, validated, file_switches, filenames or [], unavailable,
+                office=office,
+            )
     elif validated.attached_documents and session.uses_docker:
         tools.append(sandbox_python_tool(session, filenames or []))
 
@@ -416,6 +421,7 @@ def _attach_file_tools(
     switches: FileSwitches,
     filenames: list[str],
     unavailable: list[str],
+    office: bool = False,
 ) -> None:
     """Add the file tools the switches allow; the built-ins win any name collision.
 
@@ -433,7 +439,11 @@ def _attach_file_tools(
     file_tools.append(
         sandbox_python_tool(session, filenames, mode="persist" if write else "files")
     )
-    file_tools.append(file_format_guide_tool())
+    if office:
+        file_tools.extend(
+            office_tools(session, tool_images=tool_images_enabled(validated.profile), write=write)
+        )
+    file_tools.append(file_format_guide_tool(office=office))
     reserved = {tool.name.lower() for tool in file_tools}
     kept: list[BaseTool | dict[str, Any]] = []
     for tool in tools:
@@ -459,6 +469,11 @@ FILE_PROMPT_OUTPUT = (
     "which files were delivered; a file listed as not delivered did not reach the user, so "
     "fix it and write it again."
 )
+FILE_PROMPT_OFFICE_RENDER = " Use office_render to look at a document before you deliver it."
+FILE_PROMPT_OFFICE_WRITE = (
+    " Use office_recalculate after you save a workbook with formulas, and office_convert to "
+    "turn an old .doc, .xls, .ppt, .odt, .ods or .odp file into docx, xlsx or pptx."
+)
 
 
 MEDIA_NOTICE_IMAGE = (
@@ -479,9 +494,12 @@ def media_notice(switches: FileSwitches | None, profile) -> str | None:
     return MEDIA_NOTICE_IMAGE
 
 
-def file_prompt_block(switches: FileSwitches, *, write: bool) -> str:
+def file_prompt_block(switches: FileSwitches, *, write: bool, office: bool = False) -> str:
     """The system-prompt paragraph that goes with the file tools."""
-    return FILE_PROMPT_READ + (FILE_PROMPT_OUTPUT if write else "")
+    text = FILE_PROMPT_READ + (FILE_PROMPT_OUTPUT if write else "")
+    if office:
+        text += FILE_PROMPT_OFFICE_RENDER + (FILE_PROMPT_OFFICE_WRITE if write else "")
+    return text
 
 
 def build_graph(
@@ -1348,6 +1366,7 @@ async def stream_turn(
                 filenames=filenames,
                 unavailable=unavailable,
                 file_switches=file_switches,
+                **({"office": True} if use_office else {}),
             )
             graph = build_graph(
                 validated,
@@ -1360,7 +1379,11 @@ async def stream_turn(
                     "\n\n".join(
                         part
                         for part in (
-                            file_prompt_block(file_switches, write=persist_output)
+                            file_prompt_block(
+                                file_switches,
+                                write=persist_output,
+                                **({"office": True} if use_office else {}),
+                            )
                             if file_switches is not None
                             and (
                                 file_switches.document_upload
