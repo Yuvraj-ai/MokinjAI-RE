@@ -269,6 +269,92 @@ def file_write_tools(session: SandboxSession) -> list[BaseTool]:
     ]
 
 
+OFFICE_TOOL_TIMEOUT_S = 150.0
+
+
+class OfficeRecalculateInput(BaseModel):
+    path: str = Field(description="Workbook to recalculate (.xlsx or .xls), from the sandbox files.")
+
+
+class OfficeRenderInput(BaseModel):
+    path: str = Field(description="Office document to look at (spreadsheet, document or presentation).")
+    pages: str | None = Field(default=None, description="Pages or slides such as '1-3'.")
+    sheet: str | None = Field(default=None, description="Spreadsheet sheet name.")
+    range: str | None = Field(default=None, description="Spreadsheet cell range such as 'A1:F20'.")
+    dpi: int = Field(default=100, description="Image resolution; at most 150.")
+
+
+class OfficeConvertInput(BaseModel):
+    path: str = Field(description="Office file to convert, for example an old .doc, .xls or .ppt.")
+    to: Literal["docx", "xlsx", "pptx"] = Field(description="Target format.")
+
+
+def _office_tool(
+    session: SandboxSession,
+    *,
+    name: str,
+    mode: str,
+    description: str,
+    schema: type[BaseModel],
+    tool_images: bool = False,
+) -> BaseTool:
+    async def call(**kwargs: Any) -> Any:
+        args = {key: value for key, value in kwargs.items() if value is not None}
+        if mode == "render":
+            args["images"] = bool(tool_images)
+        try:
+            result = await asyncio.wait_for(
+                asyncio.to_thread(session.run_office, mode, args),
+                timeout=OFFICE_TOOL_TIMEOUT_S,
+            )
+        except asyncio.TimeoutError:
+            return f"Tool error (timeout): '{name}' did not finish within {OFFICE_TOOL_TIMEOUT_S:g}s."
+        if result.error is not None:
+            return f"Tool error ({result.error.kind}): {result.error.message}"
+        if tool_images and result.images:
+            return [
+                {"type": "text", "text": result.text},
+                *(
+                    {"type": "image", "base64": image["base64"], "mime_type": image["mime_type"]}
+                    for image in result.images
+                ),
+            ]
+        return result.text
+
+    return StructuredTool(name=name, description=description, args_schema=schema, coroutine=call)
+
+
+def office_tools(session: SandboxSession, *, tool_images: bool, write: bool) -> list[BaseTool]:
+    """office_render, plus office_recalculate and office_convert when the run may write files."""
+    render = _office_tool(
+        session, name="office_render", mode="render", schema=OfficeRenderInput, tool_images=tool_images,
+        description=(
+            "Render pages of a spreadsheet, document or presentation to images so you can see layout "
+            "and charts. Works on a copy; the original is not changed."
+        ),
+    )
+    if not write:
+        return [render]
+    return [
+        _office_tool(
+            session, name="office_recalculate", mode="recalculate", schema=OfficeRecalculateInput,
+            description=(
+                "Recalculate every formula in a workbook and list cells that show errors. "
+                "The workbook is rewritten by LibreOffice and delivered as a new file, which can drop "
+                "shapes and slicers; the result names anything dropped."
+            ),
+        ),
+        render,
+        _office_tool(
+            session, name="office_convert", mode="convert", schema=OfficeConvertInput,
+            description=(
+                "Convert an office file to docx, xlsx or pptx (for example an old .doc to .docx). "
+                "The converted copy is delivered as a new file; features that do not convert are named."
+            ),
+        ),
+    ]
+
+
 def _delivery_fields(delivered: list[dict], not_delivered: list[dict]) -> dict[str, Any]:
     """The persist-mode fields a model sees after a call: what reached the user and what did not."""
     return {
