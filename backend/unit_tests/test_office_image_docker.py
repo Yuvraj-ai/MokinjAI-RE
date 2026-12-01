@@ -41,6 +41,41 @@ def image_exists():
         pytest.fail(f"{IMAGE} is missing; {BUILD_HINT}")
 
 
+def test_baked_files_match_the_worktree():
+    """First on purpose: a stale image fails here, not somewhere confusing."""
+    import hashlib
+
+    from unit_tests.office_helpers import OFFICE_DIR
+
+    backend = REPO / "backend" / "app" / "services" / "sandbox"
+    pairs = [(OFFICE_DIR / "lo_launch.py", "/app/lo_launch.py"), (backend / "kernel.py", "/app/kernel.py")]
+    for path in sorted((backend / "fileops").rglob("*.py")):
+        pairs.append((path, f"/app/fileops/{path.relative_to(backend / 'fileops')}"))
+    script = "import hashlib,sys\nfor p in sys.argv[1:]: print(p, hashlib.sha256(open(p,'rb').read()).hexdigest())"
+    out = in_image("python", "-c", script, *[target for _, target in pairs])
+    assert out.returncode == 0, out.stderr
+    got = dict(line.split() for line in out.stdout.splitlines())
+    for source, target in pairs:
+        want = hashlib.sha256(source.read_bytes()).hexdigest()
+        assert got.get(target) == want, f"{target}: the office image is stale; run: bash docker/office/build.sh 1"
+
+
+def test_image_has_the_lo_user_and_the_launcher():
+    out = in_image("sh", "-c", "getent passwd 10001; stat -c '%U %a' /app/lo_launch.py")
+    assert out.returncode == 0, out.stderr
+    passwd, mode = out.stdout.strip().splitlines()
+    assert passwd.startswith("lo:")
+    owner, perms = mode.split()
+    assert owner == "root"
+    assert int(perms[-1]) >= 4  # readable by others
+
+
+def test_var_tmp_points_at_the_launcher_pipe_dir():
+    """LibreOffice's OSL pipe ignores TMPDIR and needs a writable /tmp or /var/tmp."""
+    out = in_image("readlink", "/var/tmp")
+    assert out.stdout.strip() == "/app/office/.lo-pipe"
+
+
 def installed_version():
     out = in_image("dpkg-query", "-W", "-f", "${Version}", "libreoffice-core")
     assert out.returncode == 0, out.stderr
@@ -95,7 +130,8 @@ def test_pip_freeze_matches_the_pinned_requirements():
 def test_soffice_version_runs_as_uid_10001():
     out = in_image("soffice", "--headless", "--version", user="10001:10001", env={"HOME": "/tmp"})
     assert out.returncode == 0, out.stderr
-    assert "LibreOffice 25.2" in out.stdout
+    major_minor = ".".join(installed_version().split(":")[-1].split(".")[:2])
+    assert f"LibreOffice {major_minor}" in out.stdout
 
 
 def test_base_libraries_import():

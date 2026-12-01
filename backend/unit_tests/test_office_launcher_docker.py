@@ -95,3 +95,69 @@ def test_default_seccomp_allows_the_confinement_syscalls():
     assert got["unix_socket_ok"] is True
     assert got["etc_read"] == "PermissionError"
     assert got["import_after_landlock"] == "colorsys"
+
+
+# -- Task 11: the launcher in the image, confinement off ----------------------- #
+
+import time  # noqa: E402
+
+from unit_tests.office_box import OfficeBox  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def box():
+    with OfficeBox() as office_box:
+        yield office_box
+
+
+def test_office_mount_is_noexec_nosuid_nodev_and_sized(box):
+    options = box.mountinfo("/app/office")
+    for flag in ("noexec", "nosuid", "nodev", "size=131072k"):
+        assert flag in options, options
+
+
+def _timed(box, *args, **kwargs):
+    start = time.monotonic()
+    result = box.job(None, *args, **kwargs)
+    print(f"job {args[0]} {args[2]}->{args[3]}: {time.monotonic() - start:.1f}s")
+    return result
+
+
+def test_writer_calc_impress_run_under_the_launcher_with_confinement_off(box):
+    import io
+
+    import openpyxl
+
+    docx_bytes, xlsx_bytes, pptx_bytes = box.make_docx(), box.make_xlsx_formulas(), box.make_pptx()
+    for data, ext in ((docx_bytes, "docx"), (xlsx_bytes, "xlsx"), (pptx_bytes, "pptx")):
+        done = _timed(box, "render_pdf", data, ext, "pdf")
+        assert done.outcome.exit_code == 0, done.outcome.stderr
+        assert done.read_out("input.pdf").startswith(b"%PDF")
+        box.cleanup(done.job)
+    done = _timed(box, "recalculate", xlsx_bytes, "xlsx", "xlsx")
+    assert done.outcome.exit_code == 0, done.outcome.stderr
+    wb = openpyxl.load_workbook(io.BytesIO(done.read_out("input.xlsx")), data_only=True)
+    assert wb["Data"]["D1"].value == 30
+    assert wb["Data"]["D2"].value == 5500
+    assert wb["Data"]["D3"].value == "#DIV/0!"
+    box.cleanup(done.job)
+    assert box.ls("/app/office") == []
+
+    opener = {
+        "docx": "import docx; docx.Document('{p}')",
+        "xlsx": "import openpyxl; openpyxl.load_workbook('{p}')",
+        "pptx": "import pptx; pptx.Presentation('{p}')",
+    }
+    legacy = {
+        "doc": (box.legacy(docx_bytes, "docx", "doc"), "docx"),
+        "xls": (box.legacy(xlsx_bytes, "xlsx", "xls"), "xlsx"),
+        "ppt": (box.legacy(pptx_bytes, "pptx", "ppt"), "pptx"),
+    }
+    for ext, (data, target) in legacy.items():
+        done = _timed(box, "convert", data, ext, target)
+        assert done.outcome.exit_code == 0, done.outcome.stderr
+        box.python(opener[target].format(p=f"/app/office/{done.job}/out/input.{target}"))
+        # the launcher removed its profile and tmp directories
+        assert box.ls("/app/office") == [done.job]
+        box.cleanup(done.job)
+    assert box.ls("/app/office") == []

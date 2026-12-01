@@ -30,6 +30,9 @@ from typing import Callable
 from xml.sax.saxutils import escape
 
 OFFICE_ROOT = "/app/office"
+# LibreOffice's OSL pipe ignores TMPDIR: it needs a writable /tmp or /var/tmp. The root
+# is read-only, so the image points /var/tmp at this launcher-owned directory.
+PIPE_DIR_NAME = ".lo-pipe"
 SOFFICE = "/usr/bin/soffice"
 
 EXIT_USAGE = 64
@@ -72,11 +75,33 @@ class JobPaths:
     out_dir: str
     profile: str
     tmp: str
+    pipe: str
 
 
 def job_paths(job: str, root: str = OFFICE_ROOT) -> JobPaths:
     base = f"{root}/{job}"
-    return JobPaths(base, f"{base}/in", f"{base}/out", f"{base}.profile", f"{base}.tmp")
+    return JobPaths(
+        base, f"{base}/in", f"{base}/out", f"{base}.profile", f"{base}.tmp",
+        f"{root}/{PIPE_DIR_NAME}",
+    )
+
+
+def ensure_pipe_dir(path: str) -> None:
+    """Create the pipe directory (0700), or accept one this uid left behind.
+
+    Shared by jobs (they never overlap: one session lock), so a launcher killed with
+    SIGKILL must not block the next job. Anything else in its place is refused.
+    """
+    try:
+        os.mkdir(path, 0o700)
+        return
+    except FileExistsError:
+        pass
+    except OSError as exc:
+        raise UnsafeJob(f"cannot create the pipe directory: {exc.strerror}") from exc
+    st = os.lstat(path)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+        raise UnsafeJob("the pipe directory is not the launcher's")
 
 
 def _lstat_kind(path: str, want, what: str, uid: int | None = None) -> None:
@@ -372,9 +397,9 @@ def apply_confinement(mode: str, paths: JobPaths, *, libc=None, machine: str | N
     try:
         warnings += apply_landlock(
             READ_PATHS + [paths.in_dir], EXEC_PATHS,
-            [paths.out_dir, paths.profile, paths.tmp], DEVICE_PATHS,
+            [paths.out_dir, paths.profile, paths.tmp, paths.pipe], DEVICE_PATHS,
             libc=libc,
-            strict_paths=[paths.in_dir, paths.out_dir, paths.profile, paths.tmp],
+            strict_paths=[paths.in_dir, paths.out_dir, paths.profile, paths.tmp, paths.pipe],
         )
     except (ConfinementUnavailable, OSError) as exc:
         if mode == "required":
@@ -495,6 +520,8 @@ def main(
             created.append(path)
         try:
             check_job_dirs(paths, args["source"], kernel_uid)
+            ensure_pipe_dir(paths.pipe)
+            created.append(paths.pipe)
         except UnsafeJob as exc:
             print(f"unsafe job directory: {exc}", file=sys.stderr)
             return EXIT_UNSAFE_JOB

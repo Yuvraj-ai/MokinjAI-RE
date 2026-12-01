@@ -139,6 +139,7 @@ def test_job_paths_layout():
     assert p.out_dir == f"/app/office/{JOB}/out"
     assert p.profile == f"/app/office/{JOB}.profile"
     assert p.tmp == f"/app/office/{JOB}.tmp"
+    assert p.pipe == "/app/office/.lo-pipe"
 
 
 def test_environment_is_exactly_the_allow_list(monkeypatch):
@@ -187,7 +188,7 @@ def test_check_job_dirs(tmp_path):
         (root / "in").mkdir(parents=True)
         (root / "out").mkdir()
         (root / "in" / "input.xlsx").write_bytes(b"x")
-        return lo.JobPaths(str(root), str(root / "in"), str(root / "out"), "p", "t")
+        return lo.JobPaths(str(root), str(root / "in"), str(root / "out"), "p", "t", "pipe")
 
     uid = os.getuid()
     lo.check_job_dirs(build("good"), "input.xlsx", kernel_uid=uid)
@@ -286,6 +287,51 @@ def test_main_success_flow(rig, monkeypatch):
     assert kwargs["env"] == lo.make_environment(paths)
     assert kwargs["preexec_fn"] is sentinel
     assert rig.left_over() == [JOB]
+
+
+def test_main_creates_the_pipe_dir_for_the_child_and_removes_it(rig):
+    seen = {}
+
+    def on_start():
+        st = os.lstat(rig.root / ".lo-pipe")
+        seen["mode"] = st.st_mode & 0o777
+        seen["uid"] = st.st_uid
+        (rig.root / ".lo-pipe" / "OSL_PIPE_x").write_text("")
+        (rig.job_dir / "out" / "input.xlsx").write_bytes(b"ok")
+
+    rig.proc_factory = lambda: FakeProc(on_start=on_start)
+    assert rig.main(good_argv()) == 0
+    assert seen == {"mode": 0o700, "uid": os.getuid()}
+    assert rig.left_over() == [JOB]
+
+
+def test_main_reuses_a_pipe_dir_it_owns(rig):
+    """A launcher killed with SIGKILL leaves the directory; the next job must still run."""
+    os.mkdir(rig.root / ".lo-pipe", 0o700)
+    rig.proc_factory = lambda: FakeProc(
+        on_start=lambda: (rig.job_dir / "out" / "input.xlsx").write_bytes(b"ok")
+    )
+    assert rig.main(good_argv()) == 0
+    assert rig.left_over() == [JOB]
+
+
+@pytest.mark.parametrize("kind", ["file", "symlink", "open_mode"])
+def test_main_refuses_a_foreign_pipe_dir(rig, tmp_path, kind):
+    target = rig.root / ".lo-pipe"
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    if kind == "file":
+        target.write_text("x")
+    elif kind == "symlink":
+        os.symlink(victim, target)
+    else:
+        os.mkdir(target, 0o777)
+        os.chmod(target, 0o777)
+    assert rig.main(good_argv()) == 79
+    assert rig.spawns == []
+    assert os.path.lexists(target)
+    assert victim.is_dir()
+    assert rig.left_over() == [".lo-pipe", JOB]
 
 
 def test_main_passes_through_exit_codes_and_flags_no_output(rig):
@@ -583,7 +629,7 @@ def test_strict_paths_are_not_followed(tmp_path):
 
 def make_paths(tmp_path):
     paths = lo.job_paths(JOB, root=str(tmp_path))
-    for p in (paths.in_dir, paths.out_dir, paths.profile, paths.tmp):
+    for p in (paths.in_dir, paths.out_dir, paths.profile, paths.tmp, paths.pipe):
         os.makedirs(p, exist_ok=True)
     return paths
 
@@ -639,6 +685,7 @@ def test_job_directories_get_their_rules(tmp_path):
     assert rules[paths.out_dir] == full
     assert rules[paths.profile] == full
     assert rules[paths.tmp] == full
+    assert rules[paths.pipe] == full
     assert rules[paths.in_dir] == FS_READ_FILE | FS_READ_DIR
 
 

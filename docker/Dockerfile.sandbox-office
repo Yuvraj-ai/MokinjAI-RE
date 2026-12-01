@@ -32,6 +32,16 @@ RUN apt-get update \
 COPY backend/app/services/sandbox/kernel.py /app/kernel.py
 COPY backend/app/services/sandbox/fileops /app/fileops
 
+# The office user (uid 10001) runs LibreOffice through the launcher, which is written
+# for this project (docker/office/lo_launch.py). The kernel user is 1000.
+RUN groupadd --gid 10001 lo \
+    && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin lo
+COPY docker/office/lo_launch.py /app/lo_launch.py
+RUN chmod 0644 /app/lo_launch.py
+# LibreOffice's OSL pipe ignores TMPDIR and needs a writable /tmp or /var/tmp; the root
+# is read-only, so /var/tmp points at the launcher's 0700 pipe directory on the tmpfs.
+RUN rm -rf /var/tmp && ln -s /app/office/.lo-pipe /var/tmp
+
 # Mount targets exist before the mounts do. /app/office is the office tmpfs.
 RUN mkdir -p /app/data /app/work /app/output /app/ipc /app/office
 
