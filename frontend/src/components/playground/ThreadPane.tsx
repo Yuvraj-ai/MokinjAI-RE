@@ -3,6 +3,7 @@ import { Bot, Paperclip, Send, Square, StopCircle, User, CircleAlert } from 'luc
 import type { AgentCapabilities, AgentFiles, OutputFormat } from '../../api/agents'
 import type { ChatFile } from '../../api/chatFiles'
 import { useComposerAttachments } from '../../hooks/useComposerAttachments'
+import { useStickToBottom } from '../../hooks/useStickToBottom'
 import {
   ACCEPT,
   ACCEPT_DOCUMENTS,
@@ -252,7 +253,8 @@ export default function ThreadPane({
   // The assistant row of the last turn sent from this browser: only that reply
   // is repaired without a click. Rows from reopened sessions get a button.
   const [autoRepairId, setAutoRepairId] = useState<string | null>(null)
-  const bottomRef = useRef<HTMLDivElement | null>(null)
+  const thread = useStickToBottom<HTMLDivElement>()
+  const { follow, resume } = thread
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const attachments = useComposerAttachments(workspaceId, session?.id ?? null)
   const allowance = uploadAllowance(agentFiles, capabilities, readOnly)
@@ -278,13 +280,11 @@ export default function ThreadPane({
   }
 
   useEffect(() => {
-    // One paint per frame at most: smooth scrolling on every streamed token
-    // queues overlapping animations on a long thread.
-    const frame = requestAnimationFrame(() => {
-      bottomRef.current?.scrollIntoView({ block: 'end' })
-    })
+    // One jump per frame at most. It only follows a reader who is at the bottom: scrolling
+    // up to re-read stops it until they come back down.
+    const frame = requestAnimationFrame(follow)
     return () => cancelAnimationFrame(frame)
-  }, [messages, inflight])
+  }, [messages, inflight, pendingUser, follow])
 
   useEffect(() => () => abortRef.current?.abort(), [])
 
@@ -299,7 +299,8 @@ export default function ThreadPane({
     setSending(false)
     setAutoRepairId(null)
     setAttachNote(null)
-  }, [session?.id])
+    resume()
+  }, [session?.id, resume])
 
   const send = async (followUp?: string) => {
     // A follow-up from generated UI carries no attachments and leaves the strip alone.
@@ -311,6 +312,7 @@ export default function ThreadPane({
 
     setSending(true)
     setError(null)
+    resume()
     setPendingUser({
       content,
       files:
@@ -484,7 +486,12 @@ export default function ThreadPane({
         )}
       </header>
 
-      <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
+      <div
+        ref={thread.ref}
+        onScroll={thread.onScroll}
+        data-testid="thread-scroll"
+        className="flex-1 space-y-3 overflow-y-auto px-4 py-4"
+      >
         {messages.length === 0 && !inflight && !pendingUser && (
           <p className="text-[13px] text-ink-subtle">
             {session ? 'Send a message to start this session.' : 'Pick an agent and a session.'}
@@ -537,7 +544,6 @@ export default function ThreadPane({
             {error}
           </p>
         )}
-        <div ref={bottomRef} />
       </div>
 
       <footer

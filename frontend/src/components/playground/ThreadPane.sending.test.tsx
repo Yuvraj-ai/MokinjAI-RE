@@ -115,3 +115,115 @@ describe('ThreadPane: the sent message stays visible', () => {
     await waitFor(() => expect(screen.queryByText('Draft question')).toBeNull())
   })
 })
+
+/** Give the thread's scroll box fixed metrics and record what the pane writes to scrollTop. */
+function instrument(thread: HTMLElement, start: number) {
+  const metrics = { scrollHeight: 2000, clientHeight: 400, scrollTop: start }
+  const writes: number[] = []
+  Object.defineProperty(thread, 'scrollHeight', { get: () => metrics.scrollHeight })
+  Object.defineProperty(thread, 'clientHeight', { get: () => metrics.clientHeight })
+  Object.defineProperty(thread, 'scrollTop', {
+    get: () => metrics.scrollTop,
+    set: (value: number) => {
+      writes.push(value)
+      metrics.scrollTop = value
+    },
+  })
+  return { metrics, writes }
+}
+
+const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(null)))
+
+describe('ThreadPane: scrolling while an answer streams', () => {
+  function streaming() {
+    let push!: (delta: string) => void
+    let queue: string[] = []
+    let wake: (() => void) | null = null
+    push = (delta) => {
+      queue.push(delta)
+      wake?.()
+    }
+    script = async function* () {
+      yield { type: 'message', user_message_id: 'u', assistant_message_id: 'a' }
+      for (;;) {
+        while (queue.length === 0) await new Promise<void>((resolve) => (wake = resolve))
+        const next = queue
+        queue = []
+        for (const delta of next) yield { type: 'token', delta }
+      }
+    }
+    return push
+  }
+
+  it('does not pull a reader who scrolled up back to the bottom', async () => {
+    const push = streaming()
+    const { send } = renderPane()
+    const thread = screen.getByTestId('thread-scroll')
+    const { metrics, writes } = instrument(thread, 1600)
+    send('Tell me a long story')
+    await screen.findByText('Tell me a long story')
+
+    // The reader scrolls up to re-read.
+    metrics.scrollTop = 300
+    fireEvent.scroll(thread)
+    writes.length = 0
+
+    push('Once upon a time')
+    await screen.findByText('Once upon a time')
+    metrics.scrollHeight = 2600
+    push(' there was a very long answer')
+    await screen.findByText(/there was a very long answer/)
+    await act(async () => {
+      await frame()
+      await frame()
+    })
+    expect(writes).toEqual([])
+    expect(metrics.scrollTop).toBe(300)
+  })
+
+  it('keeps following while the reader stays at the bottom, and again after they come back', async () => {
+    const push = streaming()
+    const { send } = renderPane()
+    const thread = screen.getByTestId('thread-scroll')
+    const { metrics, writes } = instrument(thread, 1600)
+    send('Go')
+    await screen.findByText('Go')
+
+    push('first')
+    await screen.findByText('first')
+    await waitFor(() => expect(writes.length).toBeGreaterThan(0))
+    expect(writes[writes.length - 1]).toBe(metrics.scrollHeight)
+
+    metrics.scrollTop = 200
+    fireEvent.scroll(thread)
+    writes.length = 0
+    push(' second')
+    await screen.findByText(/second/)
+    await act(async () => {
+      await frame()
+    })
+    expect(writes).toEqual([])
+
+    // Back at the bottom: following resumes.
+    metrics.scrollHeight = 3000
+    metrics.scrollTop = 3000 - 400 - 5
+    fireEvent.scroll(thread)
+    push(' third')
+    await screen.findByText(/third/)
+    await waitFor(() => expect(writes.length).toBeGreaterThan(0))
+    expect(writes[writes.length - 1]).toBe(3000)
+  })
+
+  it('jumps to the bottom when the reader sends a new message', async () => {
+    streaming()
+    const { send } = renderPane()
+    const thread = screen.getByTestId('thread-scroll')
+    const { metrics, writes } = instrument(thread, 1600)
+    metrics.scrollTop = 100
+    fireEvent.scroll(thread)
+    send('A new question')
+    await screen.findByText('A new question')
+    await waitFor(() => expect(writes.length).toBeGreaterThan(0))
+    expect(writes[writes.length - 1]).toBe(metrics.scrollHeight)
+  })
+})
