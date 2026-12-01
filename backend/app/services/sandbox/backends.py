@@ -356,6 +356,21 @@ class IsolationBackend(Protocol):
     def collect_outputs(self) -> list[tuple[str, bytes]]:
         """This job's generated files, as `(relative path, contents)` pairs."""
 
+    def exec_as(
+        self,
+        uid: int,
+        argv: list[str],
+        timeout: float,
+        env: dict[str, str] | None = None,
+        *,
+        workdir: str | None = None,
+    ) -> "ExecOutcome":
+        """Run one command in the sandbox as `uid` and return its raw outcome.
+
+        Used only for the office launcher. Raises `SandboxError` when the sandbox
+        itself fails (memory kill, container gone, backend without the capability).
+        """
+
 
 def kernel_failure(detail: str, *, oom_killed: bool) -> SandboxError:
     """A sandbox death, classified. Memory kill and plain crash are not the same thing."""
@@ -495,6 +510,20 @@ class SubprocessBackend:
 
     def collect_outputs(self) -> list[tuple[str, bytes]]:
         return _collect_files(self._spec.host_output_dir, self._spec.output_caps)
+
+    def exec_as(
+        self,
+        uid: int,
+        argv: list[str],
+        timeout: float,
+        env: dict[str, str] | None = None,
+        *,
+        workdir: str | None = None,
+    ) -> ExecOutcome:
+        raise SandboxError(
+            ErrorKind.BACKEND_UNAVAILABLE,
+            "Office tools are not available on this sandbox backend.",
+        )
 
     # -- helpers ------------------------------------------------------------ #
 

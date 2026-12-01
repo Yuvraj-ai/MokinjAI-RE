@@ -19,6 +19,7 @@ from app.logging import logger
 from app.services.sandbox.backends import (
     REBUILD_MESSAGE,
     ContainerSpec,
+    ExecOutcome,
     _collect_files,
     kernel_failure,
     kernel_rejected_flags,
@@ -35,6 +36,9 @@ OUTPUT_DIR = "/app/output"
 IPC_DIR = "/app/ipc"
 KERNEL_PATH_IN_IMAGE = "/app/kernel.py"
 OFFICE_DIR = "/app/office"
+# Exit codes the launcher or `timeout` produce on purpose: no need to probe the container.
+_EXEC_KNOWN_CODES = frozenset({0, 64, 78, 79, 80, 124, 137, 143})
+_EXEC_STREAM_CAP = 65_536
 SWEEP_LABEL = "mokinjay.sandbox=1"
 # Appended to every writable tmpfs: nothing in scratch space may be executed, run setuid
 # or act as a device node.
@@ -185,6 +189,76 @@ class DockerBackend:
             raise kernel_failure(str(exc), oom_killed=oom_killed) from exc
         return KernelResponse.from_payload(reply)
 
+    def exec_as(
+        self,
+        uid: int,
+        argv: list[str],
+        timeout: float,
+        env: dict[str, str] | None = None,
+        *,
+        workdir: str | None = None,
+    ) -> ExecOutcome:
+        """Run `argv` as `uid` under `timeout -s TERM -k 5`, and classify sandbox failures.
+
+        Order after the exec: client timeout, docker's own failure (125), memory kill
+        (exit 137 with a grown `oom_kill` counter or the OOMKilled flag), container
+        gone (an exit code the launcher does not use), then the outcome.
+        """
+        if self._container_id is None:
+            raise SandboxError(ErrorKind.CONTAINER_ERROR, "The sandbox container is not running.")
+        before = self._oom_events()
+        command = [self._docker_bin, "exec", "--user", f"{uid}:{uid}"]
+        if workdir:
+            command += ["--workdir", workdir]
+        for key, value in (env or {}).items():
+            command += ["--env", f"{key}={value}"]
+        command += [
+            self._container_id, "timeout", "-s", "TERM", "-k", "5", f"{timeout:g}", *argv,
+        ]
+        try:
+            result = subprocess.run(command, capture_output=True, timeout=timeout + 5)
+        except subprocess.TimeoutExpired:
+            return ExecOutcome(exit_code=-1, stdout=b"", stderr=b"", timed_out=True)
+        if result.returncode == 125:
+            raise SandboxError(
+                ErrorKind.CONTAINER_ERROR,
+                "The sandbox command could not be started.",
+                (result.stderr or b"").decode("utf-8", "replace")[-500:],
+            )
+        if result.returncode == 137:
+            after = self._oom_events()
+            grew = before is not None and after is not None and after > before
+            if grew or self._oom_killed():
+                raise SandboxError(
+                    ErrorKind.RESOURCE_LIMIT,
+                    "The sandbox was killed after exceeding its memory limit.",
+                )
+        elif result.returncode not in _EXEC_KNOWN_CODES and not self.is_alive():
+            raise SandboxError(ErrorKind.CONTAINER_ERROR, "The sandbox container is gone.")
+        return ExecOutcome(
+            exit_code=result.returncode,
+            stdout=(result.stdout or b"")[:_EXEC_STREAM_CAP],
+            stderr=(result.stderr or b"")[:_EXEC_STREAM_CAP],
+            timed_out=False,
+        )
+
+    def _oom_events(self) -> int | None:
+        """The container cgroup's `oom_kill` counter, or None when it cannot be read."""
+        if self._container_id is None:
+            return None
+        result = subprocess.run(
+            [self._docker_bin, "exec", self._container_id, "cat", "/sys/fs/cgroup/memory.events"],
+            capture_output=True,
+            timeout=self._command_timeout,
+        )
+        if result.returncode != 0:
+            return None
+        for line in (result.stdout or b"").decode("utf-8", "replace").splitlines():
+            name, _, value = line.partition(" ")
+            if name == "oom_kill" and value.strip().isdigit():
+                return int(value)
+        return None
+
     def collect_outputs(self) -> list[tuple[str, bytes]]:
         """This job's files, pulled out of the output tmpfs.
 
@@ -273,10 +347,13 @@ class DockerBackend:
             timeout=self._command_timeout,
         )
         if result.returncode != 0:
+            if "office" in self._spec.image:
+                build = "bash docker/office/build.sh 1"
+            else:
+                build = f"docker build -f docker/Dockerfile.sandbox -t {self._spec.image} ."
             raise SandboxError(
                 ErrorKind.IMAGE_MISSING,
-                f"The sandbox image {self._spec.image} is not built. Build it with: "
-                f"docker build -f docker/Dockerfile.sandbox -t {self._spec.image} .",
+                f"The sandbox image {self._spec.image} is not built. Build it with: {build}",
                 (result.stderr or result.stdout).strip(),
             )
 
