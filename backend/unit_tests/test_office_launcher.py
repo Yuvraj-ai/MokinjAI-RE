@@ -471,3 +471,231 @@ def test_install_seccomp_raises_oserror_on_failure():
         lo.install_seccomp(X86, libc=FakeLibc(results=(0, -1)))
     with pytest.raises(OSError):
         lo.install_seccomp(X86, libc=FakeLibc(results=(-1, 0)))
+
+
+# ---- Task 10: Landlock, the confinement switch ------------------------------------------
+
+import io  # noqa: E402
+import struct  # noqa: E402
+
+FS_EXECUTE, FS_WRITE_FILE, FS_READ_FILE, FS_READ_DIR = 1, 2, 4, 8
+
+
+def test_handled_rights_grow_with_the_abi():
+    assert lo.handled_fs(1) == 0x1FFF
+    assert lo.handled_fs(2) == 0x3FFF
+    assert lo.handled_fs(3) == 0x7FFF
+    assert lo.handled_fs(5) == 0xFFFF
+    assert lo.handled_net(3) == 0
+    assert lo.handled_net(4) == 3
+
+
+@pytest.mark.parametrize("abi,size", [(1, 8), (2, 8), (3, 8), (4, 16), (5, 16), (6, 24), (7, 24)])
+def test_attr_size_follows_the_abi(abi, size):
+    assert len(lo.attr_for(abi)) == size
+
+
+class FakeLayer:
+    """A fake libc covering prctl and the landlock and seccomp syscalls."""
+
+    def __init__(self, *, abi=6, seccomp_ok=True, seccomp_nr=317):
+        self.abi = abi
+        self.seccomp_ok = seccomp_ok
+        self.seccomp_nr = seccomp_nr
+        self.calls = []
+        self.rules = []  # (allowed_access, path)
+        self.restricted = False
+        self.attr = b""
+
+    def prctl(self, *args):
+        self.calls.append("prctl")
+        return 0
+
+    def syscall(self, nr, *args):
+        if nr == 444:
+            attr, size, flags = args
+            if flags == 1:
+                self.calls.append("landlock_abi")
+                return self.abi if self.abi else -1
+            self.calls.append("landlock_create")
+            self.attr = ctypes.string_at(attr.value, size)
+            return os.open(os.devnull, os.O_RDONLY)
+        if nr == 445:
+            self.calls.append("landlock_add_rule")
+            _fd, kind, ptr, _flags = args
+            assert kind == 1
+            allowed, parent_fd = struct.unpack("<Qi", ctypes.string_at(ptr.value, 12))
+            self.rules.append((allowed, os.readlink(f"/proc/self/fd/{parent_fd}")))
+            return 0
+        if nr == 446:
+            self.calls.append("landlock_restrict")
+            self.restricted = True
+            return 0
+        if nr == self.seccomp_nr:
+            self.calls.append("seccomp")
+            return 0 if self.seccomp_ok else -1
+        raise AssertionError(f"unexpected syscall {nr}")
+
+
+def test_rules_get_the_right_masks(tmp_path):
+    for name in ("lib", "bin", "in", "out"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "dev_null").write_text("")
+    layer = FakeLayer(abi=6)
+    warnings = lo.apply_landlock(
+        [str(tmp_path / "lib"), str(tmp_path / "in"), str(tmp_path / "missing")],
+        [str(tmp_path / "bin")],
+        [str(tmp_path / "out")],
+        [str(tmp_path / "dev_null")],
+        libc=layer,
+    )
+    assert warnings == []
+    rules = {os.path.basename(path): mask for mask, path in layer.rules}
+    assert "missing" not in rules
+    assert rules["lib"] == FS_READ_FILE | FS_READ_DIR
+    assert rules["in"] == FS_READ_FILE | FS_READ_DIR
+    assert rules["bin"] == FS_READ_FILE | FS_READ_DIR | FS_EXECUTE
+    assert rules["out"] == lo.handled_fs(6)
+    # a file cannot carry directory rights: only read and write remain
+    assert rules["dev_null"] == FS_READ_FILE | FS_WRITE_FILE
+    assert layer.restricted
+    assert layer.calls.index("prctl") < layer.calls.index("landlock_restrict")
+
+
+def test_rules_are_masked_by_the_kernel_abi(tmp_path):
+    (tmp_path / "out").mkdir()
+    layer = FakeLayer(abi=1)
+    lo.apply_landlock([], [], [str(tmp_path / "out")], [], libc=layer)
+    assert layer.rules[0][0] == lo.handled_fs(1)
+
+
+def test_strict_paths_are_not_followed(tmp_path):
+    target = tmp_path / "real"
+    target.mkdir()
+    (tmp_path / "link").symlink_to(target)
+    layer = FakeLayer()
+    lo.apply_landlock([], [], [str(tmp_path / "link")], [], libc=layer, strict_paths=[str(tmp_path / "link")])
+    assert layer.rules == []  # refused: O_NOFOLLOW on a symlink
+    layer = FakeLayer()
+    lo.apply_landlock([], [], [str(tmp_path / "link")], [], libc=layer)
+    assert len(layer.rules) == 1  # a system path may be a symlink (/lib -> usr/lib)
+
+
+def make_paths(tmp_path):
+    paths = lo.job_paths(JOB, root=str(tmp_path))
+    for p in (paths.in_dir, paths.out_dir, paths.profile, paths.tmp):
+        os.makedirs(p, exist_ok=True)
+    return paths
+
+
+@pytest.mark.parametrize(
+    "mode,abi,seccomp_ok,machine,expect",
+    [
+        ("off", 6, True, "x86_64", ("none", [])),
+        ("enforce", 6, True, "x86_64", ("ok", [])),
+        ("enforce", 3, True, "x86_64", ("ok", ["TCP"])),
+        ("enforce", 0, True, "x86_64", ("ok", ["Landlock"])),
+        ("enforce", 6, False, "x86_64", ("ok", ["seccomp"])),
+        ("enforce", 6, True, "riscv64", ("ok", ["seccomp"])),
+        ("required", 0, True, "x86_64", ("raises", "Landlock")),
+        ("required", 6, False, "x86_64", ("raises", "seccomp")),
+        ("required", 3, True, "x86_64", ("ok", ["TCP"])),
+    ],
+)
+def test_switch_matrix(tmp_path, mode, abi, seccomp_ok, machine, expect):
+    layer = FakeLayer(abi=abi, seccomp_ok=seccomp_ok)
+    paths = make_paths(tmp_path)
+    kind, detail = expect
+    if kind == "raises":
+        with pytest.raises(lo.ConfinementUnavailable) as err:
+            lo.apply_confinement(mode, paths, libc=layer, machine=machine)
+        assert detail in str(err.value)
+        return
+    warnings = lo.apply_confinement(mode, paths, libc=layer, machine=machine)
+    if kind == "none":
+        assert layer.calls == [] and warnings == []
+        return
+    assert len(warnings) == len(detail)
+    for word, line in zip(detail, warnings):
+        assert word in line and line.startswith("WARNING")
+    if detail == ["seccomp"]:
+        assert layer.restricted  # Landlock still applied when seccomp is not
+    if detail == ["Landlock"]:
+        assert not layer.restricted
+
+
+def test_seccomp_is_installed_before_landlock(tmp_path):
+    layer = FakeLayer()
+    lo.apply_confinement("enforce", make_paths(tmp_path), libc=layer, machine="x86_64")
+    assert layer.calls.index("seccomp") < layer.calls.index("landlock_restrict")
+
+
+def test_job_directories_get_their_rules(tmp_path):
+    layer = FakeLayer()
+    paths = make_paths(tmp_path)
+    lo.apply_confinement("enforce", paths, libc=layer, machine="x86_64")
+    rules = {path: mask for mask, path in layer.rules}
+    full = lo.handled_fs(6)
+    assert rules[paths.out_dir] == full
+    assert rules[paths.profile] == full
+    assert rules[paths.tmp] == full
+    assert rules[paths.in_dir] == FS_READ_FILE | FS_READ_DIR
+
+
+FORBIDDEN = {
+    "/", "/app", "/app/data", "/app/work", "/app/output", "/app/ipc", "/app/office",
+    "/etc", "/sys", "/root", "/home", "/dev",
+}
+
+
+def test_path_lists_never_grant_the_data_or_work_directories():
+    for entry in lo.READ_PATHS + lo.EXEC_PATHS + lo.DEVICE_PATHS:
+        assert os.path.isabs(entry) and os.path.normpath(entry) == entry
+        assert entry not in FORBIDDEN
+        assert not entry.startswith("/app/")
+
+
+def test_child_confinement_exits_78_when_unavailable(tmp_path):
+    def apply(mode, paths):
+        raise lo.ConfinementUnavailable("Landlock is not available")
+
+    err, codes = io.StringIO(), []
+    lo.child_confinement("required", make_paths(tmp_path), apply=apply, stderr=err, exit_fn=codes.append)()
+    assert "Landlock" in err.getvalue()
+    assert "office confinement unavailable" in err.getvalue()
+    assert codes == [78]
+
+
+def test_child_confinement_prints_warnings_and_continues(tmp_path):
+    err, codes = io.StringIO(), []
+    fn = lo.child_confinement(
+        "enforce", make_paths(tmp_path),
+        apply=lambda mode, paths: ["WARNING one", "WARNING two"], stderr=err, exit_fn=codes.append,
+    )
+    fn()
+    assert err.getvalue().splitlines() == ["WARNING one", "WARNING two"]
+    assert codes == []
+
+
+def test_an_unexpected_error_under_required_exits_78(tmp_path):
+    def apply(mode, paths):
+        raise OSError(13, "boom")
+
+    err, codes = io.StringIO(), []
+    lo.child_confinement("required", make_paths(tmp_path), apply=apply, stderr=err, exit_fn=codes.append)()
+    assert codes == [78] and "boom" in err.getvalue()
+
+
+def test_launcher_process_is_not_confined(rig, monkeypatch):
+    called = []
+    rig.proc_factory = lambda: FakeProc(
+        on_start=lambda: (rig.job_dir / "out" / "input.xlsx").write_bytes(b"ok")
+    )
+    monkeypatch.setattr(lo, "apply_confinement", lambda mode, paths, **kw: called.append(mode) or [])
+    assert lo.main(
+        good_argv(confinement="enforce"), root=str(rig.root), kernel_uid=os.getuid(), spawn=rig.spawn
+    ) == 0
+    assert called == []  # nothing ran in the launcher itself
+    preexec = rig.spawns[0][1]["preexec_fn"]
+    preexec()
+    assert called == ["enforce"]

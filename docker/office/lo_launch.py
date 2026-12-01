@@ -224,9 +224,192 @@ def install_seccomp(machine: str | None = None, *, libc=None) -> None:
         raise OSError(ctypes.get_errno(), "seccomp(SECCOMP_SET_MODE_FILTER) failed")
 
 
-def child_confinement(mode: str, paths: JobPaths) -> Callable[[], None] | None:
-    """The `preexec_fn` that confines the LibreOffice child. Filled in by Task 10."""
+class ConfinementUnavailable(Exception):
+    """Confinement cannot be applied on this host (used by `required`, reported by `enforce`)."""
+
+
+LANDLOCK_NR = (444, 445, 446)  # create_ruleset, add_rule, restrict_self
+_LL_CREATE_VERSION = 1
+_LL_RULE_PATH_BENEATH = 1
+
+_FS_EXECUTE = 1 << 0
+_FS_WRITE_FILE = 1 << 1
+_FS_READ_FILE = 1 << 2
+_FS_READ_DIR = 1 << 3
+_FS_REFER = 1 << 13  # ABI 2
+_FS_TRUNCATE = 1 << 14  # ABI 3
+_FS_IOCTL_DEV = 1 << 15  # ABI 5
+_NET_BIND_TCP = 1 << 0  # ABI 4
+_NET_CONNECT_TCP = 1 << 1
+# rights that may be attached to a file (not a directory) rule
+_FILE_RIGHTS = _FS_EXECUTE | _FS_WRITE_FILE | _FS_READ_FILE | _FS_TRUNCATE | _FS_IOCTL_DEV
+
+# Filled in from a traced run in Task 13b. Absolute, normalised, never under /app.
+READ_PATHS: list[str] = []
+EXEC_PATHS: list[str] = []
+DEVICE_PATHS: list[str] = []
+
+
+def handled_fs(abi: int) -> int:
+    rights = (1 << 13) - 1  # the thirteen ABI 1 rights
+    if abi >= 2:
+        rights |= _FS_REFER
+    if abi >= 3:
+        rights |= _FS_TRUNCATE
+    if abi >= 5:
+        rights |= _FS_IOCTL_DEV
+    return rights
+
+
+def handled_net(abi: int) -> int:
+    return (_NET_BIND_TCP | _NET_CONNECT_TCP) if abi >= 4 else 0
+
+
+def attr_for(abi: int) -> bytes:
+    """`struct landlock_ruleset_attr` sized for the kernel ABI (nothing scoped)."""
+    fields = [handled_fs(abi)]
+    if abi >= 4:
+        fields.append(handled_net(abi))
+    if abi >= 6:
+        fields.append(0)
+    return struct.pack(f"<{len(fields)}Q", *fields)
+
+
+def _libc(libc):
+    return libc or ctypes.CDLL(None, use_errno=True)
+
+
+def landlock_abi(libc=None) -> int:
+    """Highest Landlock ABI the kernel offers; 0 when Landlock is unavailable."""
+    result = _libc(libc).syscall(LANDLOCK_NR[0], None, 0, _LL_CREATE_VERSION)
+    return result if result > 0 else 0
+
+
+def _add_rule(libc, ruleset_fd: int, path: str, access: int, nofollow: bool) -> str | None:
+    flags = os.O_PATH | os.O_CLOEXEC | (os.O_NOFOLLOW if nofollow else 0)
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        return f"WARNING: Landlock rule skipped for {path}: {exc.strerror}"
+    try:
+        mode = os.fstat(fd).st_mode
+        if nofollow and stat.S_ISLNK(mode):  # O_PATH|O_NOFOLLOW opens the link itself
+            return f"WARNING: Landlock rule skipped for {path}: it is a symlink"
+        if not stat.S_ISDIR(mode):
+            access &= _FILE_RIGHTS
+        rule = struct.pack("<Qi", access, fd)  # struct landlock_path_beneath_attr (packed)
+        buffer = ctypes.create_string_buffer(rule, len(rule))
+        result = libc.syscall(
+            LANDLOCK_NR[1], ruleset_fd, _LL_RULE_PATH_BENEATH,
+            ctypes.c_void_p(ctypes.addressof(buffer)), 0,
+        )
+        if result != 0:
+            raise OSError(ctypes.get_errno(), f"landlock_add_rule failed for {path}")
+    finally:
+        os.close(fd)
     return None
+
+
+def apply_landlock(read_paths, exec_paths, rw_paths, device_paths, *, libc=None, strict_paths=()) -> list[str]:
+    """Restrict this process to the given paths. Returns warning lines.
+
+    Raises `ConfinementUnavailable` when the kernel has no Landlock. Missing paths are skipped.
+    `strict_paths` (the job's own directories) are opened with O_NOFOLLOW so a symlink put
+    there cannot redirect a rule.
+    """
+    libc = _libc(libc)
+    abi = landlock_abi(libc)
+    if abi < 1:
+        raise ConfinementUnavailable("Landlock is not available on this kernel")
+    handled = handled_fs(abi)
+    attr = attr_for(abi)
+    buffer = ctypes.create_string_buffer(attr, len(attr))
+    ruleset = libc.syscall(LANDLOCK_NR[0], ctypes.c_void_p(ctypes.addressof(buffer)), len(attr), 0)
+    if ruleset < 0:
+        raise OSError(ctypes.get_errno(), "landlock_create_ruleset failed")
+    warnings: list[str] = []
+    strict = set(strict_paths)
+    read = _FS_READ_FILE | _FS_READ_DIR
+    plan = (
+        [(p, read) for p in read_paths]
+        + [(p, read | _FS_EXECUTE) for p in exec_paths]
+        + [(p, handled) for p in rw_paths]
+        + [(p, _FS_READ_FILE | _FS_WRITE_FILE) for p in device_paths]
+    )
+    try:
+        for path, access in plan:
+            note = _add_rule(libc, ruleset, path, access & handled, path in strict)
+            if note:
+                warnings.append(note)
+        if libc.prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
+            raise OSError(ctypes.get_errno(), "prctl(PR_SET_NO_NEW_PRIVS) failed")
+        if libc.syscall(LANDLOCK_NR[2], ruleset, 0) != 0:
+            raise OSError(ctypes.get_errno(), "landlock_restrict_self failed")
+    finally:
+        os.close(ruleset)
+    if abi < 4:
+        warnings.append(f"WARNING: Landlock ABI {abi} cannot deny TCP; the seccomp filter still blocks sockets")
+    return warnings
+
+
+def apply_confinement(mode: str, paths: JobPaths, *, libc=None, machine: str | None = None) -> list[str]:
+    """Seccomp first, then Landlock. Runs in the LibreOffice child only. Returns warning lines.
+
+    `off` does nothing. `enforce` applies what it can and warns about the rest. `required`
+    raises `ConfinementUnavailable` when seccomp or Landlock cannot be applied.
+    """
+    if mode == "off":
+        return []
+    warnings: list[str] = []
+    try:
+        install_seccomp(machine, libc=libc)
+    except (UnsupportedMachine, OSError) as exc:
+        if mode == "required":
+            raise ConfinementUnavailable(f"seccomp filter not installed: {exc}") from exc
+        warnings.append(f"WARNING: seccomp filter not installed: {exc}")
+    try:
+        warnings += apply_landlock(
+            READ_PATHS + [paths.in_dir], EXEC_PATHS,
+            [paths.out_dir, paths.profile, paths.tmp], DEVICE_PATHS,
+            libc=libc,
+            strict_paths=[paths.in_dir, paths.out_dir, paths.profile, paths.tmp],
+        )
+    except (ConfinementUnavailable, OSError) as exc:
+        if mode == "required":
+            raise ConfinementUnavailable(f"Landlock not applied: {exc}") from exc
+        warnings.append(f"WARNING: Landlock not applied: {exc}")
+    return warnings
+
+
+def child_confinement(
+    mode: str, paths: JobPaths, *, apply=None, stderr=None, exit_fn=None
+) -> Callable[[], None]:
+    """The `preexec_fn` that confines the LibreOffice child between fork and exec."""
+
+    def confine() -> None:
+        out = stderr or sys.stderr
+        stop = exit_fn or os._exit
+        run = apply or apply_confinement
+        try:
+            warnings = run(mode, paths)
+        except ConfinementUnavailable as exc:
+            out.write(f"office confinement unavailable: {exc}\n")
+            out.flush()
+            stop(EXIT_CONFINEMENT_UNAVAILABLE)
+            return
+        except Exception as exc:  # never start an unconfined child under `required`
+            out.write(f"office confinement failed: {exc}\n")
+            out.flush()
+            if mode == "required":
+                stop(EXIT_CONFINEMENT_UNAVAILABLE)
+            return
+        for line in warnings:
+            out.write(line + "\n")
+        out.flush()
+
+    return confine
 
 
 def _parse(argv: list[str]) -> dict[str, str] | None:
