@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Download, LibraryBig } from 'lucide-react'
+import { Check, Download, LibraryBig } from 'lucide-react'
 import {
   chatFileProblem,
   downloadChatFile,
@@ -47,6 +47,7 @@ function Dialog({
 }: FilePreviewDialogProps & { file: ChatFile }) {
   const [problem, setProblem] = useState<ChatFileProblem | null>(null)
   const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState(false)
   const gone = file.status !== 'active' || problem === 'gone'
 
   async function download() {
@@ -61,6 +62,7 @@ function Dialog({
     setSaving(true)
     try {
       const item = await saveToLibrary(workspaceId, file.id)
+      setSaved(true)
       toast.success('Saved to library', item.filename ?? undefined)
       onSaved?.(item)
     } catch (error) {
@@ -79,9 +81,9 @@ function Dialog({
         </Button>
       )}
       {!gone && canSave && canSaveToLibrary(file.mime_type) && (
-        <Button variant="secondary" onClick={save} loading={saving}>
-          <LibraryBig className="h-4 w-4" />
-          Save to library
+        <Button variant="secondary" onClick={save} loading={saving} disabled={saved}>
+          {saved ? <Check className="h-4 w-4" /> : <LibraryBig className="h-4 w-4" />}
+          {saved ? 'Saved to library' : 'Save to library'}
         </Button>
       )}
       <Button onClick={onClose}>Close</Button>

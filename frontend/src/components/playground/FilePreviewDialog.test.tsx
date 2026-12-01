@@ -114,6 +114,22 @@ describe('FilePreviewDialog shell and image', () => {
     expect(getToasts()[0]).toMatchObject({ kind: 'success', title: 'Saved to library' })
   })
 
+  it('after saving, the button reads Saved to library and cannot be pressed again', async () => {
+    save.mockResolvedValue({ id: 'doc1', filename: 'photo.png' } as never)
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: /Save to library/ }))
+    const done = (await screen.findByRole('button', { name: 'Saved to library' })) as HTMLButtonElement
+    expect(done.disabled).toBe(true)
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  it('a gone file says why and what was kept', async () => {
+    open({ file: makeFile({ status: 'expired' }) })
+    expect(
+      screen.getByText(/It may have expired \(files are kept for 30 days\) or been deleted\./)
+    ).toBeTruthy()
+  })
+
   it.each([
     [httpError(409, 'name_taken'), 'A library file with this name already exists'],
     [

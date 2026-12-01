@@ -2,7 +2,7 @@ import type { ChatFileProblem } from '../../../api/chatFiles'
 import Button from '../../ui/Button'
 
 const MESSAGES: Record<ChatFileProblem, string> = {
-  gone: 'This file is no longer available.',
+  gone: 'This file is no longer available. It may have expired (files are kept for 30 days) or been deleted.',
   busy: 'The preview is busy. Try again in a moment.',
   unreadable: 'This file could not be previewed.',
   no_preview: 'This file type cannot be previewed here. Download it to open it.',

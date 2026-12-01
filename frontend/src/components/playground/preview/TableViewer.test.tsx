@@ -47,6 +47,36 @@ describe('TableViewer', () => {
     expect(screen.queryByText('One-1')).toBeNull()
   })
 
+  it('right-aligns numeric columns in mono and leaves text columns alone', async () => {
+    serve({
+      sheets: [sheet('One', { columns: ['id', 'name'], rows: [['1', 'a'], ['22.5', ''], ['', 'b']] })],
+      note: null,
+    })
+    show()
+    const cells = await screen.findAllByRole('cell')
+    expect(cells[0].className).toContain('text-right')
+    expect(cells[0].className).toContain('font-mono')
+    expect(cells[0].className).toContain('tabular-nums')
+    expect(cells[1].className).not.toContain('text-right')
+    const headers = screen.getAllByRole('columnheader')
+    expect(headers[0].className).toContain('text-right')
+    expect(headers[1].className).not.toContain('text-right')
+  })
+
+  it('does not right-align a column with a non-number in it', async () => {
+    serve({ sheets: [sheet('One', { columns: ['v'], rows: [['1'], ['n/a']] })], note: null })
+    show()
+    const cells = await screen.findAllByRole('cell')
+    expect(cells[0].className).not.toContain('text-right')
+  })
+
+  it('makes the scrolling region reachable by keyboard and named', async () => {
+    serve({ sheets: [sheet('One')], note: null })
+    show()
+    const region = await screen.findByRole('region', { name: 'd.xlsx preview' })
+    expect(region.getAttribute('tabindex')).toBe('0')
+  })
+
   it('a single sheet shows no tabs', async () => {
     serve({ sheets: [sheet('Only')], note: null })
     show()
