@@ -10,6 +10,7 @@ import asyncio
 import base64
 import dataclasses
 import io
+import pathlib
 import re
 import threading
 import zipfile
@@ -29,6 +30,7 @@ if not _docker_ready():
 from unit_tests.office_box import OfficeBox  # noqa: E402
 
 JOB_ID = re.compile(r"^[0-9a-f]{16}$")
+LARGE_ROWS = 140000  # calibrated so the workbook is close to OFFICE_INPUT_MAX_BYTES
 
 
 def tools_of(box: OfficeBox, *, tool_images: bool = True) -> dict:
@@ -204,3 +206,126 @@ def test_recalculate_names_dropped_features():
             assert "LibreOffice dropped" not in text
         # The rewrite is stated where the model reads it: the tool description.
         assert "rewritten by LibreOffice" in tools["office_recalculate"].description
+
+
+# -- 21b: OOM, signal, large-workbook and pids measurements ------------------ #
+
+MIB = 1024 * 1024
+
+BIG_WORKBOOK = (
+    "import random, xlsxwriter\n"
+    "random.seed(7)\n"
+    "wb = xlsxwriter.Workbook('/app/output/big.xlsx', {{'constant_memory': True, 'tmpdir': '/app/output'}})\n"
+    "ws = wb.add_worksheet('Data')\n"
+    "for r in range({rows}):\n"
+    "    ws.write_row(r, 0, [random.random() * 1e6 for _ in range(10)])\n"
+    "ws.write_formula({rows}, 0, '=SUM(A1:A{rows})')\n"
+    "wb.close()\n"
+)
+
+
+def cgroup_value(box: OfficeBox, name: str) -> int:
+    return int(box.python(f"print(open('/sys/fs/cgroup/{name}').read().strip())"))
+
+
+def test_oom_of_soffice_is_reported_as_resource_limit():
+    with OfficeBox(memory="160m") as box:
+        run_python(box, BIG_WORKBOOK.format(rows=60000))
+        text = call(tools_of(box)["office_recalculate"], path="big.xlsx")
+        assert text.startswith("Tool error (resource_limit)"), text
+
+
+def test_signal_killed_child_names_the_signal(monkeypatch):
+    from app.services.sandbox import office
+
+    launcher = pathlib.Path(__file__).resolve().parents[2] / "docker" / "office" / "lo_launch.py"
+    marker = 'if __name__ == "__main__":'
+    source = launcher.read_text()
+    assert marker in source
+    probe = source.replace(
+        marker,
+        "def soffice_argv(*_a, **_k):\n    return ['/bin/sh', '-c', 'kill -SEGV $$']\n\n\n" + marker,
+    )
+    with OfficeBox(office_confinement="off") as box:
+        box.put("/app/office/probe_launch.py", probe.encode())
+        box._exec(["chmod", "0644", "/app/office/probe_launch.py"])
+        box.put("/app/output/book.xlsx", box.make_xlsx_formulas())
+        monkeypatch.setattr(office, "LAUNCHER_PATH", "/app/office/probe_launch.py")
+        text = call(tools_of(box)["office_recalculate"], path="book.xlsx")
+        assert text.startswith("Tool error (code_error)"), text
+        assert "killed by signal 11" in text
+        assert [n for n in box.ls("/app/office") if JOB_ID.match(n)] == []
+
+
+def test_large_workbook_fits_the_office_budget():
+    """Builder-verifies item 11: a workbook near the input cap fits memory, pids and tmpfs."""
+    import time
+
+    from app.services.sandbox.fileops.limits import OFFICE_INPUT_MAX_BYTES
+
+    rows = LARGE_ROWS
+    with OfficeBox() as box:
+        run_python(box, BIG_WORKBOOK.format(rows=rows))
+        size = len(box.get("/app/output/big.xlsx"))
+        assert 0.8 * OFFICE_INPUT_MAX_BYTES <= size <= OFFICE_INPUT_MAX_BYTES, size
+        timings: dict[str, float] = {}
+        real = box.session._office_fileop
+
+        def timed(op, args):
+            start = time.monotonic()
+            try:
+                return real(op, args)
+            finally:
+                timings[op] = time.monotonic() - start
+
+        box.session._office_fileop = timed
+        used: list[int] = []
+        done = threading.Event()
+
+        def sample():
+            code = "import shutil; print(shutil.disk_usage('/app/office').used)"
+            while not done.is_set():
+                used.append(int(box.python(code)))
+                done.wait(1.0)
+
+        sampler = threading.Thread(target=sample)
+        sampler.start()
+        start = time.monotonic()
+        try:
+            text = call(tools_of(box)["office_recalculate"], path="big.xlsx")
+        finally:
+            done.set()
+            sampler.join(timeout=30)
+        wall = time.monotonic() - start
+        assert "recalculated 'big.xlsx'" in text, text
+        limit = cgroup_value(box, "memory.max")
+        memory_peak = cgroup_value(box, "memory.peak")
+        pids_peak = cgroup_value(box, "pids.peak")
+        print(
+            f"\nMEASURE large workbook: bytes={size} wall={wall:.1f}s "
+            f"memory.peak={memory_peak / MIB:.0f}MiB of {limit / MIB:.0f}MiB "
+            f"pids.peak={pids_peak} office_tmpfs_peak={max(used) / MIB:.0f}MiB "
+            f"office_prepare={timings['office_prepare']:.1f}s office_finish={timings['office_finish']:.1f}s"
+        )
+        assert memory_peak < 0.9 * limit
+        assert pids_peak < 256
+        assert max(used) < box.session._config.office_tmpfs_size_mb * MIB
+        assert timings["office_prepare"] < 20 and timings["office_finish"] < 20
+
+
+@pytest.mark.parametrize("kind", ["writer", "calc", "impress"])
+def test_pids_peak_per_office_application(kind):
+    """Review finding 3: measure the pids peak of a Writer, Calc and Impress job."""
+    with OfficeBox() as box:
+        if kind == "writer":
+            box.put("/app/output/f.docx", box.make_docx())
+            call(tools_of(box)["office_render"], path="f.docx")
+        elif kind == "calc":
+            box.put("/app/output/f.xlsx", box.make_xlsx_formulas())
+            call(tools_of(box)["office_recalculate"], path="f.xlsx")
+        else:
+            box.put("/app/output/f.pptx", box.make_pptx())
+            call(tools_of(box)["office_render"], path="f.pptx")
+        peak, limit = cgroup_value(box, "pids.peak"), cgroup_value(box, "pids.max")
+        print(f"\nMEASURE pids.peak {kind}={peak} (limit {limit})")
+        assert peak < limit

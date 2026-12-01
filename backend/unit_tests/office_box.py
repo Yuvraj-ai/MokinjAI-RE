@@ -11,6 +11,7 @@ the launcher runs as uid 10001).
 from __future__ import annotations
 
 import base64
+import dataclasses
 import subprocess
 import uuid
 from dataclasses import dataclass
@@ -33,9 +34,12 @@ class JobResult:
 
 
 class OfficeBox:
-    def __init__(self, *, data_dir: str | None = None) -> None:
+    def __init__(self, *, data_dir: str | None = None, **overrides) -> None:
+        """`overrides` are `SandboxConfig` fields replaced after the office config is built."""
         config = SandboxConfig(backend="docker").with_office_image()
         config = config.with_persisted_output(office_tmpfs_mb=config.office_tmpfs_mb)
+        if overrides:
+            config = dataclasses.replace(config, **overrides)
         self.session = SandboxSession(config=config, persist_output=True, data_dir=data_dir)
         self._direct_count = 0
 
