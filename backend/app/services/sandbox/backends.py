@@ -185,6 +185,12 @@ class SandboxConfig:
     output_max_total_bytes: int = 209_715_200
     office_tmpfs_mb: int = 0
     output_tmpfs_margin_mb: int = 16
+    # Office image settings. `office_tmpfs_mb` (above) is the mount actually applied
+    # (0 = none); `office_tmpfs_size_mb` is the configured size `with_office_image` applies.
+    office_image: str = "mokinjay-sandbox-office:1"
+    office_tmpfs_size_mb: int = 128
+    office_confinement: str = "enforce"
+    office_timeout_seconds: float = 60.0
 
     @classmethod
     def from_settings(cls, settings=None) -> "SandboxConfig":
@@ -212,6 +218,22 @@ class SandboxConfig:
             output_max_files=settings.SANDBOX_OUTPUT_MAX_FILES,
             output_max_total_bytes=settings.SANDBOX_OUTPUT_MAX_TOTAL_BYTES,
             output_tmpfs_margin_mb=settings.SANDBOX_OUTPUT_TMPFS_MARGIN_MB,
+            office_image=settings.SANDBOX_OFFICE_IMAGE,
+            office_tmpfs_size_mb=settings.SANDBOX_OFFICE_TMPFS_MB,
+            office_confinement=settings.SANDBOX_OFFICE_CONFINEMENT,
+            office_timeout_seconds=settings.SANDBOX_OFFICE_TIMEOUT_SECONDS,
+        )
+
+    def with_office_image(self) -> "SandboxConfig":
+        """The config for a run that uses the office image: its image and /app/office mount."""
+        return replace(
+            self, image=self.office_image, office_tmpfs_mb=self.office_tmpfs_size_mb
+        )
+
+    def with_office_memory(self) -> "SandboxConfig":
+        """Memory for a non-persisted office run: at least 512 MB plus the office tmpfs."""
+        return replace(
+            self, memory=f"{max(self.memory_mb, 512) + self.office_tmpfs_mb}m"
         )
 
     def container_spec(self, *, run_id: str, host_root: str) -> ContainerSpec:

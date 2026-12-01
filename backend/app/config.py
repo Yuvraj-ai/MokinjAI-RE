@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings
 from functools import lru_cache
@@ -74,6 +75,11 @@ class Settings(BaseSettings):
     SANDBOX_SHM_MB: int = 64
     SANDBOX_OUTPUT_MAX_FILES: int = 50
     SANDBOX_OUTPUT_MAX_TOTAL_BYTES: int = 200 * 1024 * 1024
+    # Office image (LibreOffice): image, /app/office tmpfs, confinement mode, job timeout.
+    SANDBOX_OFFICE_IMAGE: str = "mokinjay-sandbox-office:1"
+    SANDBOX_OFFICE_TMPFS_MB: int = 128
+    SANDBOX_OFFICE_CONFINEMENT: Literal["off", "enforce", "required"] = "enforce"
+    SANDBOX_OFFICE_TIMEOUT_SECONDS: float = 60.0
 
     # Cloud file import (OneDrive). The secret never leaves the server; the redirect
     # URI must match the Entra registration exactly, including the API host.
