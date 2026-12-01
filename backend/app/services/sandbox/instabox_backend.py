@@ -18,7 +18,8 @@ from urllib.parse import quote
 import httpx
 
 from app.logging import logger
-from app.services.sandbox.backends import ContainerSpec
+from app.services.sandbox import office
+from app.services.sandbox.backends import ContainerSpec, ExecOutcome
 from app.services.sandbox.daemon.auth import sign
 from app.services.sandbox.errors import ErrorKind, SandboxError
 from app.services.sandbox.output_caps import UnsafeOutputPath, read_tar_capped
@@ -203,6 +204,70 @@ class InstaboxBackend:
             raise SandboxError(ErrorKind.BACKEND_UNAVAILABLE, "The sandbox host did not answer.")
         self._raise_for_status(response)
         return KernelResponse.from_payload(response.json())
+
+    def exec_as(
+        self,
+        uid: int,
+        argv: list[str],
+        timeout: float,
+        env: dict[str, str] | None = None,
+        *,
+        workdir: str | None = None,
+    ) -> ExecOutcome:
+        """Run one launcher call through the daemon's fixed-purpose office endpoint.
+
+        The daemon takes no argument list: the body carries the five launcher fields and
+        the daemon builds the command itself. So this refuses any uid or argv that is not
+        exactly a launcher call. `env` and `workdir` are fixed on the daemon side.
+        """
+        parsed = office.parse_launcher_argv(argv) if uid == office.OFFICE_UID else None
+        if parsed is None:
+            raise SandboxError(
+                ErrorKind.INVALID_ARGS, "Only the office launcher can run on this backend."
+            )
+        body = {
+            "job": parsed.job,
+            "mode": parsed.mode,
+            "source": parsed.source,
+            "target": parsed.target,
+            "timeout": timeout,
+        }
+        path = f"/sessions/{quote(self._spec.name, safe='')}/office"
+        try:
+            response = self._send(
+                "POST",
+                path,
+                json=body,
+                timeout=httpx.Timeout(
+                    connect=10, write=60, read=timeout + self._timeout_grace, pool=10
+                ),
+            )
+        except TRANSPORT_FAILURES:
+            raise SandboxError(ErrorKind.BACKEND_UNAVAILABLE, "The sandbox host did not answer.")
+        if response.status_code == 405 or (
+            response.status_code == 404 and self._is_missing_route(response)
+        ):
+            raise SandboxError(
+                ErrorKind.CONTAINER_ERROR,
+                "The sandbox host is too old for office tools; update its daemon.",
+            )
+        self._raise_for_status(response)
+        payload = response.json()
+        return ExecOutcome(
+            exit_code=int(payload["exit_code"]),
+            stdout=str(payload.get("stdout", "")).encode("utf-8"),
+            stderr=str(payload.get("stderr", "")).encode("utf-8"),
+            timed_out=bool(payload.get("timed_out", False)),
+        )
+
+    @staticmethod
+    def _is_missing_route(response: httpx.Response) -> bool:
+        """The framework's own 404 (no such route), not the daemon's `unknown session`."""
+        try:
+            payload = response.json()
+        except ValueError:
+            return True
+        return isinstance(payload, dict) and payload.get("detail") == "Not Found"
 
     def collect_outputs(self) -> list[tuple[str, bytes]]:
         url = f"{self._base_url}/sessions/{quote(self._spec.name, safe='')}/outputs"

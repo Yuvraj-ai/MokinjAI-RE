@@ -269,3 +269,259 @@ def test_require_image_names_the_office_build_command(tmp_path, monkeypatch):
     with pytest.raises(SandboxError) as caught:
         DockerBackend(base_spec)._require_image()
     assert "docker build -f docker/Dockerfile.sandbox" in caught.value.info.message
+
+
+# -- Instabox exec_as and the daemon office endpoint (Task 7) ----------------- #
+
+import json  # noqa: E402
+import time  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+import httpx  # noqa: E402
+
+from app.services.sandbox.daemon import app as daemon_app  # noqa: E402
+from app.services.sandbox.daemon import store as store_module  # noqa: E402
+from app.services.sandbox.daemon.auth import sign, verify  # noqa: E402
+from app.services.sandbox.instabox_backend import InstaboxBackend  # noqa: E402
+
+_SECRET = "test-daemon-secret"
+_JOB = "0123456789abcdef"
+
+
+def _spec(tmp_path):
+    from app.services.sandbox.backends import ContainerSpec
+
+    return ContainerSpec(
+        name="mokinjay-sandbox-run1", image="mokinjay-sandbox-office:1", memory="256m",
+        cpus="0.5", user="1000:1000", network="none", read_only=True,
+        host_root=str(tmp_path), output_tmpfs_mb=64, work_tmpfs_mb=64, max_run_seconds=60,
+    )
+
+
+def _instabox(tmp_path, handler):
+    return InstaboxBackend(
+        _spec(tmp_path), base_url="http://daemon", token="t", secret=_SECRET,
+        transport=httpx.MockTransport(handler),
+    )
+
+
+def _argv(confinement="enforce"):
+    return office.launcher_argv(
+        _JOB, "recalculate", source="a.xlsx", target="xlsx", confinement=confinement
+    )
+
+
+def test_instabox_exec_as_posts_the_fixed_body(tmp_path):
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(
+            200, json={"exit_code": 0, "stdout": "ok", "stderr": "", "timed_out": False}
+        )
+
+    outcome = _instabox(tmp_path, handler).exec_as(10001, _argv(), 60)
+
+    assert len(seen) == 1
+    assert seen[0].url.path == "/sessions/mokinjay-sandbox-run1/office"
+    assert json.loads(seen[0].read()) == {
+        "job": _JOB, "mode": "recalculate", "source": "a.xlsx", "target": "xlsx",
+        "timeout": 60,
+    }
+    assert verify(_SECRET, seen[0].headers["X-Mokinjay-Signature"], seen[0].read()) is None
+    assert outcome == ExecOutcome(0, b"ok", b"", False)
+
+
+@pytest.mark.parametrize(
+    "uid, argv",
+    [(0, None), (10001, ["sh", "-c", "x"])],
+)
+def test_instabox_exec_as_refuses_other_uid_and_foreign_argv(tmp_path, uid, argv):
+    seen = []
+    backend = _instabox(tmp_path, lambda r: seen.append(r) or httpx.Response(200, json={}))
+
+    with pytest.raises(SandboxError) as caught:
+        backend.exec_as(uid, argv or _argv(), 60)
+
+    assert caught.value.info.kind == ErrorKind.INVALID_ARGS
+    assert seen == []
+
+
+def test_instabox_exec_as_maps_502_body(tmp_path):
+    body = {"kind": "container_error", "message": "gone", "detail": None}
+    backend = _instabox(tmp_path, lambda r: httpx.Response(502, json=body))
+
+    with pytest.raises(SandboxError) as caught:
+        backend.exec_as(10001, _argv(), 60)
+
+    assert caught.value.info.kind == "container_error"
+    assert caught.value.info.message == "gone"
+
+
+@pytest.mark.parametrize(
+    "status, body",
+    [(405, {"detail": "Method Not Allowed"}), (404, {"detail": "Not Found"})],
+)
+def test_instabox_exec_as_old_daemon_names_the_fix(tmp_path, status, body):
+    backend = _instabox(tmp_path, lambda r: httpx.Response(status, json=body))
+
+    with pytest.raises(SandboxError) as caught:
+        backend.exec_as(10001, _argv(), 60)
+
+    assert caught.value.info.kind == ErrorKind.CONTAINER_ERROR
+    assert "too old for office tools" in caught.value.info.message
+
+
+def test_instabox_exec_as_daemon_404_keeps_the_ordinary_mapping(tmp_path):
+    backend = _instabox(
+        tmp_path, lambda r: httpx.Response(404, json={"detail": "unknown session"})
+    )
+
+    with pytest.raises(SandboxError) as caught:
+        backend.exec_as(10001, _argv(), 60)
+
+    assert "too old for office tools" not in caught.value.info.message
+
+
+class _OfficeFake:
+    instances: list["_OfficeFake"] = []
+
+    def __init__(self, spec):
+        self.spec = spec
+        self.calls: list[tuple] = []
+        self.error: SandboxError | None = None
+        _OfficeFake.instances.append(self)
+
+    def start(self):
+        pass
+
+    def stop(self):
+        pass
+
+    def is_alive(self):
+        return True
+
+    def run(self, request, timeout):
+        raise AssertionError("not a kernel job")
+
+    def collect_outputs(self):
+        return []
+
+    def exec_as(self, uid, argv, timeout, env=None, *, workdir=None):
+        self.calls.append((uid, argv, timeout, workdir))
+        if self.error:
+            raise self.error
+        return ExecOutcome(0, b"out", b"err", False)
+
+
+@pytest.fixture
+def daemon(monkeypatch, tmp_path):
+    _OfficeFake.instances.clear()
+    settings = SimpleNamespace(
+        SANDBOX_DAEMON_SECRET=_SECRET, SANDBOX_DOCKER_BIN="docker",
+        STORAGE_MAX_UPLOAD_BYTES=95 * 2**20, SANDBOX_KERNEL_GRACE_SECONDS=10.0,
+        SANDBOX_OFFICE_CONFINEMENT="required",
+    )
+    monkeypatch.setattr(daemon_app, "get_settings", lambda: settings)
+    monkeypatch.setattr(store_module, "get_settings", lambda: settings)
+    monkeypatch.setattr(store_module, "SESSIONS_ROOT", tmp_path / "sessions")
+    monkeypatch.setattr(store_module, "DockerBackend", _OfficeFake)
+    service = store_module.SessionStore()
+    monkeypatch.setattr(daemon_app, "store", service)
+    return service
+
+
+async def _signed(client, method, path, body: bytes, **kwargs):
+    request = client.build_request(method, path, content=body, **kwargs)
+    request.headers["X-Mokinjay-Signature"] = sign(_SECRET, int(time.time()), body)
+    return await client.send(request)
+
+
+async def _make_session(client):
+    import io
+    import tarfile
+
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w"):
+        pass
+    request = client.build_request(
+        "POST", "/sessions",
+        data={"session_id": "run-1", "spec": json.dumps({"max_run_seconds": 1800})},
+        files={"data": ("data.tar", buffer.getvalue())},
+    )
+    body = request.read()
+    request.headers["X-Mokinjay-Signature"] = sign(_SECRET, int(time.time()), body)
+    assert (await client.send(request)).status_code == 201
+
+
+def _office_body(**over):
+    body = {"job": _JOB, "mode": "recalculate", "source": "a.xlsx", "target": "xlsx",
+            "timeout": 60}
+    body.update(over)
+    return json.dumps(body).encode()
+
+
+@pytest.fixture
+async def client(daemon):
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=daemon_app.app), base_url="http://daemon"
+    ) as http:
+        yield http
+
+
+@pytest.mark.asyncio
+async def test_daemon_office_route_runs_the_launcher_through_the_backend(client):
+    await _make_session(client)
+
+    response = await _signed(
+        client, "POST", "/sessions/run-1/office", _office_body(),
+        headers={"content-type": "application/json"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"exit_code": 0, "stdout": "out", "stderr": "err",
+                               "timed_out": False}
+    uid, argv, timeout, workdir = _OfficeFake.instances[0].calls[0]
+    assert uid == 10001
+    assert argv == office.launcher_argv(
+        _JOB, "recalculate", source="a.xlsx", target="xlsx", confinement="required"
+    )
+    assert workdir == "/app/office"
+    assert timeout == 60
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "over",
+    [{"job": "xyz"}, {"mode": "rm"}, {"source": "../a.xlsx"}, {"target": "exe"},
+     {"timeout": 0}, {"timeout": 301}, {"source": "a/b.xlsx"}],
+)
+async def test_daemon_office_route_validation(client, over):
+    await _make_session(client)
+
+    response = await _signed(
+        client, "POST", "/sessions/run-1/office", _office_body(**over),
+        headers={"content-type": "application/json"},
+    )
+
+    assert response.status_code == 422
+    assert _OfficeFake.instances[0].calls == []
+
+
+@pytest.mark.asyncio
+async def test_daemon_office_route_refuses_unsigned_and_unknown_and_failures(client):
+    await _make_session(client)
+    headers = {"content-type": "application/json"}
+
+    unsigned = await client.post("/sessions/run-1/office", content=_office_body(),
+                                 headers=headers)
+    unknown = await _signed(client, "POST", "/sessions/nope/office", _office_body(),
+                            headers=headers)
+    _OfficeFake.instances[0].error = SandboxError(ErrorKind.CONTAINER_ERROR, "gone", "d")
+    failed = await _signed(client, "POST", "/sessions/run-1/office", _office_body(),
+                           headers=headers)
+
+    assert unsigned.status_code == 401
+    assert unknown.status_code == 404
+    assert failed.status_code == 502
+    assert failed.json() == {"kind": "container_error", "message": "gone", "detail": "d"}

@@ -9,6 +9,7 @@ import io
 import json
 import tarfile
 from contextlib import asynccontextmanager
+from typing import Literal
 
 from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
@@ -17,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.config import get_settings
 from app.logging import logger
+from app.services.sandbox import office
 from app.services.sandbox.backends import docker_reachable
 from app.services.sandbox.daemon.auth import verify
 from app.services.sandbox.daemon.store import (
@@ -279,6 +281,54 @@ async def run_job(session_id: str, payload: JobIn) -> Response:
             },
         )
     return JSONResponse(content=result)
+
+
+class OfficeIn(BaseModel):
+    job: str = Field(pattern=r"^[0-9a-f]{16}$")
+    mode: Literal["recalculate", "convert", "render_pdf"]
+    source: str = Field(min_length=1, max_length=255)
+    target: Literal["xlsx", "ods", "docx", "pptx", "pdf"]
+    timeout: float = Field(gt=0, le=300)
+
+
+@router.post("/sessions/{session_id}/office")
+async def run_office(session_id: str, payload: OfficeIn) -> Response:
+    """One launcher call. The body is the launcher's five fields, never a command."""
+    check = office.launcher_argv(
+        payload.job, payload.mode, source=payload.source, target=payload.target,
+        confinement="off",
+    )
+    if office.parse_launcher_argv(check) is None:
+        raise HTTPException(status_code=422, detail="not a valid office request")
+    try:
+        outcome = await run_in_threadpool(
+            store.run_office,
+            session_id,
+            payload.job,
+            payload.mode,
+            payload.source,
+            payload.target,
+            payload.timeout,
+        )
+    except UnknownSession:
+        raise HTTPException(status_code=404, detail="unknown session")
+    except SandboxError as exc:
+        return JSONResponse(
+            status_code=502,
+            content={
+                "kind": exc.info.kind,
+                "message": exc.info.message,
+                "detail": exc.info.detail,
+            },
+        )
+    return JSONResponse(
+        content={
+            "exit_code": outcome.exit_code,
+            "stdout": outcome.stdout.decode("utf-8", errors="replace"),
+            "stderr": outcome.stderr.decode("utf-8", errors="replace"),
+            "timed_out": outcome.timed_out,
+        }
+    )
 
 
 @router.get("/sessions/{session_id}")

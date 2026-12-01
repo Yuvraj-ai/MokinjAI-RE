@@ -16,7 +16,8 @@ from pathlib import Path
 
 from app.config import get_settings
 from app.logging import logger
-from app.services.sandbox.backends import ContainerSpec, IsolationBackend
+from app.services.sandbox import office
+from app.services.sandbox.backends import ContainerSpec, ExecOutcome, IsolationBackend
 from app.services.sandbox.docker_backend import DockerBackend
 from app.services.sandbox.errors import SandboxError
 from app.services.sandbox.output_caps import OutputCaps
@@ -272,6 +273,30 @@ class SessionStore:
         with session.lock:
             session.jobs[job_id] = payload
         return payload
+
+    def run_office(
+        self,
+        session_id: str,
+        job: str,
+        mode: str,
+        source: str,
+        target: str,
+        timeout: float,
+    ) -> ExecOutcome:
+        """Run the office launcher in a session. The daemon builds the argument list."""
+        session = self.get(session_id)
+        if session is None:
+            raise UnknownSession(session_id)
+        argv = office.launcher_argv(
+            job,
+            mode,
+            source=source,
+            target=target,
+            confinement=get_settings().SANDBOX_OFFICE_CONFINEMENT,
+        )
+        return session.backend.exec_as(
+            office.OFFICE_UID, argv, timeout, workdir=office.OFFICE_ROOT
+        )
 
     def delete(self, session_id: str) -> bool:
         """Stop and clean up. Deleting an unknown session is not an error."""
