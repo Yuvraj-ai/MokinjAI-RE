@@ -125,3 +125,158 @@ def make_xlsx_xml(path, cells) -> None:
         ).encode(),
     }
     Path(path).write_bytes(build_zip(entries))
+
+
+_ODS_MIME = "application/vnd.oasis.opendocument.spreadsheet"
+_ODF_NS = (
+    'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+    'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
+    'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+    'xmlns:script="urn:oasis:names:tc:opendocument:xmlns:script:1.0" '
+    'xmlns:xlink="http://www.w3.org/1999/xlink" '
+    'xmlns:dom="http://www.w3.org/2001/xml-events" '
+    'xmlns:ooo="http://openoffice.org/2004/office"'
+)
+
+
+def _ods_bytes(content: str, extra_manifest: str = "", extra: dict[str, bytes] | None = None) -> bytes:
+    """A one-sheet ods from stdlib only; `mimetype` first and stored, as the format requires."""
+    manifest = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" '
+        'manifest:version="1.2">'
+        f'<manifest:file-entry manifest:full-path="/" manifest:media-type="{_ODS_MIME}"/>'
+        '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>'
+        f"{extra_manifest}</manifest:manifest>"
+    )
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("mimetype", _ODS_MIME, compress_type=zipfile.ZIP_STORED)
+        archive.writestr("META-INF/manifest.xml", manifest, compress_type=zipfile.ZIP_DEFLATED)
+        archive.writestr("content.xml", content, compress_type=zipfile.ZIP_DEFLATED)
+        for name, data in (extra or {}).items():
+            archive.writestr(name, data, compress_type=zipfile.ZIP_DEFLATED)
+    return buffer.getvalue()
+
+
+def _ods_content(value: int | float, scripts: str = "") -> str:
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        f'<office:document-content {_ODF_NS} office:version="1.2">'
+        f"{scripts}"
+        "<office:body><office:spreadsheet>"
+        '<table:table table:name="Sheet1"><table:table-row>'
+        f'<table:table-cell office:value-type="float" office:value="{value}"/>'
+        "</table:table-row></table:table>"
+        "</office:spreadsheet></office:body></office:document-content>"
+    )
+
+
+def make_autorun_ods(marker_path: str) -> bytes:
+    """An ods whose on-load event runs a Basic macro that writes `ran` to `marker_path`."""
+    scripts = (
+        "<office:scripts><office:event-listeners>"
+        '<script:event-listener script:language="ooo:script" xlink:type="simple" '
+        'script:event-name="dom:load" '
+        'xlink:href="vnd.sun.star.script:Standard.Module1.Main?language=Basic&amp;location=document"/>'
+        "</office:event-listeners></office:scripts>"
+    )
+    basic_dtd = '<!DOCTYPE {root} PUBLIC "-//OpenOffice.org//DTD OfficeDocument 1.0//EN" "{dtd}.dtd">'
+    libraries = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        + basic_dtd.format(root="library:libraries", dtd="libraries")
+        + '<library:libraries xmlns:library="http://openoffice.org/2000/library" '
+        'xmlns:xlink="http://www.w3.org/1999/xlink">'
+        '<library:library library:name="Standard" library:link="false"/></library:libraries>'
+    )
+    library = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        + basic_dtd.format(root="library:library", dtd="library")
+        + '<library:library xmlns:library="http://openoffice.org/2000/library" '
+        'library:name="Standard" library:readonly="false" library:passwordprotected="false">'
+        '<library:element library:name="Module1"/></library:library>'
+    )
+    code = (
+        "REM  *****  BASIC  *****\n"
+        "Sub Main\n"
+        "  Dim n As Integer\n"
+        "  n = FreeFile\n"
+        f'  Open "{marker_path}" For Output As #n\n'
+        '  Print #n, "ran"\n'
+        "  Close #n\n"
+        "End Sub\n"
+    )
+    module = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        + basic_dtd.format(root="script:module", dtd="module")
+        + '<script:module xmlns:script="http://openoffice.org/2000/script" '
+        f'script:name="Module1" script:language="StarBasic">{escape(code)}</script:module>'
+    )
+    parts = {
+        "Basic/script-lc.xml": libraries.encode(),
+        "Basic/Standard/script-lb.xml": library.encode(),
+        "Basic/Standard/Module1.xml": module.encode(),
+    }
+    manifest = "".join(
+        f'<manifest:file-entry manifest:full-path="{name}" manifest:media-type="text/xml"/>'
+        for name in parts
+    )
+    return _ods_bytes(_ods_content(1, scripts), manifest, parts)
+
+
+def make_link_target_ods(value: int | float = 99) -> bytes:
+    """An ods whose Sheet1.A1 holds `value` (the live value behind an external link)."""
+    return _ods_bytes(_ods_content(value))
+
+
+def make_linked_xlsx(cached: int | float = 42, target: str = "target.ods") -> bytes:
+    """A workbook whose A1 is an external reference to `target`!Sheet1.A1 with a cached value."""
+    ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    pkg = "http://schemas.openxmlformats.org/package/2006"
+    head = '<?xml version="1.0" encoding="UTF-8"?>'
+    ct = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+    entries = {
+        "[Content_Types].xml": (
+            head + f'<Types xmlns="{pkg}/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            f'<Override PartName="/xl/workbook.xml" ContentType="{ct}.sheet.main+xml"/>'
+            f'<Override PartName="/xl/worksheets/sheet1.xml" ContentType="{ct}.worksheet+xml"/>'
+            f'<Override PartName="/xl/externalLinks/externalLink1.xml" ContentType="{ct}.externalLink+xml"/>'
+            "</Types>"
+        ).encode(),
+        "_rels/.rels": (
+            head + f'<Relationships xmlns="{pkg}/relationships">'
+            f'<Relationship Id="rId1" Type="{rel}/officeDocument" Target="xl/workbook.xml"/>'
+            "</Relationships>"
+        ).encode(),
+        "xl/workbook.xml": (
+            head + f'<workbook xmlns="{ns}" xmlns:r="{rel}">'
+            '<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>'
+            '<externalReferences><externalReference r:id="rId2"/></externalReferences></workbook>'
+        ).encode(),
+        "xl/_rels/workbook.xml.rels": (
+            head + f'<Relationships xmlns="{pkg}/relationships">'
+            f'<Relationship Id="rId1" Type="{rel}/worksheet" Target="worksheets/sheet1.xml"/>'
+            f'<Relationship Id="rId2" Type="{rel}/externalLink" Target="externalLinks/externalLink1.xml"/>'
+            "</Relationships>"
+        ).encode(),
+        "xl/worksheets/sheet1.xml": (
+            head + f'<worksheet xmlns="{ns}"><sheetData><row r="1">'
+            f"<c r=\"A1\"><f>[1]Sheet1!$A$1</f><v>{cached}</v></c></row></sheetData></worksheet>"
+        ).encode(),
+        "xl/externalLinks/externalLink1.xml": (
+            head + f'<externalLink xmlns="{ns}" xmlns:r="{rel}"><externalBook r:id="rId1">'
+            '<sheetNames><sheetName val="Sheet1"/></sheetNames>'
+            '<sheetDataSet><sheetData sheetId="0"><row r="1">'
+            f'<cell r="A1"><v>{cached}</v></cell></row></sheetData></sheetDataSet>'
+            "</externalBook></externalLink>"
+        ).encode(),
+        "xl/externalLinks/_rels/externalLink1.xml.rels": (
+            head + f'<Relationships xmlns="{pkg}/relationships">'
+            f'<Relationship Id="rId1" Type="{rel}/externalLinkPath" Target="{target}" TargetMode="External"/>'
+            "</Relationships>"
+        ).encode(),
+    }
+    return build_zip(entries)

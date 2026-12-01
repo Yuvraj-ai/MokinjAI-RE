@@ -161,3 +161,108 @@ def test_writer_calc_impress_run_under_the_launcher_with_confinement_off(box):
         assert box.ls("/app/office") == [done.job]
         box.cleanup(done.job)
     assert box.ls("/app/office") == []
+
+
+# -- Task 12a: registry keys (macros off, link updates off) --------------------- #
+
+import io  # noqa: E402
+import uuid  # noqa: E402
+
+from unit_tests.office_helpers import (  # noqa: E402
+    load_launcher, make_autorun_ods, make_link_target_ods, make_linked_xlsx,
+)
+
+lo = load_launcher()
+
+# the same fixture with macros switched ON: proves the fixture really auto-runs
+_MACROS_ON = (
+    '<?xml version="1.0" encoding="UTF-8"?>'
+    '<oor:items xmlns:oor="http://openoffice.org/2001/registry" '
+    'xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+    '<item oor:path="/org.openoffice.Office.Common/Security/Scripting">'
+    '<prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>0</value></prop></item>'
+    '<item oor:path="/org.openoffice.Office.Common/Security/Scripting">'
+    '<prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>false</value></prop></item>'
+    "</oor:items>"
+)
+
+
+def _exists(box, path: str) -> bool:
+    return box.python(f"import os; print(os.path.exists({path!r}))").strip() == "True"
+
+
+def test_registry_keys_exist_in_the_installed_schema(box):
+    schema = box.python(
+        "import glob\n"
+        "print(''.join(open(f, encoding='utf8').read()"
+        " for f in glob.glob('/usr/lib/libreoffice/share/registry/*.xcd')))"
+    )
+    for path, name, _type, _value in lo.REGISTRY_ITEMS:
+        assert f'oor:name="{name}"' in schema, name
+        assert f'oor:name="{path.rsplit("/", 1)[1]}"' in schema, path
+
+
+def _basic_engine_installed(box) -> bool:
+    out = box.python(
+        "import glob\n"
+        "print(bool(glob.glob('/usr/lib/libreoffice/program/libsblo*')"
+        " or glob.glob('/usr/lib/libreoffice/program/libbasprov*')))"
+    )
+    return out.strip() == "True"
+
+
+def test_autorun_macro_fixture_fires_with_macros_enabled(box):
+    """Positive control: without it the next test could pass because the fixture is broken.
+
+    The office image installs no Basic engine (libreoffice-core/-calc/-writer/-impress only;
+    the script providers are on the stop-rule list), so no macro can run at all. The control
+    then has nothing to fire and the next test plus the registry keys are defence in depth.
+    If a Basic engine is ever added, the fixture must really fire.
+    """
+    if not _basic_engine_installed(box):
+        return
+    marker = f"/app/office/marker-{uuid.uuid4().hex}"
+    base = f"/app/office/control-{uuid.uuid4().hex[:8]}"
+    try:
+        box._exec(["sh", "-c", f"mkdir -m 0777 {base}"])
+        box.put(f"{base}/auto.ods", make_autorun_ods(marker))
+        box._exec(["chmod", "0644", f"{base}/auto.ods"])
+        outcome = box.soffice_direct(
+            ["--convert-to", "csv", "--outdir", base, f"{base}/auto.ods"], registry=_MACROS_ON
+        )
+        assert outcome.exit_code == 0, outcome.stderr
+        assert _exists(box, marker), "the auto-run fixture did not fire even with macros enabled"
+    finally:
+        box._exec(["rm", "-rf", base, marker], user="10001:10001")
+        box._exec(["rm", "-rf", base])
+
+
+def test_the_image_has_no_basic_engine(box):
+    """Why macros cannot run here (defence in depth with the registry keys)."""
+    assert not _basic_engine_installed(box)
+
+
+def test_autorun_macro_does_nothing_under_the_launcher(box):
+    marker = f"/app/office/marker-{uuid.uuid4().hex}"
+    done = box.job(None, "convert", make_autorun_ods(marker), "ods", "xlsx")
+    assert done.outcome.exit_code == 0, done.outcome.stderr
+    assert not _exists(box, marker)
+    assert done.read_out("input.xlsx")[:2] == b"PK"
+    box.cleanup(done.job)
+    assert box.ls("/app/office") == []
+
+
+def test_external_link_keeps_its_cached_value(box):
+    """No positive control exists: even with link updates set to "always" and macro security
+    off, headless LibreOffice 25.2 never refreshed this link (measured), so the key is
+    defence in depth and this test pins the observable guarantee."""
+    import openpyxl
+
+    done = box.job(
+        None, "recalculate", make_linked_xlsx(cached=42), "xlsx", "xlsx",
+        extra_in={"target.ods": make_link_target_ods(99)},
+    )
+    assert done.outcome.exit_code == 0, done.outcome.stderr
+    wb = openpyxl.load_workbook(io.BytesIO(done.read_out("input.xlsx")), data_only=True)
+    assert wb.active["A1"].value == 42
+    box.cleanup(done.job)

@@ -100,8 +100,12 @@ class OfficeBox:
 
     # -- direct soffice (fixtures and positive controls) --------------------- #
 
-    def soffice_direct(self, args: list[str], *, timeout: float = 90) -> ExecOutcome:
-        """Run `soffice` as uid 10001 with a throwaway profile (no launcher, no confinement)."""
+    def soffice_direct(self, args: list[str], *, timeout: float = 90,
+                       registry: str | None = None) -> ExecOutcome:
+        """Run `soffice` as uid 10001 with a throwaway profile (no launcher, no confinement).
+
+        `registry` is the text of a `registrymodifications.xcu` placed in the profile first.
+        """
         self._direct_count += 1
         profile = f"{OFFICE_ROOT}/direct-{self._direct_count}"
         env = {"HOME": profile, "TMPDIR": profile, "SAL_USE_VCLPLUGIN": "svp", "LANG": "C.UTF-8"}
@@ -113,6 +117,10 @@ class OfficeBox:
         pipe = f"{OFFICE_ROOT}/.lo-pipe"  # /var/tmp points here (the OSL pipe)
         self._exec(["sh", "-c", f"mkdir -p {profile}/in && chmod 0777 {profile} {profile}/in"])
         self._exec(["mkdir", "-p", "-m", "0700", pipe], user=office_user)
+        if registry is not None:
+            self._exec(["sh", "-c", f"mkdir -p {profile}/user && chmod 0777 {profile}/user"])
+            self.put(f"{profile}/user/registrymodifications.xcu", registry.encode())
+            self._exec(["chmod", "0644", f"{profile}/user/registrymodifications.xcu"])
         try:
             return self.backend.exec_as(OFFICE_UID, argv, timeout, env, workdir=profile)
         finally:
