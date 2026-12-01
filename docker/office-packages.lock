@@ -75,6 +75,7 @@ libgssapi-krb5-2
 libgstreamer-plugins-base1.0-0
 libgstreamer1.0-0
 libharfbuzz-icu0
+libharfbuzz-subset0
 libharfbuzz0b
 libhunspell-1.7-0
 libhyphen0
@@ -95,6 +96,8 @@ liblcms2-2
 libldap2
 liblerc4
 libltdl7
+libmd4c-html0
+libmd4c0
 libmhash2
 libmspub-0.1-1
 libmwaw-0.3-3
@@ -111,8 +114,6 @@ libnumbertext-data
 libodfgen-0.1-1
 libopenjp2-7
 liborc-0.4-0t64
-liborcus-0.18-0
-liborcus-parser-0.18-0
 libp11-kit0
 libpagemaker-0.0-0
 libpixman-1-0
