@@ -361,3 +361,113 @@ def test_launcher_cleans_up_under_required_confinement(box):
         assert done.outcome.exit_code == 0, f"{label}: {done.outcome.stderr}"
         assert box.ls("/app/office") == [done.job], label
         box.cleanup(done.job)
+
+
+# -- Task 13c: confinement probes ------------------------------------------------ #
+
+CONFINED_PROBE = r"""
+import ctypes, errno, json, os, sys
+sys.path.insert(0, "/app")
+import lo_launch as l
+
+job = sys.argv[1]
+paths = l.job_paths(job)
+os.makedirs(paths.profile, mode=0o700, exist_ok=True)
+os.makedirs(paths.tmp, mode=0o700, exist_ok=True)
+l.ensure_pipe_dir(paths.pipe)
+libc = ctypes.CDLL(None, use_errno=True)
+libc.ptrace.restype = ctypes.c_long
+out = {}
+
+
+def attempt(fn):
+    try:
+        fn()
+        return "ok"
+    except PermissionError:
+        return "PermissionError"
+    except OSError as exc:
+        return errno.errorcode.get(exc.errno, str(exc.errno))
+
+
+def write(path):
+    def run():
+        with open(path, "w") as handle:
+            handle.write("x")
+    return run
+
+
+def read(path):
+    def run():
+        with open(path, "rb") as handle:
+            handle.read(1)
+    return run
+
+
+# before the confinement these work, so a denial afterwards is the confinement's doing
+out["before_write_work"] = attempt(write("/app/work/before"))
+out["before_read_kernel"] = attempt(read("/app/kernel.py"))
+out["before_read_hostname"] = attempt(read("/etc/hostname"))
+out["before_inet"] = libc.socket(2, 1, 0) >= 0
+
+l.child_confinement("required", paths)()
+
+ctypes.set_errno(0)
+out["ptrace"] = [libc.ptrace(0, 0, 0, 0), ctypes.get_errno()]
+ctypes.set_errno(0)
+out["inet"] = [libc.socket(2, 1, 0), ctypes.get_errno()]
+ctypes.set_errno(0)
+out["netlink"] = [libc.socket(16, 3, 0), ctypes.get_errno()]
+out["unix_ok"] = libc.socket(1, 1, 0) >= 0
+out["read_kernel"] = attempt(read("/app/kernel.py"))
+out["read_hostname"] = attempt(read("/etc/hostname"))
+out["read_shadow"] = attempt(read("/etc/shadow"))
+out["write_work"] = attempt(write("/app/work/after"))
+out["write_in"] = attempt(write(paths.in_dir + "/probe.txt"))
+out["write_other"] = attempt(write("/app/office/other-file"))
+out["write_out"] = attempt(write(paths.out_dir + "/probe.txt"))
+out["write_profile"] = attempt(write(paths.profile + "/probe.txt"))
+print(json.dumps(out))
+"""
+
+
+@pytest.fixture(scope="module")
+def confined_probe(box):
+    job = "0123456789abcdef"
+    box._exec(["sh", "-c", f"mkdir -m 0755 /app/office/{job} /app/office/{job}/in "
+                           f"&& mkdir -m 0777 /app/office/{job}/out"])
+    office_user = "10001:10001"
+    try:
+        raw = box._exec(["python", "-c", CONFINED_PROBE, job], user=office_user, timeout=120)
+        assert raw.returncode == 0, raw.stderr.decode()
+        yield json.loads(raw.stdout.decode().strip().splitlines()[-1])
+    finally:
+        box._exec(["rm", "-rf", f"/app/office/{job}.profile", f"/app/office/{job}.tmp",
+                   "/app/office/.lo-pipe"], user=office_user)
+        box.cleanup(job)
+
+
+def test_confinement_blocks_ptrace_sockets_and_other_files(confined_probe):
+    got = confined_probe
+    # the probes mean something only if they would succeed without the confinement
+    assert got["before_write_work"] == "ok", got
+    assert got["before_read_kernel"] == "ok", got
+    assert got["before_read_hostname"] == "ok", got
+    assert got["before_inet"] is True, got
+    assert got["ptrace"] == [-1, 1], got  # EPERM
+    assert got["inet"] == [-1, 97], got  # EAFNOSUPPORT
+    assert got["unix_ok"] is True, got
+    assert got["read_kernel"] == "PermissionError", got
+    assert got["read_shadow"] == "PermissionError", got
+    assert got["read_hostname"] == "PermissionError", got
+    assert got["write_work"] == "PermissionError", got
+    assert got["write_in"] == "PermissionError", got
+    assert got["write_other"] == "PermissionError", got
+    assert got["write_out"] == "ok", got
+    assert got["write_profile"] == "ok", got
+
+
+def test_netlink_need_is_recorded(confined_probe):
+    # Task 13b converted all three apps under `required` with AF_NETLINK denied (no
+    # successful netlink call in any strace), so the deny-list keeps it denied.
+    assert confined_probe["netlink"][0] == -1, confined_probe
