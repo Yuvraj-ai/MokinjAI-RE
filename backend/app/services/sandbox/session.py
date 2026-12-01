@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from app.logging import logger
+from app.services.sandbox import office
 from app.services.sandbox.backends import (
     ContainerSpec,
     IsolationBackend,
@@ -42,6 +43,7 @@ UNSUPPORTED_PERSIST_MESSAGE = (
     "rebuild mokinjay-sandbox and update the sandbox daemon."
 )
 _ESCAPE_PREFIX = "path must be inside the sandbox"
+_STALE_IMAGE = "unknown fileop"
 _LOST_KINDS = (
     ErrorKind.CONTAINER_ERROR.value,
     ErrorKind.RESOURCE_LIMIT.value,
@@ -116,6 +118,7 @@ class FileOpResult:
     delivered: list[dict] = field(default_factory=list)
     not_delivered: list[dict] = field(default_factory=list)
     error: ErrorInfo | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -358,11 +361,17 @@ class SandboxSession:
         )
         with self._lock:
             response, error = self._dispatch(request)
+        return self._fileop_result(response, error)
+
+    def _fileop_result(
+        self, response: KernelResponse | None, error: ErrorInfo | None
+    ) -> FileOpResult:
         if response is None:
             return FileOpResult(ok=False, text=error.message if error else "", error=error)
         payload = response.result if isinstance(response.result, dict) else {}
         files = payload if "delivered" in payload else (response.files or {})
         text = str(payload["text"]) if "text" in payload else (error.message if error else "")
+        extra = {"office": payload["office"]} if "office" in payload else {}
         result = FileOpResult(
             ok=bool(payload.get("ok", False)) and error is None,
             text=text,
@@ -371,10 +380,69 @@ class SandboxSession:
             delivered=list(files.get("delivered") or []),
             not_delivered=list(files.get("not_delivered") or []),
             error=error,
+            extra=extra,
         )
         if result.text.startswith(_ESCAPE_PREFIX):
             logger.warning(f"Sandbox run {self._run_id}: file path escape refused: {result.text[:200]}")
         return result
+
+    def _office_fileop(self, op: str, args: dict[str, Any]) -> FileOpResult:
+        """One fileop inside `run_office` (the lock is already held)."""
+        request = JobRequest(
+            kind="fileop", tool_name=op, tool_args=dict(args), timeout=FILEOP_TIMEOUT_S
+        )
+        response, error = self._dispatch(request)
+        if error is not None and _STALE_IMAGE in (error.message or ""):
+            error = ErrorInfo(
+                ErrorKind.CONTAINER_ERROR.value,
+                "The office sandbox image is out of date; rebuild it with docker/office/build.sh.",
+                error.detail,
+            )
+            response = None
+        return self._fileop_result(response, error)
+
+    def run_office(
+        self, mode: str, args: dict[str, Any], *, timeout: float | None = None
+    ) -> FileOpResult:
+        """Run one office job: prepare, launch LibreOffice as the office uid, finish.
+
+        `mode` is `recalculate`, `convert` or `render`. The session lock is held for the
+        whole sequence, so two jobs never interleave. Never raises for a sandbox failure.
+        A failed launch removes the job directory; a refused one never starts LibreOffice.
+        """
+        with self._lock:
+            prepared = self._office_fileop("office_prepare", {**args, "mode": mode})
+            info = prepared.extra.get("office")
+            if not prepared.ok or info is None:
+                return prepared
+            job = info["job"]
+            argv = office.launcher_argv(
+                job,
+                info["mode"],
+                source=info["source"],
+                target=info["target"],
+                confinement=self._config.office_confinement,
+            )
+            error: ErrorInfo | None
+            try:
+                if self._backend is None:  # pragma: no cover - guarded by the prepare dispatch
+                    raise SandboxError(ErrorKind.CONTAINER_ERROR, "The sandbox is not available.")
+                outcome = self._backend.exec_as(
+                    office.OFFICE_UID,
+                    argv,
+                    timeout if timeout is not None else self._config.office_timeout_seconds,
+                    workdir=office.OFFICE_ROOT,
+                )
+                error = office.classify_outcome(outcome)
+            except SandboxError as exc:
+                error = exc.info
+                if error.kind in _LOST_KINDS:
+                    self._lost = True
+            if error is not None:
+                if not self._lost:
+                    self._office_fileop("office_cleanup", {"job": job})
+                return FileOpResult(ok=False, text=error.message, error=error)
+            return self._office_fileop("office_finish", {**args, "mode": mode, "job": job})
 
     def _collect_outputs(self) -> list[GeneratedFile]:
         if self._backend is None:
