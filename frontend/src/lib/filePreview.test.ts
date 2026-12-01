@@ -134,8 +134,17 @@ describe('labels', () => {
     }
   })
 
+  it('expiryLabel counts the days left when expiry is close', () => {
+    const now = new Date('2026-12-10T09:00:00Z')
+    expect(expiryLabel({ expires_at: '2026-12-10T20:00:00Z' }, now)).toBe('Expires in less than a day')
+    expect(expiryLabel({ expires_at: '2026-12-11T09:00:00Z' }, now)).toBe('Expires in less than a day')
+    expect(expiryLabel({ expires_at: '2026-12-12T09:00:00Z' }, now)).toBe('Expires in 2 days')
+    expect(expiryLabel({ expires_at: '2026-12-13T09:00:00Z' }, now)).toBe('Expires in 3 days')
+    expect(expiryLabel({ expires_at: '2026-12-15T12:00:00Z' }, now)).toMatch(/^Expires \d/)
+  })
+
   it('expiryLabel shows the year and day whatever the time zone', () => {
-    const label = expiryLabel({ expires_at: '2026-12-15T12:00:00Z' })
+    const label = expiryLabel({ expires_at: '2026-12-15T12:00:00Z' }, new Date('2026-11-01T00:00:00Z'))
     expect(label).toMatch(/^Expires /)
     expect(label).toContain('2026')
     expect(label).toMatch(/1[56]/)

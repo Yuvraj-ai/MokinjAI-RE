@@ -150,8 +150,16 @@ export function notDeliveredLabel(reason: string): string {
   return NOT_DELIVERED_LABELS[reason] ?? 'The file could not be delivered.'
 }
 
-export function expiryLabel(file: Pick<ChatFile, 'expires_at'>): string {
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** The date, or a count of days once expiry is within three days. */
+export function expiryLabel(file: Pick<ChatFile, 'expires_at'>, now: Date = new Date()): string {
   const date = new Date(file.expires_at)
+  const left = date.getTime() - now.getTime()
+  if (left > 0 && left <= 3 * DAY_MS) {
+    const days = Math.ceil(left / DAY_MS)
+    return days <= 1 ? 'Expires in less than a day' : `Expires in ${days} days`
+  }
   return `Expires ${date.toLocaleDateString(undefined, {
     day: 'numeric',
     month: 'short',
