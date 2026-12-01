@@ -75,7 +75,7 @@ describe('useComposerAttachments', () => {
     await waitFor(() => expect(result.current.busy).toBe(false))
     expect(uploadChatFile).toHaveBeenCalledTimes(1)
     expect(result.current.items[0]).toMatchObject({ status: 'error' })
-    expect(result.current.items[0].error).toContain('not supported')
+    expect(result.current.items[0].error).toContain('Not supported')
     expect(result.current.ids).toEqual(['id-ok.png'])
   })
 

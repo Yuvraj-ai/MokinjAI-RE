@@ -14,6 +14,7 @@ import {
   uploadAllowance,
 } from '../../lib/chatUploads'
 import { attachmentsForTurn } from '../../lib/filePreview'
+import { cn } from '../../lib/utils'
 import {
   streamSessionChat,
   type ActivityEvent,
@@ -221,6 +222,8 @@ export default function ThreadPane({
   const canAttach = !!session && (allowance.image || allowance.document)
   // Why a chosen file was refused (kind switched off, or a model without images).
   const [attachNote, setAttachNote] = useState<string | null>(null)
+  // True while files are dragged over the footer, so the drop target can be seen.
+  const [dragging, setDragging] = useState(false)
   const accept =
     allowance.image && allowance.document ? ACCEPT : allowance.image ? ACCEPT_IMAGES : ACCEPT_DOCUMENTS
 
@@ -495,11 +498,23 @@ export default function ThreadPane({
       </div>
 
       <footer
-        className="border-t border-line p-3"
+        className={cn(
+          'border-t border-line p-3 transition-colors',
+          dragging && 'bg-surface-muted outline-dashed outline-2 -outline-offset-4 outline-ring'
+        )}
+        data-dragging={dragging ? 'true' : undefined}
+        onDragEnter={(event) => {
+          if (canAttach && !sending && event.dataTransfer?.types?.includes('Files')) setDragging(true)
+        }}
         onDragOver={(event) => {
           if (canAttach && event.dataTransfer?.types?.includes('Files')) event.preventDefault()
         }}
+        onDragLeave={(event) => {
+          // Moving between children fires dragleave on the footer too; only leaving it counts.
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false)
+        }}
         onDrop={(event) => {
+          setDragging(false)
           const files = Array.from(event.dataTransfer?.files ?? [])
           if (files.length === 0) return
           event.preventDefault()
@@ -527,12 +542,18 @@ export default function ThreadPane({
           <button
             type="button"
             aria-label="Attach files"
-            title={canAttach ? 'Attach files' : (allowance.reason ?? undefined)}
+            title={
+              canAttach
+                ? 'Attach files'
+                : !session
+                  ? 'Select a session to attach files.'
+                  : (allowance.reason ?? undefined)
+            }
             disabled={!canAttach || sending}
             onClick={() => fileInputRef.current?.click()}
-            className="rounded-lg border border-line p-2 text-ink-muted hover:bg-surface-muted hover:text-ink disabled:opacity-50"
+            className="rounded-lg border border-line p-2.5 text-ink-muted hover:bg-surface-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
           >
-            <Paperclip className="h-3.5 w-3.5" aria-hidden />
+            <Paperclip className="h-4 w-4" aria-hidden />
           </button>
           <textarea
             value={input}
@@ -583,9 +604,12 @@ export default function ThreadPane({
             </button>
           )}
         </div>
-        {session && (attachNote || (!canAttach && allowance.reason)) && (
-          <p className="mt-1 text-[10.5px] text-ink-subtle">{attachNote ?? allowance.reason}</p>
-        )}
+        {/* Always in the page so a screen reader announces the text when it appears. */}
+        <p aria-live="polite" className="mt-1 text-[11px] text-ink-muted empty:mt-0">
+          {session && (attachNote || (!canAttach && allowance.reason))
+            ? (attachNote ?? allowance.reason)
+            : null}
+        </p>
         <div className="mt-2">
           <OutputFormatSelector
             value={outputFormat}

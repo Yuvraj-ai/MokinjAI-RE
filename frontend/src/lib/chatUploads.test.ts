@@ -65,7 +65,7 @@ describe('uploadAllowance', () => {
   it('explains a text-only model', () => {
     const result = uploadAllowance(imageOn, caps(['text']), false)
     expect(result.image).toBe(false)
-    expect(result.reason).toBe('This model cannot process images.')
+    expect(result.reason).toBe('This model cannot read images.')
   })
 
   it('allows images with the switch and an image model', () => {
@@ -80,7 +80,7 @@ describe('uploadAllowance', () => {
       false
     )
     expect(result).toMatchObject({ image: false, document: true, reason: null })
-    expect(result.imageReason).toBe('This model cannot process images.')
+    expect(result.imageReason).toBe('This model cannot read images. You can still attach documents.')
   })
 
   it('closes everything for a viewer', () => {
@@ -119,7 +119,7 @@ describe('uploadProblemMessage', () => {
     image_type_not_supported: 'Only PNG, JPEG, WebP and GIF images are accepted.',
     too_many_attachments: 'You can attach up to 10 images and 10 documents per message.',
     attachment_not_found: 'Those attachments are no longer available. Attach them again.',
-    media_type_not_supported: 'This model cannot process images.',
+    media_type_not_supported: 'This model cannot read images.',
   }
 
   it('maps each server code from an axios error and from a thrown Error', () => {

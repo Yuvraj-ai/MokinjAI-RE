@@ -162,7 +162,7 @@ describe('composer: attach, paste and drop', () => {
   it('keeps an unsupported file visible with its message and uploads nothing for it', async () => {
     pane({ agentFiles: IMAGES_AND_DOCS })
     chooseFiles([new File(['x'], 'run.exe')])
-    expect(await screen.findByText(/This file type is not supported/)).toBeTruthy()
+    expect(await screen.findByText(/Not supported\./)).toBeTruthy()
     expect(uploadChatFile).not.toHaveBeenCalled()
   })
 
@@ -430,6 +430,44 @@ describe('composer: the strip across a send', () => {
   })
 })
 
+describe('composer: accessibility and drag feedback', () => {
+  it('keeps a polite live region for the hint line', () => {
+    const { container } = pane()
+    expect(container.querySelector('footer [aria-live="polite"]')).not.toBeNull()
+  })
+
+  it('gives the attach button a focus ring and a 36px hit area', () => {
+    pane()
+    expect(attachButton().className).toContain('focus-visible:ring-2')
+    expect(attachButton().className).toMatch(/\bp-2\.5\b/)
+  })
+
+  it('highlights the footer while files are dragged over it and clears on leave and drop', () => {
+    const { container } = pane()
+    const footer = container.querySelector('footer') as HTMLElement
+    expect(footer.getAttribute('data-dragging')).toBeNull()
+    fireEvent.dragEnter(footer, { dataTransfer: { types: ['Files'] } })
+    expect(footer.getAttribute('data-dragging')).toBe('true')
+    fireEvent.dragLeave(footer, { dataTransfer: { types: ['Files'] } })
+    expect(footer.getAttribute('data-dragging')).toBeNull()
+    fireEvent.dragEnter(footer, { dataTransfer: { types: ['Files'] } })
+    fireEvent.drop(footer, { dataTransfer: { files: [png('d.png')], types: ['Files'] } })
+    expect(footer.getAttribute('data-dragging')).toBeNull()
+  })
+
+  it('does not highlight when attaching is off', () => {
+    const { container } = pane({ agentFiles: null })
+    const footer = container.querySelector('footer') as HTMLElement
+    fireEvent.dragEnter(footer, { dataTransfer: { types: ['Files'] } })
+    expect(footer.getAttribute('data-dragging')).toBeNull()
+  })
+
+  it('explains the disabled button without a session in its title', () => {
+    pane({ session: null, agentFiles: null })
+    expect(attachButton().title).toBe('Select a session to attach files.')
+  })
+})
+
 describe('composer: disabled with a reason', () => {
   it('says to turn on the switches when the agent has no Files settings', () => {
     pane({ agentFiles: null })
@@ -437,10 +475,10 @@ describe('composer: disabled with a reason', () => {
     expect(screen.getByText("Turn on Image upload or Document upload in the agent's Files settings.")).toBeTruthy()
   })
 
-  it('says the model cannot process images when only Image upload is on', () => {
+  it('says the model cannot read images when only Image upload is on', () => {
     pane({ capabilities: caps(['text']) })
     expect(attachButton().disabled).toBe(true)
-    expect(screen.getByText('This model cannot process images.')).toBeTruthy()
+    expect(screen.getByText('This model cannot read images.')).toBeTruthy()
   })
 
   it('tells a viewer they cannot attach files', () => {
@@ -461,7 +499,9 @@ describe('composer: disabled with a reason', () => {
     expect(accept).toContain('.pdf')
     expect(accept).not.toContain('image/png')
     chooseFiles([png('photo.png')])
-    expect(await screen.findByText('This model cannot process images.')).toBeTruthy()
+    expect(
+      await screen.findByText('This model cannot read images. You can still attach documents.')
+    ).toBeTruthy()
     expect(uploadChatFile).not.toHaveBeenCalled()
   })
 

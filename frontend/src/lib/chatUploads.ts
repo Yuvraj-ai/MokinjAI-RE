@@ -29,11 +29,12 @@ export const ACCEPT_DOCUMENTS = DOCUMENT_EXTENSIONS.map((ext) => `.${ext}`).join
 export const ACCEPT = `${ACCEPT_IMAGES},${ACCEPT_DOCUMENTS}`
 
 export const UNSUPPORTED_TYPE =
-  'This file type is not supported. Attach a PNG, JPEG, WebP or GIF image, or a PDF, Word, Excel, PowerPoint, CSV, text or Markdown file.'
+  'Not supported. Use an image, PDF, Word, Excel, PowerPoint, CSV, text or Markdown file.'
 export const SWITCHES_OFF = "Turn on Image upload or Document upload in the agent's Files settings."
 export const IMAGE_SWITCH_OFF = "Turn on Image upload in the agent's Files settings."
 export const DOCUMENT_SWITCH_OFF = "Turn on Document upload in the agent's Files settings."
-export const MODEL_NO_IMAGES = 'This model cannot process images.'
+export const MODEL_NO_IMAGES = 'This model cannot read images.'
+const MODEL_NO_IMAGES_DOCS_OK = `${MODEL_NO_IMAGES} You can still attach documents.`
 export const VIEWER_NO_FILES = 'Viewers cannot attach files.'
 
 export interface PendingAttachment {
@@ -95,7 +96,13 @@ export function uploadAllowance(
   const modelImage = !!capabilities?.input_modalities?.includes('image')
   const image = imageSwitch && modelImage
   const document = !!files?.document_upload
-  const imageReason = image ? null : !imageSwitch ? IMAGE_SWITCH_OFF : MODEL_NO_IMAGES
+  const imageReason = image
+    ? null
+    : !imageSwitch
+      ? IMAGE_SWITCH_OFF
+      : document
+        ? MODEL_NO_IMAGES_DOCS_OK
+        : MODEL_NO_IMAGES
   const documentReason = document ? null : DOCUMENT_SWITCH_OFF
   let reason: string | null = null
   if (!image && !document) reason = !imageSwitch ? SWITCHES_OFF : MODEL_NO_IMAGES
