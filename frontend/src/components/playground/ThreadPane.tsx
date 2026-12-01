@@ -87,6 +87,40 @@ function collapseEvents(events: ActivityEvent[]): ActivityEvent[] {
   )
 }
 
+/** One user message: its text (if any) and its attached files. Stored rows and the just-sent turn share it. */
+function UserTurn({
+  content,
+  attachments,
+  workspaceId,
+  canSave,
+}: {
+  content: string
+  attachments?: ChatFile[]
+  workspaceId: string | null
+  canSave: boolean
+}) {
+  return (
+    <div className="flex justify-end gap-2">
+      <div className="flex min-w-0 max-w-[80%] flex-col items-end gap-1">
+        {content.trim() && (
+          <p className="max-w-full whitespace-pre-wrap rounded-2xl rounded-br-md bg-surface-muted px-3.5 py-2 text-[13px] text-ink">
+            {content}
+          </p>
+        )}
+        {workspaceId && attachments && attachments.length > 0 && (
+          <AttachmentChips
+            workspaceId={workspaceId}
+            files={attachments}
+            canSave={canSave}
+            layout="thumbnails"
+          />
+        )}
+      </div>
+      <User className="mt-1 h-4 w-4 shrink-0 text-ink-subtle" aria-hidden />
+    </div>
+  )
+}
+
 const AssistantTurn = memo(function AssistantTurn({
   turn,
   streaming,
@@ -210,6 +244,9 @@ export default function ThreadPane({
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [inflight, setInflight] = useState<RenderedAssistant | null>(null)
+  // The message just sent. The stored rows only arrive when the turn ends, so without this
+  // the thread shows no user message until the whole answer is done.
+  const [pendingUser, setPendingUser] = useState<{ content: string; files: ChatFile[] } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   // The assistant row of the last turn sent from this browser: only that reply
@@ -256,6 +293,7 @@ export default function ThreadPane({
   useEffect(() => {
     abortRef.current?.abort()
     setInflight(null)
+    setPendingUser(null)
     setError(null)
     setInput('')
     setSending(false)
@@ -273,6 +311,13 @@ export default function ThreadPane({
 
     setSending(true)
     setError(null)
+    setPendingUser({
+      content,
+      files:
+        followUp === undefined
+          ? attachments.items.flatMap((item) => (item.chatFile ? [item.chatFile] : []))
+          : [],
+    })
     setInflight({
       content: '',
       reasoning: '',
@@ -406,6 +451,7 @@ export default function ThreadPane({
       // in-flight copy, so the turn never renders twice.
       await Promise.resolve(onTurnEnded())
       setInflight(null)
+      setPendingUser(null)
     }
   }
 
@@ -439,31 +485,20 @@ export default function ThreadPane({
       </header>
 
       <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
-        {messages.length === 0 && !inflight && (
+        {messages.length === 0 && !inflight && !pendingUser && (
           <p className="text-[13px] text-ink-subtle">
             {session ? 'Send a message to start this session.' : 'Pick an agent and a session.'}
           </p>
         )}
         {messages.map((message) =>
           message.role === 'user' ? (
-            <div key={message.id} className="flex justify-end gap-2">
-              <div className="flex min-w-0 max-w-[80%] flex-col items-end gap-1">
-                {message.content.trim() && (
-                  <p className="max-w-full whitespace-pre-wrap rounded-2xl rounded-br-md bg-surface-muted px-3.5 py-2 text-[13px] text-ink">
-                    {message.content}
-                  </p>
-                )}
-                {workspaceId && message.attachments && message.attachments.length > 0 && (
-                  <AttachmentChips
-                    workspaceId={workspaceId}
-                    files={message.attachments}
-                    canSave={!readOnly}
-                    layout="thumbnails"
-                  />
-                )}
-              </div>
-              <User className="mt-1 h-4 w-4 shrink-0 text-ink-subtle" aria-hidden />
-            </div>
+            <UserTurn
+              key={message.id}
+              content={message.content}
+              attachments={message.attachments}
+              workspaceId={workspaceId}
+              canSave={!readOnly}
+            />
           ) : (
             <div key={message.id} className="flex justify-start gap-2">
               <Bot className="mt-1 h-4 w-4 shrink-0 text-ink-subtle" aria-hidden />
@@ -477,6 +512,14 @@ export default function ThreadPane({
               />
             </div>
           )
+        )}
+        {pendingUser && (
+          <UserTurn
+            content={pendingUser.content}
+            attachments={pendingUser.files}
+            workspaceId={workspaceId}
+            canSave={!readOnly}
+          />
         )}
         {inflight && (
           <div className="flex justify-start gap-2">
