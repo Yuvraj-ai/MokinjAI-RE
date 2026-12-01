@@ -10,14 +10,16 @@ from __future__ import annotations
 
 import io
 import os
+import posixpath
 import re
 import shutil
+import stat
 import time
 import uuid
 import zipfile
 from dataclasses import dataclass, field
 
-from . import kinds, render
+from . import kinds, render, validate
 from .limits import OFFICE_INPUT_MAX_BYTES
 from .validators import FileOpsError, is_encrypted, is_macro_enabled, zip_precheck
 
@@ -297,7 +299,8 @@ def prepare(state, args: dict) -> dict:
             raise _Refused(
                 f"'{path}' is too large for the office tools ({size} bytes; the limit is {OFFICE_INPUT_MAX_BYTES})"
             )
-        with open(resolved.real, "rb") as handle:
+        fd = os.open(resolved.real, os.O_RDONLY | os.O_NOFOLLOW)  # a swapped-in symlink is refused
+        with os.fdopen(fd, "rb") as handle:
             data = handle.read()
         _check_content(path, ext, data)
         sheet, cell_range = args.get("sheet"), args.get("range")
@@ -324,3 +327,257 @@ def prepare(state, args: dict) -> dict:
     out = render.result(True, f"prepared '{path}' for {mode}")
     out["office"] = {"job": job, "source": f"input.{ext}", "target": target, "mode": _LAUNCHER_MODE[mode]}
     return out
+
+
+# -- office_finish and office_cleanup ----------------------------------------- #
+
+_COPY_CHUNK = 1 << 20
+_ERROR_LIST = 50
+_MISSING_LIST = 20
+_NO_JOB = "that office job is unknown or already finished"
+
+
+def _job_root(state, job) -> str | None:
+    """The job directory when `job` is a valid id and a real directory (never a symlink)."""
+    if not isinstance(job, str) or not JOB_ID.fullmatch(job):
+        return None
+    root = os.path.join(state.office_dir, job)
+    try:
+        info = os.lstat(root)
+    except OSError:
+        return None
+    return root if stat.S_ISDIR(info.st_mode) else None
+
+
+def _remove_path(path: str) -> str | None:
+    """Remove one job path; the reason string when it could not be removed."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        return exc.strerror or str(exc)
+    try:
+        if stat.S_ISDIR(info.st_mode):
+            shutil.rmtree(path)
+        else:
+            os.unlink(path)
+    except OSError as exc:
+        return exc.strerror or str(exc)
+    return None
+
+
+def _remove_job(state, job: str) -> list[str]:
+    """Remove `<job>/` first, then `<job>.profile` and `<job>.tmp`; one warning per failure."""
+    warnings = []
+    for suffix in ("", ".profile", ".tmp"):
+        path = os.path.join(state.office_dir, job + suffix)
+        reason = _remove_path(path)
+        if reason is not None:
+            warnings.append(f"WARNING: could not remove '{job}{suffix}' ({reason}); it stays until the container ends")
+    return warnings
+
+
+def cleanup(state, args: dict) -> dict:
+    """Remove a job tree and, when possible, its launcher-owned profile and tmp directories."""
+    job = args.get("job") if isinstance(args, dict) else None
+    if not isinstance(job, str) or not JOB_ID.fullmatch(job):
+        return render.result(False, "that is not an office job id")
+    warnings = _remove_job(state, job)
+    return render.result(True, "\n".join(["office job removed", *warnings]))
+
+
+def _input_extension(root: str) -> str | None:
+    try:
+        names = os.listdir(os.path.join(root, "in"))
+    except OSError:
+        return None
+    for name in names:
+        if name.startswith("input."):
+            return name.split(".", 1)[1]
+    return None
+
+
+def _copy_launcher_output(source: str, destination: str, limit: int) -> None:
+    """Copy `source` (never a symlink, a regular file) to a new `destination`."""
+    fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise _Refused("LibreOffice output is not a regular file")
+        if info.st_size > limit:
+            raise _Refused(f"LibreOffice output is too large ({info.st_size} bytes; the limit is {limit})")
+        out_fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+        try:
+            while True:
+                chunk = os.read(fd, _COPY_CHUNK)
+                if not chunk:
+                    break
+                view = memoryview(chunk)
+                while len(view):
+                    view = view[os.write(out_fd, view) :]
+        finally:
+            os.close(out_fd)
+    finally:
+        os.close(fd)
+
+
+def _zip_names(path: str) -> list[str]:
+    try:
+        with zipfile.ZipFile(path) as zf:
+            return zf.namelist()
+    except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError, RuntimeError):
+        return []
+
+
+def _valid_ods(path: str) -> str | None:
+    """Reason an ods result is not acceptable, or None. The shared validator has no ods family."""
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read()
+    except OSError:
+        return "invalid_format"
+    if not _is_odf_zip(data):
+        return "invalid_format"
+    try:
+        zip_precheck(data)
+        if office_macros(data):
+            return "macro_file"
+    except FileOpsError:
+        return "zip_limits"
+    return None
+
+
+def _scan_lines(real: str) -> list[str]:
+    try:
+        report = scan_workbook(real)
+    except Exception as exc:  # noqa: BLE001 - the scan is a courtesy, never a failure
+        reason = (str(exc).splitlines() or [type(exc).__name__])[0][:120]
+        return [f"[cell scan failed: {reason}]"]
+    lines = [f"formula cells: {report.formula_cells}; cells with errors: {len(report.errors)}"]
+    lines += [f"  {sheet}!{ref}: {value}" for sheet, ref, value in report.errors[:_ERROR_LIST]]
+    if len(report.errors) > _ERROR_LIST:
+        lines.append(f"  ... and {len(report.errors) - _ERROR_LIST} more")
+    lines.append(f"formulas with no cached value: {len(report.missing)}")
+    lines += [f"  {sheet}!{ref}: {formula}" for sheet, ref, formula in report.missing[:_MISSING_LIST]]
+    if len(report.missing) > _MISSING_LIST:
+        lines.append(f"  ... and {len(report.missing) - _MISSING_LIST} more")
+    if report.truncated:
+        lines.append("[scan stopped: the workbook is large; later cells were not checked]")
+    return lines
+
+
+def _plan_names(state, mode: str, path: str, to: str | None) -> tuple[str, str | None, str, bool]:
+    """(final virtual name, directory for the temp file, source real path, made a copy)."""
+    try:
+        resolved = state.root.resolve(path)
+    except FileOpsError:
+        resolved = None
+    exists = resolved is not None and resolved.exists and not resolved.is_dir
+    base = posixpath.basename(path) or "file"
+    if mode == "convert":
+        stem = os.path.splitext(base)[0]
+        return state.root.free_name(f"{stem}.{to}"), None, resolved.real if exists else "", True
+    if exists and resolved.source == "output":
+        return resolved.virtual, os.path.dirname(resolved.real), resolved.real, False
+    return state.root.free_name(base), None, resolved.real if exists else "", True
+
+
+def _finish_file(state, root: str, args: dict, mode: str) -> dict:
+    path = args.get("path")
+    if not isinstance(path, str):
+        raise _Refused("path must be a string")
+    ext = _input_extension(root)
+    if ext is None:
+        raise _Refused(_NO_JOB)
+    to = args.get("to")
+    if mode == "convert":
+        if to not in ("docx", "xlsx", "pptx"):
+            raise _Refused("to must be docx, xlsx or pptx")
+        out_ext = to
+    else:
+        out_ext = ext
+    out_dir = os.path.join(root, "out")
+    try:
+        if not stat.S_ISDIR(os.lstat(out_dir).st_mode):
+            raise _Refused(_NO_JOB)
+    except OSError as exc:
+        raise _Refused(_NO_JOB) from exc
+    produced = os.path.join(out_dir, f"input.{out_ext}")
+    if not os.path.lexists(produced):
+        raise _Refused("LibreOffice produced no output; the file may be damaged or too complex")
+
+    final, folder, source_real, copied = _plan_names(state, mode, path, to if mode == "convert" else None)
+    if mode == "recalculate" and out_ext == "ods":
+        # The shared output validator has no ods family; an ods result is always a new copy so a
+        # rejection by the end-of-call check can never take the original away.
+        final = state.root.free_name(posixpath.basename(path) or "file")
+        folder, copied = None, True
+    folder = folder or state.output_dir
+    # The temp name keeps the real extension: the format libraries choose their reader by it.
+    temp = os.path.join(folder, f".office-{os.getpid()}-{posixpath.basename(final)}")
+    try:
+        _copy_launcher_output(produced, temp, state.max_bytes)
+        if out_ext == "ods":
+            reason = _valid_ods(temp)
+        else:
+            reason = validate.validate_output(temp, posixpath.basename(final))
+        if reason is not None:
+            raise _Refused(
+                f"LibreOffice produced a file that failed validation ({reason}); "
+                f"'{path}' is unchanged. Try execute_python instead"
+            )
+        before_names = _zip_names(source_real) if source_real else []
+        scan = _scan_lines(temp) if mode == "recalculate" and out_ext == "xlsx" else []
+        after_names = _zip_names(temp) if out_ext == "xlsx" else []
+        target = os.path.join(folder, posixpath.basename(final))
+        if copied:
+            os.link(temp, target)  # exclusive: never overwrites a file that appeared meanwhile
+        else:
+            os.replace(temp, target)
+    except FileExistsError as exc:
+        raise _Refused(f"'{final}' appeared while LibreOffice ran; try again") from exc
+    finally:
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
+    if mode == "convert":
+        lines = [f"converted '{path}' to '{final}' with LibreOffice; '{path}' is unchanged."]
+    else:
+        lines = [f"recalculated '{final}' with LibreOffice."]
+        if copied:
+            lines.append(f"'{final}' is a copy; the original is unchanged")
+        if out_ext == "ods":
+            lines.append("the cell scan is for xlsx only; error and formula counts were not checked")
+        lines += scan
+        lost = dropped_features(before_names, after_names) if before_names and out_ext == "xlsx" else []
+        if lost:
+            lines.append(f"LibreOffice dropped: {', '.join(lost)}")
+    return render.result(True, "\n".join(lines))
+
+
+def finish(state, args: dict) -> dict:
+    """Validate and deliver the launcher output (recalculate, convert); always remove the job."""
+    job = args.get("job") if isinstance(args, dict) else None
+    mode = args.get("mode") if isinstance(args, dict) else None
+    root = _job_root(state, job)
+    if root is None:
+        return render.result(False, _NO_JOB)
+    try:
+        if mode not in ("recalculate", "convert"):
+            raise _Refused(f"office_finish does not handle mode {mode!r}")
+        outcome = _finish_file(state, root, args, mode)
+    except _Refused as exc:
+        outcome = render.result(False, str(exc))
+    except FileOpsError as exc:
+        outcome = render.result(False, str(exc))
+    except OSError as exc:
+        outcome = render.result(False, f"could not finish the office job: {exc.strerror or exc}")
+    except Exception as exc:  # noqa: BLE001 - one sentence, never a traceback
+        reason = (str(exc).splitlines() or [type(exc).__name__])[0][:200]
+        outcome = render.result(False, f"could not finish the office job: {reason}")
+    warnings = _remove_job(state, job)
+    if warnings:
+        outcome["text"] = "\n".join([outcome["text"], *warnings])
+    return outcome

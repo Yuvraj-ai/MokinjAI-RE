@@ -287,3 +287,201 @@ def test_job_ids_are_16_hex_and_unique(state):
         ids.append(out["office"]["job"])
     assert len(set(ids)) == 50
     assert all(re.fullmatch(office.JOB_ID, i) for i in ids)
+
+
+# -- office_finish and office_cleanup (hand-made launcher output) -------------- #
+
+import shutil  # noqa: E402
+
+from app.services.sandbox.fileops import dispatch as dispatch_module  # noqa: E402
+from app.services.sandbox.fileops import validate as validate_module  # noqa: E402
+from unit_tests.office_helpers import load_module  # noqa: E402
+
+
+def _good_xlsx(tmp_path, cells=None) -> bytes:
+    from unit_tests.office_helpers import make_xlsx_xml
+
+    path = tmp_path / "gen.xlsx"
+    make_xlsx_xml(str(path), cells or [("A1", "n", "1+1", 2)])
+    return path.read_bytes()
+
+
+def _prepare(state, mode, path, **extra):
+    out = office.prepare(state, {"mode": mode, "path": path, **extra})
+    assert out["ok"] is True, out["text"]
+    return out["office"]["job"]
+
+
+def _launcher_out(state, job, name, data):
+    with open(os.path.join(state.office_dir, job, "out", name), "wb") as handle:
+        handle.write(data)
+
+
+def _tree_gone(state, job) -> bool:
+    return not any(n.startswith(job) for n in os.listdir(state.office_dir))
+
+
+def test_finish_recalculate_replaces_the_working_copy(state, tmp_path):
+    _put(state, "book.xlsx", _xlsx_bytes())
+    job = _prepare(state, "recalculate", "book.xlsx")
+    good = _good_xlsx(tmp_path)
+    _launcher_out(state, job, "input.xlsx", good)
+    out = office.finish(state, {"job": job, "mode": "recalculate", "path": "book.xlsx"})
+    assert out["ok"] is True, out["text"]
+    assert "recalculated 'book.xlsx'" in out["text"]
+    assert _tree_gone(state, job)
+    assert os.listdir(state.output_dir) == ["book.xlsx"]
+    with open(os.path.join(state.output_dir, "book.xlsx"), "rb") as handle:
+        assert handle.read() == good
+
+
+def test_finish_from_a_library_input_makes_a_copy(state, tmp_path):
+    original = _xlsx_bytes()
+    _put(state, "lib.xlsx", original, where="data")
+    job = _prepare(state, "recalculate", "lib.xlsx")
+    _launcher_out(state, job, "input.xlsx", _good_xlsx(tmp_path))
+    out = office.finish(state, {"job": job, "mode": "recalculate", "path": "lib.xlsx"})
+    assert out["ok"] is True, out["text"]
+    assert os.listdir(state.output_dir) == ["lib (2).xlsx"]
+    assert "'lib (2).xlsx' is a copy; the original is unchanged" in out["text"]
+    with open(os.path.join(state.data_dir, "lib.xlsx"), "rb") as handle:
+        assert handle.read() == original
+
+
+def test_finish_rejects_an_invalid_converted_file(state):
+    original = _xlsx_bytes()
+    _put(state, "book.xlsx", original)
+    job = _prepare(state, "recalculate", "book.xlsx")
+    _launcher_out(state, job, "input.xlsx", b"junk")
+    out = office.finish(state, {"job": job, "mode": "recalculate", "path": "book.xlsx"})
+    assert out["ok"] is False
+    assert _tree_gone(state, job)
+    assert os.listdir(state.output_dir) == ["book.xlsx"]
+    with open(os.path.join(state.output_dir, "book.xlsx"), "rb") as handle:
+        assert handle.read() == original
+
+
+def test_finish_without_an_output_file(state):
+    _put(state, "book.xlsx", _xlsx_bytes())
+    job = _prepare(state, "recalculate", "book.xlsx")
+    out = office.finish(state, {"job": job, "mode": "recalculate", "path": "book.xlsx"})
+    assert out["ok"] is False
+    assert "LibreOffice produced no output" in out["text"]
+    assert _tree_gone(state, job)
+
+
+def test_finish_refuses_a_symlinked_output(state):
+    _put(state, "book.xlsx", _xlsx_bytes())
+    job = _prepare(state, "recalculate", "book.xlsx")
+    os.symlink("/etc/hostname", os.path.join(state.office_dir, job, "out", "input.xlsx"))
+    out = office.finish(state, {"job": job, "mode": "recalculate", "path": "book.xlsx"})
+    assert out["ok"] is False
+    assert os.listdir(state.output_dir) == ["book.xlsx"]
+    assert _tree_gone(state, job)
+
+
+def test_finish_convert_uses_a_new_name(state, monkeypatch):
+    monkeypatch.setattr(validate_module, "_reopen_ooxml", lambda real, family: None)
+    original = ole_bytes()
+    _put(state, "old.doc", original)
+    for expected in ("old.docx", "old (2).docx"):
+        job = _prepare(state, "convert", "old.doc", to="docx")
+        _launcher_out(state, job, "input.docx", _docx_bytes())
+        out = office.finish(state, {"job": job, "mode": "convert", "path": "old.doc", "to": "docx"})
+        assert out["ok"] is True, out["text"]
+        assert f"'{expected}'" in out["text"]
+    assert sorted(os.listdir(state.output_dir)) == ["old (2).docx", "old.doc", "old.docx"]
+    with open(os.path.join(state.output_dir, "old.doc"), "rb") as handle:
+        assert handle.read() == original
+
+
+def test_finish_reports_errors_dropped_features_and_ods(state, tmp_path):
+    cells = [("A1", "e", "1/0", "#DIV/0!"), ("B1", "n", "1+1", 2), ("C1", "n", "3+3", None)]
+    _put(state, "book.xlsx", _xlsx_bytes({"xl/slicers/slicer1.xml": b"<x/>"}))
+    job = _prepare(state, "recalculate", "book.xlsx")
+    _launcher_out(state, job, "input.xlsx", _good_xlsx(tmp_path, cells))
+    out = office.finish(state, {"job": job, "mode": "recalculate", "path": "book.xlsx"})
+    assert out["ok"] is True, out["text"]
+    text = out["text"]
+    assert "formula cells: 3; cells with errors: 1" in text
+    assert "  Sheet1!A1: #DIV/0!" in text
+    assert "formulas with no cached value: 1" in text
+    assert "LibreOffice dropped: slicers" in text
+
+    _put(state, "sheet.ods", _odf())
+    job = _prepare(state, "recalculate", "sheet.ods")
+    _launcher_out(state, job, "input.ods", _odf())
+    ods = office.finish(state, {"job": job, "mode": "recalculate", "path": "sheet.ods"})
+    assert ods["ok"] is True, ods["text"]
+    assert "cell scan is for xlsx only" in ods["text"]
+    assert "'sheet (2).ods'" in ods["text"]
+    with open(os.path.join(state.output_dir, "sheet.ods"), "rb") as handle:
+        assert handle.read() == _odf()
+
+
+@pytest.mark.parametrize("job", ["../x", "ABC", "0123456789abcdef", "0123456789abcdef\n"])
+def test_finish_unknown_or_invalid_job(state, job):
+    out = office.finish(state, {"job": job, "mode": "recalculate", "path": "x.xlsx"})
+    assert out["ok"] is False
+    if not re.fullmatch(office.JOB_ID, job):
+        assert office.cleanup(state, {"job": job})["ok"] is False
+
+
+def test_cleanup_removes_the_tree_and_warns_about_leftovers(state, monkeypatch):
+    _put(state, "book.xlsx", _xlsx_bytes())
+    job = _prepare(state, "recalculate", "book.xlsx")
+    os.mkdir(os.path.join(state.office_dir, job + ".profile"))
+    os.mkdir(os.path.join(state.office_dir, job + ".tmp"))
+    out = office.cleanup(state, {"job": job})
+    assert out["ok"] is True
+    assert _tree_gone(state, job)
+    assert "could not remove" not in out["text"]
+
+    job = _prepare(state, "recalculate", "book.xlsx")
+    os.mkdir(os.path.join(state.office_dir, job + ".profile"))
+    real = shutil.rmtree
+
+    def failing(path, *a, **k):
+        if str(path).endswith(".profile"):
+            raise PermissionError("owned by the launcher")
+        return real(path, *a, **k)
+
+    monkeypatch.setattr(shutil, "rmtree", failing)
+    out = office.cleanup(state, {"job": job})
+    assert out["ok"] is True
+    assert "could not remove" in out["text"]
+    assert not os.path.exists(os.path.join(state.office_dir, job))
+    assert os.path.exists(os.path.join(state.office_dir, job + ".profile"))
+
+
+def test_office_finish_in_persist_mode_goes_through_finish_call(state, tmp_path):
+    from app.services.sandbox.fileops.paths import Resolved
+
+    _put(state, "book.xlsx", _xlsx_bytes())
+    state.ledger.record_write(
+        Resolved("book.xlsx", os.path.join(state.output_dir, "book.xlsx"), "output", True, False),
+        read_complete=True,
+        ranges=[],
+    )
+    state.persist_output = True
+    job = _prepare(state, "recalculate", "book.xlsx")
+    _launcher_out(state, job, "input.xlsx", _good_xlsx(tmp_path))
+    out = dispatch_module.dispatch("office_finish", {"job": job, "mode": "recalculate", "path": "book.xlsx"}, state)
+    assert out["ok"] is True, out["text"]
+    assert [item["name"] for item in out["delivered"]] == ["book.xlsx"]
+    assert state.ledger.get("book.xlsx").stale is True
+
+    state.max_files = 0
+    job = _prepare(state, "recalculate", "book.xlsx")
+    _launcher_out(state, job, "input.xlsx", _good_xlsx(tmp_path, [("A1", "n", "2+2", 4)]))
+    out = dispatch_module.dispatch("office_finish", {"job": job, "mode": "recalculate", "path": "book.xlsx"}, state)
+    assert [item["name"] for item in out["not_delivered"]] == ["book.xlsx"]
+
+
+def test_kernel_and_dispatch_agree_on_mutating_ops():
+    from pathlib import Path
+
+    kernel = load_module(
+        Path(__file__).resolve().parents[1] / "app" / "services" / "sandbox" / "kernel.py", "office_kernel_under_test"
+    )
+    assert set(kernel.MUTATING_FILEOPS) == dispatch_module.MUTATING_OPS

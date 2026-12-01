@@ -6,11 +6,11 @@ with one plain sentence. Only an unknown op name is a programming error.
 
 from __future__ import annotations
 
-from . import browse, readers, render, textedit
+from . import browse, office, readers, render, textedit
 from .finish import finish_call
 
 READ_OPS = frozenset({"inspect", "list", "find", "grep", "read"})
-MUTATING_OPS = frozenset({"write", "edit"})
+MUTATING_OPS = frozenset({"write", "edit", "office_finish"})
 
 _HANDLERS = {
     "read": readers.read,
@@ -20,6 +20,9 @@ _HANDLERS = {
     "inspect": browse.inspect,
     "write": textedit.write,
     "edit": textedit.edit,
+    "office_prepare": office.prepare,
+    "office_finish": office.finish,
+    "office_cleanup": office.cleanup,
 }
 
 

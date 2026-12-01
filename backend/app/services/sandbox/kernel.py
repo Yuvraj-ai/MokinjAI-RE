@@ -34,6 +34,8 @@ from contextlib import redirect_stderr, redirect_stdout
 
 HEADER = struct.Struct("!I")
 MAX_FRAME_BYTES = 16 * 1024 * 1024
+# Fileops that change /app/output; `fileops.dispatch.MUTATING_OPS` must name the same set.
+MUTATING_FILEOPS = ("write", "edit", "office_finish")
 
 
 class DeadlineExceeded(BaseException):
@@ -218,7 +220,7 @@ class Kernel:
         if not self.persist_output:
             return self._run_job(payload)
         if kind not in ("python", "tool"):
-            mutating = kind == "fileop" and payload.get("tool_name") in ("write", "edit")
+            mutating = kind == "fileop" and payload.get("tool_name") in MUTATING_FILEOPS
             before = None
             if mutating:
                 try:
