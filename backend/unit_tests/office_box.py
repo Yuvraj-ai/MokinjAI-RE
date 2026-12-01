@@ -33,10 +33,10 @@ class JobResult:
 
 
 class OfficeBox:
-    def __init__(self) -> None:
+    def __init__(self, *, data_dir: str | None = None) -> None:
         config = SandboxConfig(backend="docker").with_office_image()
         config = config.with_persisted_output(office_tmpfs_mb=config.office_tmpfs_mb)
-        self.session = SandboxSession(config=config, persist_output=True)
+        self.session = SandboxSession(config=config, persist_output=True, data_dir=data_dir)
         self._direct_count = 0
 
     def __enter__(self) -> "OfficeBox":

@@ -146,6 +146,7 @@ def test_failure_paths_clean_up(tmp_path, outcome, kind):
     result = session.run_office("recalculate", {"path": "input.xlsx"})
     assert result.ok is False
     assert result.error is not None and result.error.kind == kind
+    assert type(result.error.kind) is str  # never an enum member: it prints as "ErrorKind.X"
     assert backend.ops == ["fileop:office_prepare", "exec_as", "fileop:office_cleanup"]
     assert os.listdir(backend.state.office_dir) == []
 

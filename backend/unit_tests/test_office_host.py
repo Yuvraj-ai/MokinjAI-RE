@@ -525,3 +525,10 @@ async def test_daemon_office_route_refuses_unsigned_and_unknown_and_failures(cli
     assert unknown.status_code == 404
     assert failed.status_code == 502
     assert failed.json() == {"kind": "container_error", "message": "gone", "detail": "d"}
+
+
+@pytest.mark.parametrize("code", [124, 137, 143, 1, 64, 78, 79, 80, 139])
+def test_classify_outcome_kind_is_a_plain_string(code):
+    # An enum member would print as "ErrorKind.TIMEOUT" in the tool's "Tool error (...)" text.
+    info = office.classify_outcome(ExecOutcome(code, b"", b"", False))
+    assert type(info.kind) is str

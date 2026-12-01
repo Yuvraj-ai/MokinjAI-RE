@@ -81,19 +81,19 @@ def classify_outcome(outcome: ExecOutcome) -> ErrorInfo | None:
     code = outcome.exit_code
     tail = outcome.stderr.decode("utf-8", errors="replace")[-_STDERR_TAIL:] or None
     if outcome.timed_out or code in (124, 137, 143):
-        return ErrorInfo(ErrorKind.TIMEOUT, "LibreOffice timed out", tail)
+        return ErrorInfo(ErrorKind.TIMEOUT.value, "LibreOffice timed out", tail)
     if code == 0:
         return None
     if code == EXIT_CONFINEMENT_UNAVAILABLE:
         return ErrorInfo(
-            ErrorKind.CONTAINER_ERROR, "office confinement unavailable on this host", tail
+            ErrorKind.CONTAINER_ERROR.value, "office confinement unavailable on this host", tail
         )
     if code == EXIT_UNSAFE_JOB:
-        return ErrorInfo(ErrorKind.CODE_ERROR, "unsafe job directory", tail)
+        return ErrorInfo(ErrorKind.CODE_ERROR.value, "unsafe job directory", tail)
     if code == EXIT_NO_OUTPUT:
-        return ErrorInfo(ErrorKind.CODE_ERROR, "LibreOffice produced no output", tail)
+        return ErrorInfo(ErrorKind.CODE_ERROR.value, "LibreOffice produced no output", tail)
     if code > 128:
         return ErrorInfo(
-            ErrorKind.CODE_ERROR, f"LibreOffice was killed by signal {code - 128}", tail
+            ErrorKind.CODE_ERROR.value, f"LibreOffice was killed by signal {code - 128}", tail
         )
-    return ErrorInfo(ErrorKind.CODE_ERROR, f"LibreOffice failed (exit {code})", tail)
+    return ErrorInfo(ErrorKind.CODE_ERROR.value, f"LibreOffice failed (exit {code})", tail)

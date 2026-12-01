@@ -436,6 +436,7 @@ class SandboxSession:
                 error = office.classify_outcome(outcome)
             except SandboxError as exc:
                 error = exc.info
+                error = dataclasses.replace(error, kind=getattr(error.kind, "value", error.kind))
                 if error.kind in _LOST_KINDS:
                     self._lost = True
             if error is not None:
