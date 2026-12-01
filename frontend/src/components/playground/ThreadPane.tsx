@@ -27,6 +27,7 @@ import AgentResponseRenderer from './AgentResponseRenderer'
 import AttachmentChips from './AttachmentChips'
 import ComposerAttachments from './ComposerAttachments'
 import OutputFormatSelector from './OutputFormatSelector'
+import TextShimmer from '../ui/TextShimmer'
 import ThinkingCard from './ThinkingCard'
 import type { OpenUIRepairControl } from './openui/OpenUIRenderer'
 import { useOpenUIRepair } from './openui/useOpenUIRepair'
@@ -155,7 +156,11 @@ const AssistantTurn = memo(function AssistantTurn({
         />
       ) : streaming ? (
         <p className="px-1 py-1 text-[13px] text-ink-subtle">
-          {turn.queuedPosition ? `Waiting for a sandbox slot (position ${turn.queuedPosition})…` : '…'}
+          {turn.queuedPosition ? (
+            `Waiting for a sandbox slot (position ${turn.queuedPosition})…`
+          ) : (
+            <TextShimmer className="text-[13px]" />
+          )}
         </p>
       ) : null}
       {workspaceId && files.length > 0 && (

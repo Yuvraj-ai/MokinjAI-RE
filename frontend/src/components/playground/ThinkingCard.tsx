@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Brain, ChevronDown, ChevronRight } from 'lucide-react'
+import TextShimmer from '../ui/TextShimmer'
 
 interface ThinkingCardProps {
   reasoning: string
@@ -26,7 +27,7 @@ export default function ThinkingCard({ reasoning, live }: ThinkingCardProps) {
           <ChevronRight className="h-3 w-3" aria-hidden />
         )}
         <Brain className="h-3 w-3" aria-hidden />
-        {live ? 'Thinking…' : 'Thought while answering'}
+        {live ? <TextShimmer className="text-[11.5px]" /> : 'Thought while answering'}
       </button>
       {open && (
         <p className="whitespace-pre-wrap border-t border-line px-3 py-2 text-[12px] italic text-ink-muted">

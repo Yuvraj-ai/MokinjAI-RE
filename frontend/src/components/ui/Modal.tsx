@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { cn } from '../../lib/utils'
 
@@ -26,13 +26,15 @@ function focusableIn(root: HTMLElement): HTMLElement[] {
 
 export default function Modal({ open, onClose, title, description, footer, width = 'md', children }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null)
-  const openerRef = useRef<HTMLElement | null>(null)
   const descriptionId = useId()
 
-  // The opener is read while rendering: a child with autoFocus takes focus during the
-  // commit, before any effect of this component could see where focus was.
-  if (open && openerRef.current === null && typeof document !== 'undefined') {
-    openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  // The opener is noted while rendering the open state: a child with autoFocus takes focus
+  // during the commit, before any effect of this component could see where focus was.
+  const [wasOpen, setWasOpen] = useState(false)
+  const [opener, setOpener] = useState<HTMLElement | null>(null)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    setOpener(open && document.activeElement instanceof HTMLElement ? document.activeElement : null)
   }
 
   useEffect(() => {
@@ -40,11 +42,9 @@ export default function Modal({ open, onClose, title, description, footer, width
     const dialog = dialogRef.current
     if (dialog && !dialog.contains(document.activeElement)) dialog.focus()
     return () => {
-      const opener = openerRef.current
-      openerRef.current = null
       if (opener && opener.isConnected) opener.focus()
     }
-  }, [open])
+  }, [open, opener])
 
   function trapTab(event: React.KeyboardEvent<HTMLDivElement>) {
     if (event.key !== 'Tab') return

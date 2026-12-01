@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { STICK_THRESHOLD_PX, isNearBottom, useStickToBottom } from './useStickToBottom'
@@ -24,16 +25,21 @@ describe('isNearBottom', () => {
   })
 })
 
+type Stick = ReturnType<typeof useStickToBottom<HTMLDivElement>>
+const api: { current: Stick | null } = { current: null }
+
 /** A scroll box whose metrics and scrollTop writes the test controls. */
-function Harness({ api }: { api: { current: ReturnType<typeof useStickToBottom<HTMLDivElement>> | null } }) {
-  const stick = useStickToBottom<HTMLDivElement>()
-  api.current = stick
-  return <div data-testid="box" ref={stick.ref} onScroll={stick.onScroll} />
+function Harness() {
+  const { ref, onScroll, follow, resume } = useStickToBottom<HTMLDivElement>()
+  useEffect(() => {
+    api.current = { ref, onScroll, follow, resume }
+  })
+  return <div data-testid="box" ref={ref} onScroll={onScroll} />
 }
 
 function setup() {
-  const api: { current: ReturnType<typeof useStickToBottom<HTMLDivElement>> | null } = { current: null }
-  const view = render(<Harness api={api} />)
+  api.current = null
+  const view = render(<Harness />)
   const box = view.getByTestId('box')
   const metrics = { scrollHeight: 1000, clientHeight: 400, scrollTop: 600 }
   const writes: number[] = []

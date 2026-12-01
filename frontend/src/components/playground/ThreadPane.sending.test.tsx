@@ -53,6 +53,7 @@ function renderPane(over: Partial<React.ComponentProps<typeof ThreadPane>> = {})
 describe('ThreadPane: the sent message stays visible', () => {
   it('shows the user message at once, before any token arrives', async () => {
     script = async function* () {
+      yield* [] as PlaygroundEvent[]
       await new Promise(() => {})
     }
     const { send } = renderPane()
@@ -82,12 +83,14 @@ describe('ThreadPane: the sent message stays visible', () => {
       yield { type: 'token', delta: 'Four' }
       yield { type: 'done', usage: null, cost_usd: 0, status: 'completed' }
     }
-    let rerenderWith!: (messages: PlaygroundMessage[]) => void
+    const stored = [persisted('user', 'u', 'What is two plus two?'), persisted('assistant', 'a', 'Four')]
+    const later: { rerenderWith: ((messages: PlaygroundMessage[]) => void) | null } = { rerenderWith: null }
     const onTurnEnded = vi.fn(async () => {
-      rerenderWith([persisted('user', 'u', 'What is two plus two?'), persisted('assistant', 'a', 'Four')])
+      later.rerenderWith?.(stored)
     })
     const { send, rerender, props } = renderPane({ onTurnEnded })
-    rerenderWith = (messages) => rerender(<ThreadPane {...props} messages={messages} onTurnEnded={onTurnEnded} />)
+    later.rerenderWith = (messages) =>
+      rerender(<ThreadPane {...props} messages={messages} onTurnEnded={onTurnEnded} />)
     send('What is two plus two?')
     await waitFor(() => expect(onTurnEnded).toHaveBeenCalled())
     await waitFor(() => expect(screen.getAllByText('What is two plus two?')).toHaveLength(1))
@@ -106,6 +109,7 @@ describe('ThreadPane: the sent message stays visible', () => {
 
   it('drops the pending message when the session changes', async () => {
     script = async function* () {
+      yield* [] as PlaygroundEvent[]
       await new Promise(() => {})
     }
     const { send, rerender, props } = renderPane()
@@ -136,10 +140,9 @@ const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve
 
 describe('ThreadPane: scrolling while an answer streams', () => {
   function streaming() {
-    let push!: (delta: string) => void
     let queue: string[] = []
     let wake: (() => void) | null = null
-    push = (delta) => {
+    const push = (delta: string) => {
       queue.push(delta)
       wake?.()
     }
@@ -225,5 +228,48 @@ describe('ThreadPane: scrolling while an answer streams', () => {
     await screen.findByText('A new question')
     await waitFor(() => expect(writes.length).toBeGreaterThan(0))
     expect(writes[writes.length - 1]).toBe(metrics.scrollHeight)
+  })
+})
+
+describe('ThreadPane: the waiting state', () => {
+  it('shows the Thinking shimmer, not dots, until the answer starts', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    script = async function* () {
+      yield { type: 'message', user_message_id: 'u', assistant_message_id: 'a' }
+      await gate
+      yield { type: 'token', delta: 'Done' }
+      await new Promise(() => {})
+    }
+    const { send } = renderPane()
+    send('Hi')
+    expect(await screen.findByRole('status', { name: 'Thinking' })).toBeTruthy()
+    expect(screen.queryByText('…')).toBeNull()
+    await act(async () => release())
+    await screen.findByText('Done')
+    expect(screen.queryByRole('status', { name: 'Thinking' })).toBeNull()
+  })
+
+  it('shows the queue position as text while waiting for a sandbox slot', async () => {
+    script = async function* () {
+      yield { type: 'queued', position: 3 }
+      await new Promise(() => {})
+    }
+    const { send } = renderPane()
+    send('Hi')
+    expect(await screen.findByText('Waiting for a sandbox slot (position 3)…')).toBeTruthy()
+    expect(screen.queryByRole('status', { name: 'Thinking' })).toBeNull()
+  })
+
+  it('shows the shimmer on the live thinking card while reasoning streams', async () => {
+    script = async function* () {
+      yield { type: 'reasoning', delta: 'Let me think' }
+      await new Promise(() => {})
+    }
+    const { send } = renderPane()
+    send('Hi')
+    // The live card replaces the plain "Thinking…" label; the answer has not started.
+    expect(await screen.findAllByRole('status', { name: 'Thinking' })).toHaveLength(1)
+    expect(screen.queryByText('Thinking…')).toBeNull()
   })
 })
