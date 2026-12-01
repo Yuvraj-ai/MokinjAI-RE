@@ -485,3 +485,160 @@ def test_kernel_and_dispatch_agree_on_mutating_ops():
         Path(__file__).resolve().parents[1] / "app" / "services" / "sandbox" / "kernel.py", "office_kernel_under_test"
     )
     assert set(kernel.MUTATING_FILEOPS) == dispatch_module.MUTATING_OPS
+
+
+# -- office_finish, render ---------------------------------------------------- #
+
+
+def _jpeg_page(colour=None, size=(300, 400)):
+    """A decodable JPEG block; a page with a dark square is not flat, `colour` makes it flat."""
+    import base64
+    import io
+
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGB", size, colour or (255, 255, 255))
+    if colour is None:
+        ImageDraw.Draw(image).rectangle((20, 20, 120, 120), fill=(0, 0, 0))
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=80)
+    return {"mime_type": "image/jpeg", "base64": base64.b64encode(buffer.getvalue()).decode("ascii")}
+
+
+@pytest.fixture
+def fake_pdf(monkeypatch):
+    """Page count and rasteriser stand-ins (pypdf and pypdfium2 live in the sandbox image only)."""
+    from app.services.sandbox.fileops.readers import pdf
+
+    seen = {"total": 6, "colour": None, "calls": []}
+    monkeypatch.setattr(pdf, "page_count", lambda real: seen["total"])
+
+    def fake_render(real, numbers, dpi=100):
+        seen["calls"].append((list(numbers), dpi))
+        return [_jpeg_page(seen["colour"]) for _ in numbers]
+
+    monkeypatch.setattr(pdf, "_render_pages", fake_render)
+    return seen
+
+
+def _render_job(state, name="doc.docx"):
+    _put(state, name, _docx_bytes() if name.endswith("docx") else _xlsx_bytes())
+    job = _prepare(state, "render", name)
+    _launcher_out(state, job, "input.pdf", b"%PDF-1.4\n%%EOF\n")
+    return job
+
+
+def _finish_render(state, job, path="doc.docx", **extra):
+    return office.finish(state, {"job": job, "mode": "render", "path": path, **extra})
+
+
+def test_render_pages_dpi_changes_the_pixel_size(monkeypatch):
+    import base64
+    import io
+    import sys
+    import types
+
+    from PIL import Image
+
+    from app.services.sandbox.fileops.readers import pdf
+
+    class _Bitmap:
+        def __init__(self, scale):
+            self.scale = scale
+
+        def to_pil(self):
+            return Image.new("RGB", (int(595 * self.scale), int(842 * self.scale)), (255, 255, 255))
+
+    class _Page:
+        def get_size(self):
+            return 595, 842
+
+        def render(self, scale):
+            return _Bitmap(scale)
+
+        def close(self):
+            pass
+
+    class _Doc:
+        def __init__(self, real):
+            pass
+
+        def __getitem__(self, index):
+            return _Page()
+
+        def close(self):
+            pass
+
+    monkeypatch.setitem(sys.modules, "pypdfium2", types.SimpleNamespace(PdfDocument=_Doc))
+
+    def width(block):
+        return Image.open(io.BytesIO(base64.b64decode(block["base64"]))).size[0]
+
+    low = width(pdf._render_pages("x.pdf", [1], dpi=36)[0])
+    high = width(pdf._render_pages("x.pdf", [1], dpi=150)[0])
+    default = width(pdf._render_pages("x.pdf", [1])[0])
+    assert low < high
+    assert default == high  # the existing default (PAGE_IMAGE_MAX_DPI) is unchanged
+
+
+def test_render_returns_at_most_four_pages_with_the_next_call(state, fake_pdf):
+    job = _render_job(state)
+    out = _finish_render(state, job)
+    assert out["ok"] is True, out["text"]
+    assert len(out["images"]) == 4
+    assert {block["mime_type"] for block in out["images"]} == {"image/jpeg"}
+    assert "pages: 1-4 of 6" in out["text"]
+    assert 'pages="5-6"' in out["text"]
+    assert fake_pdf["calls"] == [([1, 2, 3, 4], 100)]
+
+
+def test_render_pages_argument(state, fake_pdf):
+    out = _finish_render(state, _render_job(state), pages="2-3")
+    assert out["ok"] is True and len(out["images"]) == 2
+    assert "pages: 2-3 of 6" in out["text"]
+    out = _finish_render(state, _render_job(state), pages="9")
+    assert out["ok"] is False and "has 6 pages" in out["text"]
+    out = _finish_render(state, _render_job(state), pages="x")
+    assert out["ok"] is False and "pages" in out["text"]
+    assert _office_empty(state)
+
+
+def test_render_dpi_clamp_is_stated(state, fake_pdf):
+    out = _finish_render(state, _render_job(state), dpi=300)
+    assert "dpi limited to 150" in out["text"]
+    assert fake_pdf["calls"][-1][1] == 150
+    out = _finish_render(state, _render_job(state), dpi=10)
+    assert "limited to 36" in out["text"]
+    assert fake_pdf["calls"][-1][1] == 36
+    out = _finish_render(state, _render_job(state), dpi=120)
+    assert "limited" not in out["text"]
+    assert fake_pdf["calls"][-1][1] == 120
+
+
+def test_render_blank_is_a_renderer_failure(state, fake_pdf):
+    fake_pdf["colour"] = (255, 255, 255)
+    out = _finish_render(state, _render_job(state))
+    assert out["ok"] is False
+    assert out["text"].startswith("the render is blank")
+    assert out["images"] == []
+
+
+def test_render_without_a_pdf_or_with_a_symlink_is_refused(state, fake_pdf):
+    _put(state, "doc.docx", _docx_bytes())
+    job = _prepare(state, "render", "doc.docx")
+    out = _finish_render(state, job)
+    assert out["ok"] is False and "produced no output" in out["text"]
+    job = _prepare(state, "render", "doc.docx")
+    os.symlink("/etc/hostname", os.path.join(state.office_dir, job, "out", "input.pdf"))
+    out = _finish_render(state, job)
+    assert out["ok"] is False and out["images"] == []
+    assert _office_empty(state)
+
+
+def test_render_writes_nothing_to_output_and_removes_the_job(state, fake_pdf):
+    job = _render_job(state)
+    before = sorted(os.listdir(state.output_dir))
+    out = _finish_render(state, job)
+    assert out["ok"] is True
+    assert sorted(os.listdir(state.output_dir)) == before
+    assert _office_empty(state)

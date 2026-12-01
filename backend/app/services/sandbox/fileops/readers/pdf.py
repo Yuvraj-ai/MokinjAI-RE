@@ -86,7 +86,7 @@ def _read_text(resolved: Resolved, total: int, window: tuple[int, int]) -> dict:
     return out
 
 
-def _render_pages(real: str, numbers: list[int]) -> list[dict]:
+def _render_pages(real: str, numbers: list[int], dpi: int = PAGE_IMAGE_MAX_DPI) -> list[dict]:
     import pypdfium2
 
     document = pypdfium2.PdfDocument(real)
@@ -95,7 +95,7 @@ def _render_pages(real: str, numbers: list[int]) -> list[dict]:
         for number in numbers:
             page = document[number - 1]
             width, height = page.get_size()
-            scale = min(PAGE_IMAGE_MAX_DPI / 72, PAGE_IMAGE_MAX_SIDE / max(width, height, 1))
+            scale = min(dpi / 72, PAGE_IMAGE_MAX_SIDE / max(width, height, 1))
             image = page.render(scale=scale).to_pil()
             if max(image.size) > PAGE_IMAGE_MAX_SIDE:
                 image.thumbnail((PAGE_IMAGE_MAX_SIDE, PAGE_IMAGE_MAX_SIDE))

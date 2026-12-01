@@ -565,9 +565,12 @@ def finish(state, args: dict) -> dict:
     if root is None:
         return render.result(False, _NO_JOB)
     try:
-        if mode not in ("recalculate", "convert"):
+        if mode == "render":
+            outcome = _finish_render(root, args)
+        elif mode in ("recalculate", "convert"):
+            outcome = _finish_file(state, root, args, mode)
+        else:
             raise _Refused(f"office_finish does not handle mode {mode!r}")
-        outcome = _finish_file(state, root, args, mode)
     except _Refused as exc:
         outcome = render.result(False, str(exc))
     except FileOpsError as exc:
@@ -581,3 +584,87 @@ def finish(state, args: dict) -> dict:
     if warnings:
         outcome["text"] = "\n".join([outcome["text"], *warnings])
     return outcome
+
+
+# -- office_finish, render ---------------------------------------------------- #
+
+_RENDER_PER_CALL = 4
+_DPI_DEFAULT, _DPI_MIN, _DPI_MAX = 100, 36, 150
+_FLAT_SPREAD = 2  # max channel spread of a page the renderer left as one flat colour
+
+
+def _render_window(pages, total: int, path: str) -> tuple[int, int]:
+    """(first, last) 1-based, clipped to the document; `pages` like read_file (`3` or `3-4`)."""
+    if pages in (None, ""):
+        return 1, min(_RENDER_PER_CALL, total)
+    from .readers import pdf
+
+    match = pdf._RANGE.match(str(pages))
+    if not match:
+        raise _Refused(f"pages '{pages}' is not a valid range such as 3 or 3-4")
+    first = int(match.group(1))
+    last = int(match.group(2) or first)
+    if first < 1 or last < first:
+        raise _Refused(f"pages '{pages}' is not a valid range such as 3 or 3-4")
+    if first > total:
+        raise _Refused(f"'{path}' has {total} pages; pages starts past the end")
+    return first, min(last, total)
+
+
+def _render_dpi(value) -> tuple[int, str | None]:
+    if value in (None, ""):
+        return _DPI_DEFAULT, None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise _Refused("dpi must be a number")
+    dpi = int(value)
+    if dpi > _DPI_MAX:
+        return _DPI_MAX, f"dpi limited to {_DPI_MAX}"
+    if dpi < _DPI_MIN:
+        return _DPI_MIN, f"dpi limited to {_DPI_MIN} (the lowest allowed)"
+    return dpi, None
+
+
+def _is_flat(block: dict) -> bool:
+    import base64
+
+    from PIL import Image
+
+    with Image.open(io.BytesIO(base64.b64decode(block["base64"]))) as image:
+        extrema = image.convert("RGB").getextrema()
+    return all(high - low <= _FLAT_SPREAD for low, high in extrema)
+
+
+def _finish_render(root: str, args: dict) -> dict:
+    from .readers import images as image_reader
+    from .readers import pdf
+
+    path = args.get("path")
+    if not isinstance(path, str):
+        raise _Refused("path must be a string")
+    produced = os.path.join(root, "out", "input.pdf")
+    if not os.path.lexists(produced):
+        raise _Refused("LibreOffice produced no output; the file may be damaged or too complex")
+    info = os.lstat(produced)
+    if not stat.S_ISREG(info.st_mode):
+        raise _Refused("LibreOffice output is not a regular file")
+    with open(produced, "rb") as handle:  # lstat above refused a symlink
+        if handle.read(5) != b"%PDF-":
+            raise _Refused("LibreOffice produced a file that is not a PDF")
+    dpi, note = _render_dpi(args.get("dpi"))
+    total = pdf.page_count(produced)
+    if total < 1:
+        raise _Refused("the render is blank; LibreOffice may have failed or the document is empty")
+    first, last = _render_window(args.get("pages"), total, path)
+    numbers = list(range(first, last + 1))[:_RENDER_PER_CALL]
+    items = pdf._render_pages(produced, numbers, dpi=dpi)
+    if items and all(_is_flat(block) for block in items):
+        raise _Refused("the render is blank; LibreOffice may have failed or the document is empty")
+    kept, _ = image_reader.fit_budget([item["base64"] for item in items])
+    items = items[: len(kept)]
+    shown_last = numbers[len(items) - 1] if items else first - 1
+    lines = [f"pages: {first}-{shown_last} of {total}"]
+    if note:
+        lines.append(note)
+    if shown_last < total:
+        lines.append(f'next: office_render(path="{path}", pages="{shown_last + 1}-{total}")')
+    return render.result(True, "\n".join(lines), images=items)
