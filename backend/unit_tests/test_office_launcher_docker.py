@@ -471,3 +471,133 @@ def test_netlink_need_is_recorded(confined_probe):
     # Task 13b converted all three apps under `required` with AF_NETLINK denied (no
     # successful netlink call in any strace), so the deny-list keeps it denied.
     assert confined_probe["netlink"][0] == -1, confined_probe
+
+
+# -- Task 13d: permission scheme and exec capabilities --------------------------- #
+
+OFFICE_USER = "10001:10001"
+
+
+def test_umask_zero_leaves_everything_deletable_by_uid_1000(box):
+    done = box.job(None, "render_pdf", box.make_docx(), "docx", "pdf")
+    assert done.outcome.exit_code == 0, done.outcome.stderr
+    out = f"/app/office/{done.job}/out"
+    # a subdirectory made by uid 10001 under umask 0, like soffice's own output tree
+    box._exec(["sh", "-c", f"umask 0 && mkdir {out}/sub && touch {out}/sub/f"], user=OFFICE_USER)
+    listing = box._exec(["find", out, "-printf", "%y %m\n"]).stdout.decode().split("\n")
+    entries = [line.split() for line in listing if line]
+    assert any(kind == "f" for kind, _ in entries)
+    for kind, mode in entries:
+        assert mode == ("666" if kind == "f" else "777"), entries
+    removed = box._exec(["rm", "-rf", f"/app/office/{done.job}"])
+    assert removed.returncode == 0, removed.stderr
+    assert done.job not in box.ls("/app/office")
+
+
+def _count_soffice(box) -> int:
+    code = (
+        "import os\n"
+        "n = 0\n"
+        "for d in os.listdir('/proc'):\n"
+        "    if d.isdigit():\n"
+        "        try:\n"
+        "            c = open(f'/proc/{d}/cmdline', 'rb').read()\n"
+        "        except OSError:\n"
+        "            continue\n"
+        "        if b'soffice' in c and b'python' not in c:\n"
+        "            n += 1\n"
+        "print(n)"
+    )
+    return int(box.python(code).strip())
+
+
+def test_pre_created_profile_symlink_is_refused(box):
+    for suffix, make in (("profile", "ln -s /app/work {p}"), ("tmp", "mkdir {p}")):
+        job = {"profile": "a1" * 8, "tmp": "b2" * 8}[suffix]
+        before = box.ls("/app/work")
+        path = f"/app/office/{job}.{suffix}"
+        made = box._exec(["sh", "-c", make.format(p=path)])
+        assert made.returncode == 0, made.stderr
+        done = box.job(job, "render_pdf", box.make_docx(), "docx", "pdf")
+        assert done.outcome.exit_code == 79, (suffix, done.outcome.stderr)
+        assert box.ls("/app/work") == before
+        assert _count_soffice(box) == 0
+        box._exec(["rm", "-rf", path, f"/app/office/{job}"])
+        assert not [n for n in box.ls("/app/office") if n.startswith(job)]
+
+
+def test_uid_1000_cannot_touch_launcher_owned_paths(box):
+    target = "/app/office/x.profile"
+    made = box._exec(["sh", "-c", f"mkdir -m 700 {target} && echo hi > {target}/f"],
+                     user=OFFICE_USER)
+    assert made.returncode == 0, made.stderr
+    try:
+        for command in (
+            ["mv", target, "/app/office/y.profile"],
+            ["rm", "-r", target],
+            ["rmdir", target],
+            ["touch", f"{target}/g"],
+            ["ln", "-sf", "/app/work", target],
+        ):
+            assert box._exec(command).returncode != 0, command
+        assert box._exec(["cat", f"{target}/f"], user=OFFICE_USER).stdout == b"hi\n"
+    finally:
+        box._exec(["rm", "-rf", target], user=OFFICE_USER)
+
+
+def test_exec_as_runs_with_no_capabilities_and_no_new_privs(box):
+    outcome = box.backend.exec_as(
+        10001, ["/bin/sh", "-c", "id -u; grep -E 'CapEff|NoNewPrivs' /proc/self/status"], 10
+    )
+    assert outcome.exit_code == 0, outcome.stderr
+    text = outcome.stdout.decode()
+    assert text.split("\n")[0] == "10001"
+    assert "CapEff:\t0000000000000000" in text
+    assert "NoNewPrivs:\t1" in text
+
+
+REMOTE_IMAGE_DOCX = r"""
+import docx, zipfile
+d = docx.Document(); d.add_paragraph('remote image')
+raw = io.BytesIO(); d.save(raw)
+src = zipfile.ZipFile(io.BytesIO(raw.getvalue()))
+REL = ('<Relationship Id="rIdRemote" '
+       'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" '
+       'Target="http://10.255.255.1/x.png" TargetMode="External"/></Relationships>')
+DRAW = ('<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">'
+        '<wp:extent cx="914400" cy="914400"/><wp:docPr id="9" name="remote"/>'
+        '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+        '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+        '<pic:nvPicPr><pic:cNvPr id="9" name="remote"/><pic:cNvPicPr/></pic:nvPicPr>'
+        '<pic:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:link="rIdRemote"/>'
+        '<a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+        '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm>'
+        '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>'
+        '</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>')
+_buf = io.BytesIO()
+with zipfile.ZipFile(_buf, 'w', zipfile.ZIP_DEFLATED) as dst:
+    for item in src.infolist():
+        data = src.read(item.filename)
+        if item.filename == 'word/_rels/document.xml.rels':
+            data = data.replace(b'</Relationships>', REL.encode())
+        if item.filename == 'word/document.xml':
+            i = data.rfind(b'<w:sectPr')
+            data = data[:i] + DRAW.encode() + data[i:]
+        dst.writestr(item, data)
+"""
+
+
+def test_remote_image_reference_does_not_stall(box):
+    import zipfile
+
+    source = box._python_bytes(REMOTE_IMAGE_DOCX)
+    assert b"10.255.255.1" in zipfile.ZipFile(io.BytesIO(source)).read(
+        "word/_rels/document.xml.rels")
+    start = time.monotonic()
+    done = box.job(None, "render_pdf", source, "docx", "pdf", "required")
+    elapsed = time.monotonic() - start
+    assert done.outcome.exit_code == 0, done.outcome.stderr
+    assert done.read_out("input.pdf").startswith(b"%PDF")
+    assert elapsed < 30, elapsed
+    box.cleanup(done.job)
