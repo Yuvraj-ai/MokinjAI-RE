@@ -26,19 +26,19 @@ describe('ActivityCard file events', () => {
     )
     expect(screen.getByText('Some files were not delivered')).toBeTruthy()
     expect(
-      screen.getByText('a.xlsx: the sandbox stopped before the file could be saved')
+      screen.getByText('a.xlsx: The sandbox stopped before the file could be saved.')
     ).toBeTruthy()
-    expect(screen.getByText('<b>b</b>.csv: the file could not be stored')).toBeTruthy()
+    expect(screen.getByText('<b>b</b>.csv: The file could not be stored. Try again.')).toBeTruthy()
     expect(container.querySelector('b')).toBeNull()
     expect(container.querySelector('.text-status-warning')).not.toBeNull()
   })
 
-  it('test_unknown_reason_shows_the_code', () => {
+  it('test_unknown_reason_reads_as_a_sentence_not_the_code', () => {
     render(
       <ActivityCard
         event={{ type: 'files_not_delivered', files: [{ name: 'x.bin', reason: 'too_many_pages' }] }}
       />
     )
-    expect(screen.getByText('x.bin: too_many_pages')).toBeTruthy()
+    expect(screen.getByText('x.bin: The file could not be delivered.')).toBeTruthy()
   })
 })

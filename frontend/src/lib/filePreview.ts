@@ -127,16 +127,27 @@ export function attachmentsForTurn(
   return files
 }
 
+/** Plain sentences for the server's closed set of reasons (fileops/reasons.py) plus `too_large`. */
 const NOT_DELIVERED_LABELS: Record<string, string> = {
-  container_lost: 'the sandbox stopped before the file could be saved',
-  storage_error: 'the file could not be stored',
-  invalid_file: 'the file was not a valid file of its type',
-  type_not_allowed: 'this file type is not delivered',
+  container_lost: 'The sandbox stopped before the file could be saved.',
+  storage_error: 'The file could not be stored. Try again.',
+  invalid_file: 'The file is not a valid file of its type.',
+  type_not_allowed: 'This file type cannot be delivered.',
+  invalid_format: 'The file does not match its extension.',
+  zip_limits: 'The Office file has too many parts or expands too much.',
+  bad_name: 'The file name is not allowed. Use a short plain name.',
+  not_utf8: 'Text files must be valid UTF-8.',
+  pixel_cap: 'The image has too many pixels.',
+  output_cap_files: 'This run produced more files than can be delivered.',
+  output_cap_bytes: 'This run produced more data than can be delivered.',
+  encrypted: 'Encrypted files cannot be delivered.',
+  macro_file: 'Macro-enabled files cannot be delivered.',
+  too_large: 'The file is larger than can be delivered.',
 }
 
-/** A plain-words reason; an unknown code is shown as is. */
+/** A plain-words reason; a code the client does not know reads as a generic sentence, never as the code. */
 export function notDeliveredLabel(reason: string): string {
-  return NOT_DELIVERED_LABELS[reason] ?? reason
+  return NOT_DELIVERED_LABELS[reason] ?? 'The file could not be delivered.'
 }
 
 export function expiryLabel(file: Pick<ChatFile, 'expires_at'>): string {

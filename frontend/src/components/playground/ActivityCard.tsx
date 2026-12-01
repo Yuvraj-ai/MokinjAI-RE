@@ -97,7 +97,7 @@ function NotDeliveredCard({ event }: { event: ActivityEvent }) {
     return `${name}: ${notDeliveredLabel(reason)}`
   })
   return (
-    <div className="mb-1.5 rounded-lg border border-line bg-status-warning-soft px-3 py-1.5 text-[11.5px] text-status-warning">
+    <div role="status" className="mb-1.5 rounded-lg border border-line bg-status-warning-soft px-3 py-1.5 text-[11.5px] text-status-warning">
       <p className="flex items-center gap-1.5 font-medium">
         <TriangleAlert className="h-3 w-3 shrink-0" aria-hidden /> Some files were not delivered
       </p>
