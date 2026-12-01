@@ -91,6 +91,7 @@ from app.services.output_formats import (
 )
 from app.services.sandbox import InMemoryToolSource, SandboxConfig, SandboxSession
 from app.services.sandbox.backends import MAX_FILE_BYTES
+from app.services.sandbox.docker_backend import office_image_ready
 from app.services.sandbox.budget import (
     MIN_RETRY_AFTER_S,
     SandboxBusy,
@@ -664,12 +665,23 @@ async def _stage_files(
     return staging, names, missing
 
 
+OFFICE_IMAGE_MISSING = "Office tools (the office sandbox image is not built on this host)"
+
+
+def uses_office_image(switches: FileSwitches | None, *, files_in_play: bool) -> bool:
+    """Document output always uses the office image; Document upload only when files are in play."""
+    if switches is None:
+        return False
+    return switches.document_output or (switches.document_upload and files_in_play)
+
+
 def _sandbox_config(
     validated: ValidatedAgent,
     *,
     persist_output: bool = False,
     office_tmpfs_mb: int = 0,
     staged_sizes: Sequence[int] = (),
+    office: bool = False,
 ) -> tuple[SandboxConfig, int]:
     """The run's sandbox size and the megabytes it must reserve (0 when there is
     nothing to reserve).
@@ -688,8 +700,15 @@ def _sandbox_config(
             + [min(size, MAX_FILE_BYTES) for size in staged_sizes]
         )
         config = config.tiered(largest)
+    if office:
+        # The office flag decides the tmpfs: it overrides `office_tmpfs_mb`.
+        config = config.with_office_image()
+        office_tmpfs_mb = config.office_tmpfs_mb
     if persist_output:
         config = config.with_persisted_output(office_tmpfs_mb=office_tmpfs_mb)
+        return config, config.memory_mb
+    if office:
+        config = config.with_office_memory()
         return config, config.memory_mb
     if has_files:
         return config, config.memory_mb
@@ -717,6 +736,7 @@ def _plan_slot(
     persist_output: bool = False,
     office_tmpfs_mb: int = 0,
     staged_sizes: Sequence[int] = (),
+    office: bool = False,
 ) -> tuple[SandboxConfig, SlotRequest | None]:
     """Size the sandbox and, when it needs memory, the request that waits for it."""
     config, reserved_mb = _sandbox_config(
@@ -724,6 +744,7 @@ def _plan_slot(
         persist_output=persist_output,
         office_tmpfs_mb=office_tmpfs_mb,
         staged_sizes=staged_sizes,
+        **({"office": True} if office else {}),
     )
     return config, (SlotRequest(workspace_id, reserved_mb) if reserved_mb else None)
 
@@ -1266,15 +1287,30 @@ async def stream_turn(
                 and accepts_image(validated.profile.input_modalities)
             )
             session_created_by = chat_session.created_by
+            use_office = uses_office_image(
+                file_switches,
+                files_in_play=bool(validated.attached_documents) or bool(stage_rows),
+            )
+            office_missing = False
+            if use_office and not await asyncio.to_thread(
+                office_image_ready, SandboxConfig.from_settings()
+            ):
+                use_office, office_missing = False, True
+                logger.warning(
+                    "Office image is not built on this host; the run uses the base sandbox image"
+                )
             sandbox_config, slot = _plan_slot(
                 workspace_id,
                 validated,
                 persist_output=persist_output,
                 staged_sizes=[row.size for row in stage_rows],
+                **({"office": True} if use_office else {}),
             )
             unavailable: list[str] = [
                 f"File {name} (not found in storage)" for name in missing_files
             ]
+            if office_missing:
+                unavailable.append(OFFICE_IMAGE_MISSING)
             model_snapshot = (validated.profile.provider, validated.profile.model_id)
             await db.commit()
 

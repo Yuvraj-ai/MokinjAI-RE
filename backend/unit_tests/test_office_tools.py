@@ -105,3 +105,250 @@ def test_office_tool_timeout(monkeypatch):
     assert call(tools["office_render"], path="x.xlsx") == (
         "Tool error (timeout): 'office_render' did not finish within 0.05s."
     )
+
+
+# -- Task 19: image selection and sizing in the runtime ------------------------ #
+
+import subprocess  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+from app.services import agent_runtime  # noqa: E402
+from app.services.agent_runtime import (  # noqa: E402
+    _plan_slot,
+    _sandbox_config,
+    stream_turn,
+    uses_office_image,
+)
+from app.services.file_switches import FileSwitches  # noqa: E402
+from app.services.sandbox import budget  # noqa: E402
+from app.services.sandbox.backends import SandboxConfig  # noqa: E402
+from app.services.sandbox.docker_backend import office_image_ready  # noqa: E402
+from unit_tests.file_tools_helpers import (  # noqa: E402
+    Capture,
+    encryption_key,  # noqa: F401  (fixture)
+    install_runtime,
+    setup_agent,
+)
+
+OFFICE_IMAGE = "mokinjay-sandbox-office:1"
+
+
+def _validated(*sizes: int):
+    return SimpleNamespace(attached_documents=[SimpleNamespace(file_size=size) for size in sizes])
+
+
+@pytest.mark.parametrize(
+    ("switches", "files", "expected"),
+    [
+        (None, True, False),
+        (FileSwitches(False, True, False), True, True),
+        (FileSwitches(False, True, False), False, True),
+        (FileSwitches(True, False, False), True, True),
+        (FileSwitches(True, False, False), False, False),
+        (FileSwitches(False, False, False), True, False),
+        (FileSwitches(False, False, True), True, False),
+    ],
+)
+def test_uses_office_image_truth_table(switches, files, expected):
+    assert uses_office_image(switches, files_in_play=files) is expected
+
+
+def test_sandbox_config_office_persist_without_files():
+    config, reserved = _sandbox_config(_validated(), persist_output=True, office=True)
+    assert config.image == OFFICE_IMAGE
+    assert config.office_tmpfs_mb == 128
+    assert config.memory_mb == 920 and reserved == 920
+
+
+def test_sandbox_config_office_upload_only_run():
+    config, reserved = _sandbox_config(_validated(2**20), office=True)
+    assert config.image == OFFICE_IMAGE
+    assert config.memory == "640m" and reserved == 640
+    assert config.office_tmpfs_mb == 128
+
+
+def test_office_flag_wins_over_the_office_tmpfs_argument():
+    config, _ = _sandbox_config(
+        _validated(), persist_output=True, office=True, office_tmpfs_mb=7
+    )
+    assert config.office_tmpfs_mb == 128
+
+
+def test_plan_slot_office_reserves_the_container_memory():
+    config, slot = _plan_slot("ws", _validated(), persist_output=True, office=True)
+    assert slot is not None and slot.mb == config.memory_mb == 920
+
+
+def test_runs_without_office_are_unchanged():
+    config, reserved = _sandbox_config(_validated(), persist_output=True)
+    assert reserved == 792 and config.image == SandboxConfig().image
+    assert config.office_tmpfs_mb == 0
+    config, reserved = _sandbox_config(_validated())
+    assert reserved == 0 and config.office_tmpfs_mb == 0
+    assert _plan_slot("ws", _validated())[1] is None
+
+
+async def test_two_office_jobs_share_the_memory_budget_in_fifo_order():
+    budget.reset()
+    try:
+        _, first = _plan_slot("ws", _validated(), persist_output=True, office=True)
+        _, second = _plan_slot("ws", _validated(), persist_output=True, office=True)
+        assert budget.reserve("ws", 4096 - 920 - 100)  # room for one office run only
+        positions: list[int] = []
+
+        async def drain(request, out):
+            async for position in request.wait():
+                out.append(position)
+
+        await drain(first, [])
+        assert budget.used_mb("ws") == 4096 - 100
+        waiting = asyncio.create_task(drain(second, positions))
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert positions == [1] and not waiting.done()
+        first.release()
+        await asyncio.wait_for(waiting, 1)
+        assert budget.used_mb("ws") == 4096 - 920 - 100 + 920
+        second.release()
+    finally:
+        budget.reset()
+
+
+class _Completed:
+    def __init__(self, returncode):
+        self.returncode = returncode
+        self.stdout = self.stderr = ""
+
+
+@pytest.mark.parametrize("backend", ["docker", "auto"])
+def test_office_image_ready_inspects_the_image_for_docker_and_auto(monkeypatch, backend):
+    seen = []
+
+    def run(command, **kwargs):
+        seen.append(command)
+        return _Completed(0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    config = SandboxConfig(backend=backend)
+    assert office_image_ready(config) is True
+    assert seen[0][1:] == ["image", "inspect", OFFICE_IMAGE]
+    monkeypatch.setattr(subprocess, "run", lambda command, **kwargs: _Completed(1))
+    assert office_image_ready(config) is False
+
+    def missing(command, **kwargs):
+        raise FileNotFoundError("docker")
+
+    monkeypatch.setattr(subprocess, "run", missing)
+    assert office_image_ready(config) is False
+
+
+def test_office_image_ready_trusts_the_daemon_on_instabox(monkeypatch):
+    def boom(*args, **kwargs):
+        raise AssertionError("must not call docker")
+
+    monkeypatch.setattr(subprocess, "run", boom)
+    assert office_image_ready(SandboxConfig(backend="instabox")) is True
+
+
+@pytest.fixture
+def fixed_model_profile(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.agent_capabilities.lookup_profile",
+        lambda provider, model_id: {"max_output_tokens": 4096},
+    )
+
+
+async def _office_turn(
+    db_session, session_factory, workspace, monkeypatch, *, switches, image_ready=True, label="", **kwargs
+):
+    agent, chat_session, execution = await setup_agent(db_session, workspace, label=label)
+    monkeypatch.setattr(
+        "app.services.agent_runtime.resolve_file_switches", lambda row: switches, raising=False
+    )
+    monkeypatch.setattr(
+        "app.services.agent_runtime.office_image_ready", lambda config: image_ready, raising=False
+    )
+    capture = Capture()
+    install_runtime(monkeypatch, session_factory, capture=capture)
+    configs: list[SandboxConfig] = []
+    original = agent_runtime._plan_slot
+
+    def spy(*args, **options):
+        config, slot = original(*args, **options)
+        configs.append(config)
+        return config, slot
+
+    monkeypatch.setattr("app.services.agent_runtime._plan_slot", spy)
+    events = [
+        event
+        async for event in stream_turn(
+            workspace.id, chat_session.id, "hi", execution.id, **kwargs
+        )
+    ]
+    return capture, configs, events
+
+
+async def test_stream_turn_selects_the_office_image(
+    db_session, session_factory, test_workspace, monkeypatch, encryption_key, fixed_model_profile
+):
+    _, configs, _ = await _office_turn(
+        db_session,
+        session_factory,
+        test_workspace,
+        monkeypatch,
+        switches=FileSwitches(False, True, False),
+        file_features=True,
+    )
+    assert configs[0].image == OFFICE_IMAGE and configs[0].office_tmpfs_mb == 128
+
+
+async def test_upload_only_without_files_and_v1_style_calls_use_the_base_image(
+    db_session, session_factory, test_workspace, monkeypatch, encryption_key, fixed_model_profile
+):
+    base = SandboxConfig.from_settings().image
+    _, configs, _ = await _office_turn(
+        db_session,
+        session_factory,
+        test_workspace,
+        monkeypatch,
+        switches=FileSwitches(True, False, False),
+        file_features=True,
+    )
+    assert configs[0].image == base and configs[0].office_tmpfs_mb == 0
+    _, configs, _ = await _office_turn(
+        db_session,
+        session_factory,
+        test_workspace,
+        monkeypatch,
+        switches=FileSwitches(True, True, True),
+        label=2,
+    )
+    assert configs[0].image == base and configs[0].office_tmpfs_mb == 0
+
+
+async def test_missing_office_image_falls_back_to_the_base_image_with_an_unavailable_card(
+    db_session, session_factory, test_workspace, monkeypatch, encryption_key, fixed_model_profile
+):
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        agent_runtime.logger, "warning", lambda message, *a, **k: warnings.append(str(message))
+    )
+    capture, configs, events = await _office_turn(
+        db_session,
+        session_factory,
+        test_workspace,
+        monkeypatch,
+        switches=FileSwitches(False, True, False),
+        image_ready=False,
+        file_features=True,
+    )
+    assert configs[0].image == SandboxConfig.from_settings().image
+    assert configs[0].office_tmpfs_mb == 0
+    names = {tool.name for tool in capture.tools if hasattr(tool, "name")}
+    assert not names & {"office_render", "office_recalculate", "office_convert"}
+    text = "Office tools (the office sandbox image is not built on this host)"
+    cards = [
+        e for e in events if e["event"] == "activity" and e["data"].get("type") == "unavailable"
+    ]
+    assert len(cards) == 1 and text in cards[0]["data"]["names"]
+    assert sum(1 for w in warnings if "office" in w.lower()) == 1

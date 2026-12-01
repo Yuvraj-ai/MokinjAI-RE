@@ -20,6 +20,7 @@ from app.services.sandbox.backends import (
     REBUILD_MESSAGE,
     ContainerSpec,
     ExecOutcome,
+    SandboxConfig,
     _collect_files,
     kernel_failure,
     kernel_rejected_flags,
@@ -488,3 +489,23 @@ def sweep(docker_bin: str, ttl_seconds: int, *, timeout: float = 30.0) -> int:
     logger.info(f"Swept {len(stale_ids)} stale sandbox container(s)")
     return len(stale_ids)
 
+
+
+def office_image_ready(config: SandboxConfig) -> bool:
+    """Whether the office image can be used on this host.
+
+    Docker and auto backends inspect the image; any other backend answers True (the
+    Instabox daemon checks when the session starts).
+    """
+    if config.backend not in ("docker", "auto"):
+        return True
+    try:
+        result = subprocess.run(
+            [config.docker_bin, "image", "inspect", config.office_image],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
