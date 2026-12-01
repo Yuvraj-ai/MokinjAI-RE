@@ -206,6 +206,28 @@ def test_check_job_dirs(tmp_path):
     with pytest.raises(lo.UnsafeJob):
         lo.check_job_dirs(build("foreign"), "input.xlsx", kernel_uid=uid + 1)
 
+    # each owner check must fire on its own: only one path gets a foreign uid
+    for label, foreign in (
+        ("out_owner", lambda p: p.out_dir),
+        ("file_owner", lambda p: p.in_dir + "/input.xlsx"),
+    ):
+        p = build(label)
+        target = foreign(p)
+        real = os.lstat
+
+        def fake(path, _t=target, _real=real):
+            st = _real(path)
+            if str(path) == _t:
+                return os.stat_result((st.st_mode, st.st_ino, st.st_dev, st.st_nlink,
+                                       uid + 1, st.st_gid, st.st_size,
+                                       int(st.st_atime), int(st.st_mtime), int(st.st_ctime)))
+            return st
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(os, "lstat", fake)
+            with pytest.raises(lo.UnsafeJob):
+                lo.check_job_dirs(p, "input.xlsx", kernel_uid=uid)
+
     p = build("input_link")
     os.remove(p.in_dir + "/input.xlsx")
     os.symlink("/etc/hostname", p.in_dir + "/input.xlsx")
@@ -304,3 +326,12 @@ def test_main_passes_a_child_exit_78_through(rig):
     rig.proc_factory = lambda: FakeProc(returncode=78)
     assert rig.main(good_argv(confinement="required")) == 78
     assert rig.left_over() == [JOB]
+
+
+def test_sigterm_handler_is_installed_before_directories_are_made(rig, monkeypatch):
+    order = []
+    monkeypatch.setattr(lo.signal, "signal", lambda *a: order.append("signal"))
+    real_mkdir = os.mkdir
+    monkeypatch.setattr(os, "mkdir", lambda *a, **k: (order.append("mkdir"), real_mkdir(*a, **k))[1])
+    rig.main(good_argv())
+    assert order[0] == "signal"

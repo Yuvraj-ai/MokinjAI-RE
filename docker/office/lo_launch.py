@@ -210,6 +210,16 @@ def main(
         return EXIT_USAGE
     paths = job_paths(args["job"], root)
     os.umask(0)
+    state: dict = {}
+    holder: dict = {}
+
+    def on_term(_signum, _frame):
+        state["term_at"] = time.monotonic()
+        if "proc" in holder:
+            holder["proc"].terminate()
+
+    # installed before any directory exists, so a SIGTERM during setup still runs cleanup
+    signal.signal(signal.SIGTERM, on_term)
     created: list[str] = []
     try:
         for path in (paths.profile, paths.tmp):
@@ -235,13 +245,9 @@ def main(
             cwd=paths.tmp,
             preexec_fn=confine(args["confinement"], paths),
         )
-        state: dict = {}
-
-        def on_term(_signum, _frame):
-            state["term_at"] = time.monotonic()
+        holder["proc"] = proc
+        if "term_at" in state:
             proc.terminate()
-
-        signal.signal(signal.SIGTERM, on_term)
         code = _wait(proc, state)
         if "term_at" in state:
             return EXIT_TERMINATED
