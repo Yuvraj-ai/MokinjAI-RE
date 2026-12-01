@@ -157,8 +157,20 @@ def test_environment_is_exactly_the_allow_list(monkeypatch):
 def test_registry_xcu_is_wellformed_and_sets_the_names():
     xml = lo.registry_xcu()
     ET.fromstring(xml)
-    for name in ("MacroSecurityLevel", "OOXMLRecalcMode", "ODFRecalcMode"):
-        assert f'oor:name="{name}"' in xml
+    root = ET.fromstring(xml)
+    oor = "{http://openoffice.org/2001/registry}"
+    rows = [
+        (item.get(f"{oor}path"), prop.get(f"{oor}name"), prop.findtext("value"))
+        for item in root
+        for prop in item
+    ]
+    assert rows == [
+        ("/org.openoffice.Office.Common/Security/Scripting", "MacroSecurityLevel", "3"),
+        ("/org.openoffice.Office.Common/Security/Scripting", "DisableMacrosExecution", "true"),
+        ("/org.openoffice.Office.Calc/Content/Update", "Link", "2"),
+        ("/org.openoffice.Office.Calc/Formula/Load", "OOXMLRecalcMode", "0"),
+        ("/org.openoffice.Office.Calc/Formula/Load", "ODFRecalcMode", "0"),
+    ]
 
 
 def test_soffice_argv_per_mode():

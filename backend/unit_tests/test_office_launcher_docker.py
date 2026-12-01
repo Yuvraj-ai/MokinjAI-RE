@@ -166,6 +166,7 @@ def test_writer_calc_impress_run_under_the_launcher_with_confinement_off(box):
 # -- Task 12a: registry keys (macros off, link updates off) --------------------- #
 
 import io  # noqa: E402
+import re  # noqa: E402
 import uuid  # noqa: E402
 
 from unit_tests.office_helpers import (  # noqa: E402
@@ -198,8 +199,12 @@ def test_registry_keys_exist_in_the_installed_schema(box):
         " for f in glob.glob('/usr/lib/libreoffice/share/registry/*.xcd')))"
     )
     for path, name, _type, _value in lo.REGISTRY_ITEMS:
-        assert f'oor:name="{name}"' in schema, name
-        assert f'oor:name="{path.rsplit("/", 1)[1]}"' in schema, path
+        group = path.rsplit("/", 1)[1]
+        pattern = (
+            rf'oor:name="{re.escape(group)}"[^>]*>'
+            rf'(?:(?!</node>).)*?<prop oor:name="{re.escape(name)}"'
+        )
+        assert re.search(pattern, schema, re.DOTALL), f"{name} not under {group}"
 
 
 def _basic_engine_installed(box) -> bool:
@@ -220,7 +225,7 @@ def test_autorun_macro_fixture_fires_with_macros_enabled(box):
     If a Basic engine is ever added, the fixture must really fire.
     """
     if not _basic_engine_installed(box):
-        return
+        pytest.skip("the image has no Basic engine, so no macro can run and no control exists")
     marker = f"/app/office/marker-{uuid.uuid4().hex}"
     base = f"/app/office/control-{uuid.uuid4().hex[:8]}"
     try:
