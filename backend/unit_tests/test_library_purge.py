@@ -205,3 +205,61 @@ async def test_workspace_delete_with_a_failed_purge_leaves_it_pending_until_a_sw
     async with session_factory() as db:
         await run_sweep(db, memory_storage, datetime.now(timezone.utc), 10)
     assert all(r.purged_at is not None for r in await purge_rows(session_factory))
+
+
+async def _folder_with_documents(client, headers, workspace_id, names):
+    created = await client.post(
+        _url(workspace_id, "/folders"), json={"name": "Handbook"}, headers=headers
+    )
+    folder_id = created.json()["id"]
+    keys = []
+    for name in names:
+        response = await client.post(
+            _url(workspace_id, "/documents"),
+            files={"file": (name, b"hello", "text/plain")},
+            data={"folder_id": folder_id},
+            headers=headers,
+        )
+        assert response.status_code == 201, response.text
+        keys.append(build_storage_key(workspace_id, response.json()["id"]))
+    return folder_id, keys
+
+
+async def _force_delete(client, headers, workspace_id, folder_id):
+    return await client.request(
+        "DELETE",
+        _url(workspace_id, f"/folders/{folder_id}?force=true"),
+        json={"confirm_name": "Handbook"},
+        headers=headers,
+    )
+
+
+async def test_folder_delete_queues_one_purge_per_document_and_never_hides_only(
+    client, auth_headers, test_workspace, session_factory, memory_storage, monkeypatch
+):
+    monkeypatch.setattr("app.routers.files.purge_in_background", AsyncMock())
+    folder_id, keys = await _folder_with_documents(
+        client, auth_headers, test_workspace.id, ["a.txt", "b.txt"]
+    )
+    memory_storage.calls.clear()
+
+    response = await _force_delete(client, auth_headers, test_workspace.id, folder_id)
+
+    assert response.status_code == 200, response.text
+    rows = await purge_rows(session_factory)
+    assert sorted((r.storage_key, r.purged_at) for r in rows) == sorted((k, None) for k in keys)
+    assert not [c for c in memory_storage.calls if c[0] == "delete_file"]
+
+
+async def test_folder_delete_purges_all_versions_in_the_background(
+    client, auth_headers, test_workspace, session_factory, memory_storage
+):
+    folder_id, keys = await _folder_with_documents(
+        client, auth_headers, test_workspace.id, ["a.txt"]
+    )
+
+    response = await _force_delete(client, auth_headers, test_workspace.id, folder_id)
+
+    assert response.status_code == 200, response.text
+    assert ("delete_all_versions", keys[0]) in memory_storage.calls
+    assert keys[0] not in memory_storage.objects

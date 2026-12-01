@@ -214,6 +214,7 @@ async def rename_folder(
 async def delete_folder(
     workspace_id: str,
     folder_id: str,
+    background: BackgroundTasks,
     force: bool = False,
     payload: FolderForceDelete | None = None,
     _member: WorkspaceMember = Depends(require_workspace_role("editor")),
@@ -250,17 +251,17 @@ async def delete_folder(
             raise BadRequestException("The folder name does not match")
 
     keys = [row.file_url for row in documents if row.file_url]
+    for key in keys:
+        # Same transaction as the row deletes: the purge is never lost, and the sweeper
+        # retries it until every version is gone.
+        db.add(StoragePurge(storage_key=key))
     for row in documents:
         await db.delete(row)
     await db.delete(folder)
     await db.commit()
 
-    # Rows first, bytes second: a failed byte delete can only orphan an object.
-    for key in keys:
-        try:
-            await get_storage().delete_file(key)
-        except StorageError:
-            logger.exception(f"Orphaned object left behind at {key!r}")
+    if keys:
+        background.add_task(purge_in_background, get_storage())
     logger.info(f"Folder {folder_id} deleted with {len(documents)} file(s)")
     return {"success": True}
 
