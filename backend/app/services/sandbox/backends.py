@@ -152,6 +152,20 @@ def kernel_rejected_flags(log: str) -> bool:
 
 
 @dataclass(frozen=True)
+class ExecOutcome:
+    """The result of one `exec_as` call: the raw exit status and the captured streams.
+
+    Not a `KernelResponse`: an `exec_as` command is not a kernel job, so there is no
+    JSON protocol to decode, only an exit code the host classifies.
+    """
+
+    exit_code: int
+    stdout: bytes
+    stderr: bytes
+    timed_out: bool
+
+
+@dataclass(frozen=True)
 class SandboxConfig:
     """The sandbox's limits, resolved once from `Settings`.
 
