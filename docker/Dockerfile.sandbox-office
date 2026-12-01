@@ -1,0 +1,39 @@
+# The office sandbox image: the base sandbox plus LibreOffice Calc, Writer and Impress.
+# Built once with `bash docker/office/build.sh <n>` (tags mokinjay-sandbox-office:<n>).
+#
+# The package set is pinned by docker/office-packages.lock. The build fails when the
+# simulated or the installed set differs from the lock, or contains Java or UNO
+# packages (docker/office/package_lock.py). A failure is a stop signal for the owner:
+# do not widen the lock to make the build pass.
+FROM python:3.12-slim-trixie
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+COPY docker/sandbox-requirements.txt /tmp/
+RUN pip install --no-cache-dir -r /tmp/sandbox-requirements.txt && rm /tmp/sandbox-requirements.txt
+
+COPY docker/office/package_lock.py docker/office-packages.lock /tmp/
+
+# LibreOffice, the fonts for it (Liberation, Carlito) and DejaVu (the base image's
+# font set, used by reportlab). Checked against the lock before and after installing.
+RUN apt-get update \
+    && PKGS="libreoffice-calc libreoffice-writer libreoffice-impress fonts-liberation fonts-crosextra-carlito fonts-dejavu" \
+    && (apt-get install -s --no-install-recommends $PKGS \
+        | python /tmp/package_lock.py verify-simulation /tmp/office-packages.lock \
+        || { echo "STOP: the package set changed; ask the owner (do not widen docker/office-packages.lock)" >&2; exit 1; }) \
+    && dpkg-query -W -f '${Package}\n' | sort > /tmp/before.txt \
+    && apt-get install -y --no-install-recommends $PKGS \
+    && (dpkg-query -W -f '${Package}\n' \
+        | python /tmp/package_lock.py verify-installed /tmp/office-packages.lock --before /tmp/before.txt \
+        || { echo "STOP: the installed package set differs from the lock; ask the owner" >&2; exit 1; }) \
+    && rm -rf /var/lib/apt/lists/* /tmp/package_lock.py /tmp/office-packages.lock /tmp/before.txt
+
+# The kernel and the file-tool operations are baked in, as in docker/Dockerfile.sandbox.
+COPY backend/app/services/sandbox/kernel.py /app/kernel.py
+COPY backend/app/services/sandbox/fileops /app/fileops
+
+# Mount targets exist before the mounts do. /app/office is the office tmpfs.
+RUN mkdir -p /app/data /app/work /app/output /app/ipc /app/office
+
+ENTRYPOINT []
+CMD ["sleep", "infinity"]

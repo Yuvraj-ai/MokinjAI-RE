@@ -118,3 +118,13 @@ def test_cli_verify_installed_subtracts_the_before_list(monkeypatch, tmp_path):
     argv = ["verify-installed", str(lock), "--before", str(before)]
     assert run_cli(monkeypatch, argv, installed) == 0
     assert run_cli(monkeypatch, argv, installed + "curl\n") == 3
+
+
+def test_committed_lock_is_sorted_unique_and_clean():
+    from pathlib import Path
+
+    path = Path(pl.__file__).resolve().parents[1] / "office-packages.lock"
+    lines = path.read_text().splitlines()
+    assert lines == sorted(set(lines))
+    assert not [n for n in lines if pl.DENY.search(n)]
+    assert pl.check_generation(lines).ok is True
