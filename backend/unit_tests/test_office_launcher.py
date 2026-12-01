@@ -758,3 +758,65 @@ def test_launcher_process_is_not_confined(rig, monkeypatch):
     preexec = rig.spawns[0][1]["preexec_fn"]
     preexec()
     assert called == ["enforce"]
+
+
+# --- Task 13a: strace path-list helper -----------------------------------------
+
+from unit_tests.office_helpers import load_trace_paths
+
+
+def test_parse_trace_keeps_successful_opens_and_execs():
+    trace = load_trace_paths()
+    text = "\n".join(
+        [
+            'openat(AT_FDCWD, "/usr/lib/x.so", O_RDONLY|O_CLOEXEC) = 3',
+            '123 execve("/usr/bin/soffice", ["soffice"], 0x7ffd /* 5 vars */) = 0',
+            '[pid 124] stat("/etc/hosts", {st_mode=S_IFREG|0644, ...}) = 0',
+            'openat(AT_FDCWD, "/nope", O_RDONLY) = -1 ENOENT (No such file or directory)',
+            'execve("/usr/bin/missing", ["x"], 0x7ffd) = -1 ENOENT (No such file or directory)',
+            'openat(AT_FDCWD, "/dev/null", O_WRONLY|O_CLOEXEC) = 4',
+            'openat(AT_FDCWD, "/dev/urandom", O_RDONLY|O_CLOEXEC) = 5',
+            'openat(AT_FDCWD, "relative/file", O_RDONLY) = 6',
+            "+++ exited with 0 +++",
+        ]
+    )
+    result = trace.parse_trace(text)
+    assert "/usr/lib/x.so" in result.opened
+    assert "/etc/hosts" in result.opened
+    assert "/nope" not in result.opened
+    assert "relative/file" not in result.opened
+    assert result.executed == {"/usr/bin/soffice"}
+    assert result.written_devices == {"/dev/null"}
+
+
+def test_parse_trace_ignores_paths_under_the_job_tree():
+    trace = load_trace_paths()
+    text = "\n".join(
+        [
+            'openat(AT_FDCWD, "/app/office/0123456789abcdef/in/a.xlsx", O_RDONLY) = 3',
+            'openat(AT_FDCWD, "/app/office/0123456789abcdef.profile/user/x", O_RDWR) = 4',
+            'openat(AT_FDCWD, "/app/work/f", O_RDONLY) = 5',
+            'openat(AT_FDCWD, "/usr/lib/y.so", O_RDONLY) = 6',
+        ]
+    )
+    assert trace.parse_trace(text).opened == {"/usr/lib/y.so"}
+
+
+def test_reduce_collapses_bulk_trees_and_keeps_etc_files_exact():
+    trace = load_trace_paths()
+    paths = {f"/usr/lib/libreoffice/program/lib{i}.so" for i in range(8)}
+    paths |= {f"/etc/file{i}" for i in range(8)}
+    paths |= {"/usr/lib/one.so", "/usr/share/zoneinfo/UTC"}
+    out = trace.reduce_paths(paths)
+    assert "/usr/lib/libreoffice" in out
+    assert not any(p.startswith("/usr/lib/libreoffice/") for p in out)
+    assert all(f"/etc/file{i}" in out for i in range(8))
+    assert "/etc" not in out
+    assert "/usr/lib/one.so" in out
+    assert "/usr/share/zoneinfo/UTC" in out
+
+
+def test_reduce_output_is_sorted_unique():
+    trace = load_trace_paths()
+    out = trace.reduce_paths({"/etc/b", "/etc/a", "/etc/b", "/usr/lib/z.so"})
+    assert out == sorted(set(out)) == ["/etc/a", "/etc/b", "/usr/lib/z.so"]
