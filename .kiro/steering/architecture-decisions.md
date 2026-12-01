@@ -45,6 +45,7 @@ The full records live in the local-only `docs/reference/decisions.md`. Each deci
 
 - Sandbox interface: `execute_python(code, timeout)` and `execute_tool(name, args)`, returning stdout/stderr/error and generated files. Container sizes scale by largest attached file, with swap pinned to memory and a per-workspace in-flight budget.
 - Persist mode keeps `/app/output` for a run (Document output on) and adds a `fileop` job kind that runs the kernel-side file tools; every persist-mode reply carries `files`, and without it the kernel command and replies are unchanged.
+- Office image (ADR-010 note): Document output agents run on a second image with LibreOffice. The launcher runs as its own uid and confines the LibreOffice child in-process (seccomp deny-list and Landlock), so no custom Docker seccomp profile is needed. The container keeps the base hardening, gets a 128 MB noexec `/app/office` tmpfs and a larger memory estimate. The daemon and Instabox reach it through an office exec route (`exec_as`).
 - The sandbox host moved remote without changing the protocol: the daemon reuses the Docker backend and kernel over the existing socket; the app talks HTTP.
 - Public routes differ by auth: internal `/api` uses session JWTs, `/v1` uses API keys.
 - Rate limiter fails open on Redis outage by design.

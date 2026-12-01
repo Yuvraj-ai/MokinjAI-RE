@@ -27,6 +27,8 @@ Flow: build agent -> expose endpoint -> external app calls it with an API key.
 | Files | Workspace file library (folders + loose files, 95 MiB uploads). Read by sandboxed Python. Library files are permanent. Files attached in a chat and files an agent generates are stored per session and expire after 30 days; a user can delete one earlier or Save it to the library, which copies it and keeps it permanently. |
 | Data sources | External DB connections. Postgres, MySQL and MongoDB are queryable (read-only). ChromaDB is creatable but not queryable. |
 
+Agents with Document output on run on the office image (LibreOffice, no network, no macros) and get three tools: `office_render` (pages of a document, workbook or presentation as images), `office_recalculate` (recalculate every formula in an xlsx or ods and list error cells) and `office_convert` (doc, xls, ppt to docx, xlsx, pptx). Recalculate and convert deliver a new file and name anything the round trip dropped; render works on a copy. Inputs are capped at 20 MiB. Encrypted files, PDFs, images, text files, unreadable archives and unsupported conversions are refused with a sentence before LibreOffice starts.
+
 ## Agents
 
 An agent composes: model (+ params: temperature, max tokens, reasoning, stream, top_p, seed, stop), optional structured output, optional web search (Exa, Tavily, or provider-native), a source prompt (provenance only), tools, skills, connectors, files, data sources, three Files switches (Image upload, Document upload, Document output; all off by default), and subagents (cycles rejected). Composition is validated at run start. Nothing is frozen into a compiled column.

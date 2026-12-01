@@ -40,6 +40,8 @@ backend/
     output_formats (Markdown/OpenUI eligibility, threshold, committed openui_prompt.txt)
     openui_repair (one model call that returns corrected OpenUI statements; attempts, staleness, execution record)
     sandbox/       kernel.py (stdlib-only), protocol, backends (Docker, Subprocess, Instabox), session,
+                   office.py (host side: OfficeRequest, ExecOutcome, outcome classification, exec_as), fileops/office.py (in-box
+                   prepare, finish, cleanup for the office tools), daemon office route,
                    budget (per-workspace memory budget + FIFO wait queue, SlotRequest, SandboxBusy), daemon/
     data_sources/  guard (sqlglot), mongo_guard, postgres, mysql, mongo, ssrf, schema_cache
     storage/       base, filesystem, s3, lifecycle (B2 backstop rules CLI)
@@ -77,7 +79,10 @@ frontend/src/
   hooks/             useBlobUrl (authenticated object URLs, revoked on close, lazy option) and older hooks
   types/
 
-docker/              Dockerfile.backend, Dockerfile.frontend, Dockerfile.sandbox, sandbox-requirements.txt (fully pinned image libraries)
+docker/              Dockerfile.backend, Dockerfile.frontend, Dockerfile.sandbox, sandbox-requirements.txt (fully pinned image libraries),
+                     Dockerfile.sandbox-office (LibreOffice image: Calc, Writer, Impress, fonts-dejavu, reportlab; launcher uid 10001),
+                     office/ (lo_launch.py launcher, package_lock.py, image_tag.py, trace_paths.py, build.sh),
+                     office-packages.lock (exact installed package set)
 scripts/             generate_fernet_key.py, generate_jwt_secret.py
 run_mokinjay.sh      one-command local start (Redis, backend, Celery worker, frontend)
 render.yaml          Render blueprint from the earlier repository's deployment (this repository is not deployed)

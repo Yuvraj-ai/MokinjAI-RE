@@ -48,6 +48,8 @@ cd frontend && npm run openui:prompt   # regenerate backend/app/services/openui_
 ./run_mokinjay.sh
 ```
 
+Office image settings: `SANDBOX_OFFICE_IMAGE` (default `mokinjay-sandbox-office:1`), `SANDBOX_OFFICE_TMPFS_MB` (128), `SANDBOX_OFFICE_CONFINEMENT` (`off`, `enforce` default, `required`; use `required` on the daemon host once the kernel and LSM are confirmed), `SANDBOX_OFFICE_TIMEOUT_SECONDS` (60). Build the image on every sandbox host with `bash docker/office/build.sh 1` (tags `mokinjay-sandbox-office:1` and a `-lo<version>` tag). Docker tests: `cd backend && ./venv/bin/python -m pytest -m docker unit_tests/test_office_image_docker.py unit_tests/test_office_launcher_docker.py unit_tests/test_office_tools_docker.py`.
+
 Generate secrets with `scripts/generate_jwt_secret.py` and `scripts/generate_fernet_key.py`.
 
 ## Configuration
