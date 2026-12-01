@@ -271,3 +271,53 @@ def test_external_link_keeps_its_cached_value(box):
     wb = openpyxl.load_workbook(io.BytesIO(done.read_out("input.xlsx")), data_only=True)
     assert wb.active["A1"].value == 42
     box.cleanup(done.job)
+
+
+# -- Task 12b: recalculation with macros off, hyperlinks surviving --------------- #
+
+from unit_tests.office_helpers import (  # noqa: E402
+    load_launcher,
+    make_odt_with_links,
+    make_xlsx_formulas,
+    make_xlsx_links,
+)
+
+
+def test_recalculate_fills_cached_values_with_macros_off(box):
+    import openpyxl
+
+    rows = {(path, name): value for path, name, _type, value in load_launcher().REGISTRY_ITEMS}
+    scripting = "/org.openoffice.Office.Common/Security/Scripting"
+    assert rows[(scripting, "MacroSecurityLevel")] == "3"  # the highest level
+    assert rows[(scripting, "DisableMacrosExecution")] == "true"
+
+    done = box.job(None, "recalculate", make_xlsx_formulas(), "xlsx", "xlsx")
+    assert done.outcome.exit_code == 0, done.outcome.stderr
+    sheet = openpyxl.load_workbook(io.BytesIO(done.read_out("input.xlsx")), data_only=True)["Data"]
+    assert sheet["E1"].value == 60
+    assert sheet["E2"].value == 20
+    assert sheet["E3"].value == 140
+    assert sheet["E4"].value == "#DIV/0!"
+    box.cleanup(done.job)
+
+
+def test_hyperlinks_survive_the_round_trip(box):
+    import zipfile
+
+    done = box.job(None, "recalculate", make_xlsx_links(), "xlsx", "xlsx")
+    assert done.outcome.exit_code == 0, done.outcome.stderr
+    with zipfile.ZipFile(io.BytesIO(done.read_out("input.xlsx"))) as archive:
+        sheet = archive.read("xl/worksheets/sheet1.xml").decode()
+        rels = archive.read("xl/worksheets/_rels/sheet1.xml.rels").decode()
+    assert "https://example.com/a" in rels
+    assert "Sheet2!A1" in sheet
+    box.cleanup(done.job)
+
+    done = box.job(None, "convert", make_odt_with_links(), "odt", "docx")
+    assert done.outcome.exit_code == 0, done.outcome.stderr
+    with zipfile.ZipFile(io.BytesIO(done.read_out("input.docx"))) as archive:
+        rels = archive.read("word/_rels/document.xml.rels").decode()
+        document = archive.read("word/document.xml").decode()
+    assert "https://example.com/doc" in rels
+    assert "<w:hyperlink" in document and "w:anchor=" in document
+    box.cleanup(done.job)

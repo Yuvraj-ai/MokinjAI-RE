@@ -280,3 +280,70 @@ def make_linked_xlsx(cached: int | float = 42, target: str = "target.ods") -> by
         ).encode(),
     }
     return build_zip(entries)
+
+
+def make_xlsx_formulas() -> bytes:
+    """openpyxl workbook with formulas and no cached values (SUM, XLOOKUP, SUMPRODUCT, 1/0)."""
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Data"
+    for i in range(1, 4):
+        ws.cell(i, 1, i * 10)
+        ws.cell(i, 2, f"k{i}")
+        ws.cell(i, 3, i)
+    ws["E1"] = "=SUM(A1:A3)"
+    ws["E2"] = '=_xlfn.XLOOKUP("k2",B1:B3,A1:A3)'
+    ws["E3"] = "=SUMPRODUCT(A1:A3,C1:C3)"
+    ws["E4"] = "=1/0"
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()
+
+
+def make_xlsx_links() -> bytes:
+    """openpyxl workbook with an internal (#Sheet2!A1) and an external hyperlink."""
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Sheet1"
+    wb.create_sheet("Sheet2")
+    ws["A1"] = "internal"
+    ws["A1"].hyperlink = "#Sheet2!A1"
+    ws["A2"] = "external"
+    ws["A2"].hyperlink = "https://example.com/a"
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()
+
+
+def make_odt_with_links() -> bytes:
+    """An ODF text document with one external link and one link to a bookmark."""
+    mime = "application/vnd.oasis.opendocument.text"
+    manifest = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" '
+        'manifest:version="1.2">'
+        f'<manifest:file-entry manifest:full-path="/" manifest:media-type="{mime}"/>'
+        '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>'
+        "</manifest:manifest>"
+    )
+    content = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+        'xmlns:xlink="http://www.w3.org/1999/xlink" office:version="1.2">'
+        "<office:body><office:text>"
+        '<text:p><text:a xlink:type="simple" xlink:href="https://example.com/doc">external</text:a></text:p>'
+        '<text:p><text:a xlink:type="simple" xlink:href="#target">internal</text:a></text:p>'
+        '<text:p><text:bookmark text:name="target"/>the bookmark</text:p>'
+        "</office:text></office:body></office:document-content>"
+    )
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("mimetype", mime, compress_type=zipfile.ZIP_STORED)
+        archive.writestr("META-INF/manifest.xml", manifest, compress_type=zipfile.ZIP_DEFLATED)
+        archive.writestr("content.xml", content, compress_type=zipfile.ZIP_DEFLATED)
+    return buffer.getvalue()
