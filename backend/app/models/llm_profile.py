@@ -44,6 +44,9 @@ class LlmProfile(Base):
     input_modalities: Mapped[list] = mapped_column(
         JSONB, nullable=False, default=lambda: ["text"], server_default=text("""'["text"]'::jsonb""")
     )
+    # [{"level": "off"|"minimal"|..., "api_value": str | None}] in level order; None means no
+    # reasoning control (see services/reasoning_levels.py).
+    reasoning_levels: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

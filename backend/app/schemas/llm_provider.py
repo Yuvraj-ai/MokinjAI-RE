@@ -8,7 +8,7 @@ from app.services.model_inputs import normalise_input_modalities
 
 ConnectionField = Literal["api_key", "base_url", "connection"]
 SourceName = Literal["openrouter", "google", "anthropic", "openai", "langchain"]
-SourceGroup = Literal["limits", "prices", "inputs"]
+SourceGroup = Literal["limits", "prices", "inputs", "reasoning"]
 
 
 class ModelInput(BaseModel):
@@ -27,6 +27,8 @@ class ModelInput(BaseModel):
     # echoes a response back still validates; the server owns provenance and ignores both.
     input_modalities: list[Literal["text", "image"]] = Field(default_factory=lambda: ["text"])
     inputs_unconfirmed: bool = False
+    # Checked by services.reasoning_levels.normalise_reasoning_levels (400 naming the level).
+    reasoning_levels: list[dict] | None = None
 
     @field_validator("input_modalities")
     @classmethod
@@ -61,6 +63,7 @@ class ProviderModelResponse(BaseModel):
     default_window: bool = False
     input_modalities: list[str] = Field(default_factory=lambda: ["text"])
     inputs_unconfirmed: bool = False
+    reasoning_levels: list[dict] | None = None
 
 
 class ProviderResponse(BaseModel):
