@@ -1,6 +1,6 @@
 import apiClient from './client'
 
-export type LlmProvider = 'openai' | 'anthropic' | 'gemini' | 'custom'
+export type LlmProvider = 'openai' | 'anthropic' | 'gemini' | 'custom' | 'openrouter'
 
 export interface LlmProfile {
   id: string

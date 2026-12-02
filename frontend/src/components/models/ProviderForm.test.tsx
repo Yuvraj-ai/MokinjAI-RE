@@ -369,3 +369,23 @@ describe('ProviderForm', () => {
     expect('models' in api.testProvider.mock.calls[0][2]).toBe(false)
   })
 })
+
+describe('ProviderForm: OpenRouter', () => {
+  it('shows model ID rows and no Base URL, and sends base_url null', async () => {
+    api.testProvider.mockResolvedValue(partial)
+    render(<ProviderForm workspaceId="w" provider={null} onClose={() => {}} onSaved={() => {}} />)
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'openrouter' } })
+    expect(screen.queryByLabelText(/^Base URL/)).toBeNull()
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'OR' } })
+    fireEvent.change(screen.getByLabelText(/^API key/), { target: { value: 'sk-or' } })
+    fireEvent.change(screen.getByLabelText('Model ID'), { target: { value: 'deepseek/deepseek-v4-flash' } })
+    fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Flash' } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Test connection/ }))
+    })
+    const payload = api.testProvider.mock.calls[0][2]
+    expect(payload.provider).toBe('openrouter')
+    expect(payload.base_url).toBeNull()
+    expect(payload.models[0].model_id).toBe('deepseek/deepseek-v4-flash')
+  })
+})

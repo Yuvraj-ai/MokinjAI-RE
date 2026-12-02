@@ -20,6 +20,7 @@ const PROVIDERS: { value: LlmProvider; label: string }[] = [
   { value: 'openai', label: 'OpenAI' },
   { value: 'anthropic', label: 'Anthropic' },
   { value: 'gemini', label: 'Google Gemini' },
+  { value: 'openrouter', label: 'OpenRouter' },
   { value: 'custom', label: 'Custom (OpenAI-compatible)' },
 ]
 
@@ -70,6 +71,9 @@ function draftsFrom(provider: Provider): ModelDraft[] {
   }))
 }
 
+/** Custom and OpenRouter connections list their models by hand (by model ID). */
+const manualRows = (kind: LlmProvider): boolean => kind === 'custom' || kind === 'openrouter'
+
 const optionalInt = (value: string): number | null => (value.trim() ? Number(value) : null)
 const price = (value: string): number => (value.trim() ? Number(value) : 0)
 const unconfirmedNote = (count: number): string => (count ? `, ${count} with inputs not confirmed` : '')
@@ -90,13 +94,14 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved, 
   const [apiKey, setApiKey] = useState('')
   const [baseUrl, setBaseUrl] = useState(provider?.base_url ?? '')
   const [models, setModels] = useState<ModelDraft[]>(() =>
-    provider ? draftsFrom(provider) : provider === null && kind === 'custom' ? [emptyModel()] : []
+    provider ? draftsFrom(provider) : provider === null && manualRows(kind) ? [emptyModel()] : []
   )
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(provider ? [] : models.map((m) => m.key)))
   const [formError, setFormError] = useState<string | null>(null)
   const [rowsDirty, setRowsDirty] = useState(false)
   const [syncing, setSyncing] = useState(false)
-  const hosted = kind !== 'custom'
+  // OpenAI, Anthropic and Gemini fill their model rows from the key; Custom and OpenRouter rows are typed.
+  const hosted = !manualRows(kind)
 
   // Always read the latest form state when a test runs.
   const latest = useRef({ name, kind, apiKey, baseUrl, models, rowsDirty })
@@ -119,10 +124,10 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved, 
         cache_price_per_million: price(m.cache_price_per_million),
         input_modalities: m.input_image ? ['text', 'image'] : ['text'],
         reasoning_levels: m.reasoning_levels ?? null,
-        ...(f.kind === 'custom' ? {} : { sources: m.sources ?? {}, default_window: m.default_window ?? false }),
+        ...(manualRows(f.kind) ? {} : { sources: m.sources ?? {}, default_window: m.default_window ?? false }),
       }))
       // Hosted providers keep their stored models unless the rows were edited.
-      const sendModels = f.kind === 'custom' || f.rowsDirty
+      const sendModels = manualRows(f.kind) || f.rowsDirty
       return testProvider(workspaceId, provider?.id ?? null, {
         name: f.name.trim(),
         provider: f.kind,
@@ -197,7 +202,7 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved, 
     setKind(next)
     if (editing) return
     // A new custom connection starts with one blank row; hosted ones get rows from the key.
-    if (next === 'custom') {
+    if (manualRows(next)) {
       if (models.length === 0) {
         const row = emptyModel()
         setModels([row])
@@ -395,6 +400,12 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved, 
               }}
             />
             <HelperText error>{apiKeyError}</HelperText>
+            {kind === 'openrouter' && !apiKeyError && (
+              <p className="mt-1 text-xs text-ink-muted">
+                Add models by their OpenRouter ID, for example deepseek/deepseek-v4-flash. Limits, prices and inputs
+                are filled from OpenRouter&apos;s model list.
+              </p>
+            )}
             {hosted && !editing && !apiKeyError && (
               <p className="mt-1 text-xs text-ink-muted">
                 Models are added from your key when you test the connection.
@@ -420,7 +431,7 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved, 
           <div>
             <div className="flex items-center justify-between mb-2">
               <h3 className="text-sm font-semibold text-ink">Models</h3>
-              {hosted && editing && (
+              {(hosted || kind === 'openrouter') && editing && (
                 <Button
                   type="button"
                   variant="secondary"

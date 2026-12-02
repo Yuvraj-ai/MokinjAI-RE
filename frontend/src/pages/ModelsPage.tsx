@@ -15,6 +15,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   anthropic: 'Anthropic',
   gemini: 'Google Gemini',
   custom: 'Custom',
+  openrouter: 'OpenRouter',
 }
 
 const MAX_CHIPS = 8
