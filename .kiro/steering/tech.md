@@ -11,7 +11,7 @@ inclusion: always
 | Frontend | React 19, TypeScript, Vite, Zustand, TanStack Query, React Router 7, Tailwind CSS 3, React Flow (`@xyflow/react`, legacy canvas), CodeMirror 6 (tool editor), Axios, react-markdown + remark-gfm + rehype-highlight (replies), OpenUI (`@openuidev/react-lang`, `@openuidev/react-ui`, lazy-loaded), Vitest |
 | Backend | Python 3.12+, FastAPI, SQLAlchemy 2 (async, asyncpg), Pydantic v2, Alembic |
 | Database | PostgreSQL only (JSONB, tz-aware timestamps). SQLite is retired. |
-| LLM layer | LangChain 1.x, LangGraph, `langchain-openai/anthropic/google-genai`, `langchain-deepseek` (Custom connections), `langchain-mcp-adapters`, `langchain-exa`, `langchain-tavily` |
+| LLM layer | LangChain 1.x, LangGraph, `langchain-openai/anthropic/google-genai`, `langchain-deepseek` (Custom connections), `langchain-openrouter` (OpenRouter connections, on the `openrouter` SDK), `langchain-mcp-adapters`, `langchain-exa`, `langchain-tavily` |
 | Data-source guard | `sqlglot` (SELECT-only SQL guard) |
 | Storage | `FilesystemStorage` (default) or `S3Storage` (S3-compatible, e.g. Backblaze B2) |
 | Queue / cache | Celery + Redis. Only the `/v1` rate limiter really needs Redis; the Celery path is effectively dead (nothing sets `async_execution`). |
