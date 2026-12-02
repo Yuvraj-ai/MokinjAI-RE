@@ -419,6 +419,18 @@ export default function ThreadPane({
           // the final step, so the live bubble drops it too.
           pendingContent = ''
           setInflight((current) => (current ? { ...current, content: '' } : current))
+        } else if (event.type === 'attempt_reset') {
+          // The model call failed and is retried; its partial output is not part of the reply.
+          flush()
+          setInflight((current) =>
+            current
+              ? {
+                  ...current,
+                  content: current.content.slice(0, event.contentLength),
+                  reasoning: current.reasoning.slice(0, event.reasoningLength),
+                }
+              : current
+          )
         } else if (event.type === 'reasoning') {
           leaveQueue()
           clearStrip()

@@ -27,6 +27,7 @@ import SearchKeyControl from './SearchKeyControl'
 import AgentFileSwitches from './AgentFileSwitches'
 import { filesPayload } from '../../lib/agentFiles'
 import LlmPicker from './LlmPicker'
+import { ReasoningControls, RetryPolicySelect } from './ReasoningControls'
 import MultiSelect from './MultiSelect'
 import NumberSlider from './NumberSlider'
 import SkillPicker from './SkillPicker'
@@ -93,6 +94,8 @@ function toInput(agent: Agent): AgentInput {
 
 function pruneParams(params: AgentParams, capabilities: AgentCapabilities | null): AgentParams {
   const pruned: AgentParams = { streaming: params.streaming ?? false }
+  // The retry policy is a run setting, kept whatever the model.
+  if (params.retry_policy) pruned.retry_policy = params.retry_policy
   if (!capabilities) return pruned
   if (capabilities.temperature.supported && params.temperature !== undefined) {
     pruned.temperature = params.temperature
@@ -100,7 +103,7 @@ function pruneParams(params: AgentParams, capabilities: AgentCapabilities | null
   if (params.max_tokens !== undefined) {
     pruned.max_tokens = Math.min(capabilities.max_output_tokens, params.max_tokens)
   }
-  if (capabilities.reasoning.supported && params.reasoning) pruned.reasoning = params.reasoning
+  if (capabilities.reasoning.levels.includes(params.reasoning ?? '')) pruned.reasoning = params.reasoning
   if (capabilities.advanced.top_p && params.top_p !== undefined) pruned.top_p = params.top_p
   if (capabilities.advanced.seed && params.seed !== undefined) pruned.seed = params.seed
   if (capabilities.advanced.stop && params.stop?.length) pruned.stop = params.stop
@@ -420,21 +423,11 @@ export default function AgentConfigDialog({
             )}
 
             {capabilities?.reasoning.supported && (
-              <label className="block">
-                <span className={labelClass}>Reasoning effort</span>
-                <select
-                  value={form.params.reasoning ?? ''}
-                  onChange={(event) => setParams({ reasoning: event.target.value || undefined })}
-                  className={selectClass}
-                >
-                  <option value="">Model default</option>
-                  {capabilities.reasoning.levels.map((level) => (
-                    <option key={level} value={level}>
-                      {level}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <ReasoningControls
+                levels={capabilities.reasoning.levels}
+                value={form.params.reasoning}
+                onChange={(reasoning) => setParams({ reasoning })}
+              />
             )}
 
             <label className="flex items-center gap-2 text-sm text-ink">
@@ -446,6 +439,14 @@ export default function AgentConfigDialog({
               />
               Stream tokens
             </label>
+
+            <RetryPolicySelect
+              value={form.params.retry_policy}
+              onChange={(retry_policy) => setParams({ retry_policy })}
+            />
+            {fieldError('params.retry_policy') && (
+              <span className={errorClass}>{fieldError('params.retry_policy')}</span>
+            )}
 
             <div>
               <button

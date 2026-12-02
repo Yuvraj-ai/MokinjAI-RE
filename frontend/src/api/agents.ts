@@ -48,6 +48,8 @@ export interface AgentOption {
   model_id?: string | null
   /** Models only: the provider connection the model belongs to. */
   connection_name?: string | null
+  /** Models only: groups the provider select (two connections may share a name). */
+  connection_id?: string | null
   status?: string | null
   capabilities?: AgentCapabilities | null
   /** Skills only: the picker previews the `@`/`/` closure. */
@@ -82,10 +84,14 @@ export interface ResolvedDependencies {
   tools: ResolvedTool[]
 }
 
+/** Model call retry policy; absent means the platform default (transient errors). */
+export type RetryPolicy = 'default' | 'transient' | 'all'
+
 export interface AgentParams {
   temperature?: number
   max_tokens?: number
   reasoning?: string
+  retry_policy?: RetryPolicy
   streaming?: boolean
   top_p?: number
   seed?: number

@@ -574,3 +574,15 @@ async def test_options_list_carries_input_modalities(
     response = await client.get(f"{url(test_workspace.id)}/options", headers=auth_headers)
     assert response.status_code == 200
     assert response.json()["llm_profiles"][0]["capabilities"]["input_modalities"] == ["text", "image"]
+
+
+@pytest.mark.asyncio
+async def test_options_carry_the_connection_id_of_each_model(
+    client, test_workspace, auth_headers, db_session
+):
+    row = await make_profile(db_session, test_workspace.id, name="Fast")
+
+    response = await client.get(f"{url(test_workspace.id)}/options", headers=auth_headers)
+
+    assert response.status_code == 200
+    assert response.json()["llm_profiles"][0]["connection_id"] == row.provider_connection_id

@@ -78,6 +78,8 @@ export type PlaygroundEvent =
   | { type: 'message'; user_message_id: string; assistant_message_id: string }
   | { type: 'token'; delta: string }
   | { type: 'content_reset' }
+  /** A model attempt failed and is being retried: keep only what came before it. */
+  | { type: 'attempt_reset'; reasoningLength: number; contentLength: number }
   | { type: 'reasoning'; delta: string }
   | { type: 'activity'; payload: ActivityEvent }
   | { type: 'done'; usage: PlaygroundMessage['usage']; cost_usd: number; status: string }
@@ -260,6 +262,12 @@ export async function* streamSessionChat(
         }
       else if (event.event === 'token') yield { type: 'token', delta: String(d.delta ?? '') }
       else if (event.event === 'content_reset') yield { type: 'content_reset' }
+      else if (event.event === 'attempt_reset')
+        yield {
+          type: 'attempt_reset',
+          reasoningLength: Number(d.reasoning_length ?? 0),
+          contentLength: Number(d.content_length ?? 0),
+        }
       else if (event.event === 'reasoning')
         yield { type: 'reasoning', delta: String(d.delta ?? '') }
       else if (event.event === 'activity')

@@ -659,6 +659,7 @@ async def agent_options(
                 model_id=row.model_id,
                 status=row.status,
                 connection_name=row.connection.name,
+                connection_id=row.provider_connection_id,
                 capabilities=_capabilities_response(row),
             )
             for row in profiles

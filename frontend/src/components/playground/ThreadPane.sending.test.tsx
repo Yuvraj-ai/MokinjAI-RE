@@ -273,3 +273,24 @@ describe('ThreadPane: the waiting state', () => {
     expect(screen.queryByText('Thinking…')).toBeNull()
   })
 })
+
+describe('ThreadPane: a retried model attempt', () => {
+  it('attempt_reset drops the failed attempt text and thinking', async () => {
+    script = async function* () {
+      yield { type: 'message', user_message_id: 'u', assistant_message_id: 'a' }
+      yield { type: 'reasoning', delta: 'old' }
+      yield { type: 'reasoning', delta: 'bad' }
+      yield { type: 'token', delta: 'partial' }
+      yield { type: 'attempt_reset', reasoningLength: 3, contentLength: 0 }
+      yield { type: 'token', delta: 'final' }
+      await new Promise(() => {})
+    }
+    const { send } = renderPane()
+    send('Hi')
+    await waitFor(() => expect(screen.getByText('final')).toBeTruthy())
+    expect(screen.queryByText(/partial/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Thinking|Thought/ }))
+    expect(screen.getByText('old')).toBeTruthy()
+    expect(screen.queryByText(/bad/)).toBeNull()
+  })
+})
