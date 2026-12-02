@@ -1,4 +1,5 @@
 import type { ModelDraft, ModelField } from './ModelRow'
+import type { ReasoningLevelRow } from '../../api/llmProviders'
 
 /** A tick or untick of Image input is a user edit: the value is stored, its source and the unconfirmed flag go. */
 export function applyInputsEdit(model: ModelDraft, image: boolean): ModelDraft {
@@ -6,6 +7,17 @@ export function applyInputsEdit(model: ModelDraft, image: boolean): ModelDraft {
   if (model.sources) {
     const sources = { ...model.sources }
     delete sources.inputs
+    next.sources = sources
+  }
+  return next
+}
+
+/** Editing the reasoning levels is a user edit: the value is stored and its source goes. */
+export function applyLevelsEdit(model: ModelDraft, levels: ReasoningLevelRow[]): ModelDraft {
+  const next: ModelDraft = { ...model, reasoning_levels: levels }
+  if (model.sources) {
+    const sources = { ...model.sources }
+    delete sources.reasoning
     next.sources = sources
   }
   return next

@@ -5,9 +5,15 @@ import { HelperText, Input, Label, Select } from '../ui/Field'
 import { cn } from '../../lib/utils'
 import { toast } from '../../lib/toast'
 import { lookupContextWindow, type LlmProvider } from '../../api/llmProfiles'
-import { syncProvider, testProvider, type ModelInput, type Provider } from '../../api/llmProviders'
+import {
+  syncProvider,
+  testProvider,
+  type ModelInput,
+  type Provider,
+  type ReasoningLevelRow,
+} from '../../api/llmProviders'
 import ModelRow, { type ModelDraft, type ModelField } from './ModelRow'
-import { applyFieldEdit, applyInputsEdit } from './applyFieldEdit'
+import { applyFieldEdit, applyInputsEdit, applyLevelsEdit } from './applyFieldEdit'
 import { requestErrorMessage, useProviderTest } from './useProviderTest'
 
 const PROVIDERS: { value: LlmProvider; label: string }[] = [
@@ -38,6 +44,7 @@ function emptyModel(): ModelDraft {
     output_price_per_million: '',
     cache_price_per_million: '',
     input_image: false,
+    reasoning_levels: null,
   }
 }
 
@@ -59,6 +66,7 @@ function draftsFrom(provider: Provider): ModelDraft[] {
     default_window: m.default_window ?? false,
     input_image: (m.input_modalities ?? []).includes('image'),
     inputs_unconfirmed: m.inputs_unconfirmed ?? false,
+    reasoning_levels: m.reasoning_levels ?? null,
   }))
 }
 
@@ -110,6 +118,7 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved, 
         output_price_per_million: price(m.output_price_per_million),
         cache_price_per_million: price(m.cache_price_per_million),
         input_modalities: m.input_image ? ['text', 'image'] : ['text'],
+        reasoning_levels: m.reasoning_levels ?? null,
         ...(f.kind === 'custom' ? {} : { sources: m.sources ?? {}, default_window: m.default_window ?? false }),
       }))
       // Hosted providers keep their stored models unless the rows were edited.
@@ -175,6 +184,12 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved, 
     touch()
     setRowsDirty(true)
     setModels((rows) => rows.map((m) => (m.key === key ? applyInputsEdit(m, image) : m)))
+  }
+
+  function updateLevels(key: string, levels: ReasoningLevelRow[]) {
+    touch()
+    setRowsDirty(true)
+    setModels((rows) => rows.map((m) => (m.key === key ? applyLevelsEdit(m, levels) : m)))
   }
 
   function changeKind(next: LlmProvider) {
@@ -434,6 +449,7 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved, 
                   onToggle={() => toggle(m.key)}
                   onChange={(field, value) => updateModel(m.key, field, value)}
                   onInputsChange={(image) => updateInputs(m.key, image)}
+                  onLevelsChange={(levels) => updateLevels(m.key, levels)}
                   onRemove={() => removeModel(m.key)}
                   onModelIdBlur={() => void fillContextWindow(m)}
                 />

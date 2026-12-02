@@ -3,7 +3,8 @@ import { Input, Label } from '../ui/Field'
 import { Checkbox } from '../ui/Controls'
 import { cn } from '../../lib/utils'
 import type { LlmProvider } from '../../api/llmProfiles'
-import type { ModelSources } from '../../api/llmProviders'
+import type { ModelSources, ReasoningLevelRow } from '../../api/llmProviders'
+import ReasoningLevelsEditor from './ReasoningLevelsEditor'
 import type { RowResult } from './useProviderTest'
 
 /** Form-side model: numbers are kept as strings while editing. */
@@ -28,11 +29,21 @@ export interface ModelDraft {
   input_image: boolean
   /** Hosted rows whose image support no source answered; treated as text only until edited or synced. */
   inputs_unconfirmed?: boolean
+  /** null: never set (hosted rows use provider data); []: turned off. */
+  reasoning_levels?: ReasoningLevelRow[] | null
 }
 
 export type ModelField = Exclude<
   keyof ModelDraft,
-  'key' | 'id' | 'savedStatus' | 'savedError' | 'sources' | 'default_window' | 'input_image' | 'inputs_unconfirmed'
+  | 'key'
+  | 'id'
+  | 'savedStatus'
+  | 'savedError'
+  | 'sources'
+  | 'default_window'
+  | 'input_image'
+  | 'inputs_unconfirmed'
+  | 'reasoning_levels'
 >
 
 
@@ -44,6 +55,7 @@ interface ModelRowProps {
   onToggle: () => void
   onChange: (field: ModelField, value: string) => void
   onInputsChange: (image: boolean) => void
+  onLevelsChange?: (levels: ReasoningLevelRow[]) => void
   onRemove: () => void
   onModelIdBlur?: () => void
   canRemove?: boolean
@@ -68,6 +80,7 @@ export default function ModelRow({
   onToggle,
   onChange,
   onInputsChange,
+  onLevelsChange = () => {},
   onRemove,
   onModelIdBlur,
   canRemove = true,
@@ -182,6 +195,10 @@ export default function ModelRow({
               )}
             </div>
           </fieldset>
+          <div>
+            <ReasoningLevelsEditor levels={model.reasoning_levels ?? null} onChange={onLevelsChange} />
+            {model.sources?.reasoning && <p className={`mt-1 ${SOURCE_LINE}`}>source: {model.sources.reasoning}</p>}
+          </div>
           <div className="grid grid-cols-2 gap-3">
             {field('compaction_at_tokens', 'Compaction threshold', '80% of window')}
           </div>

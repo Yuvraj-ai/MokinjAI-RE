@@ -8,6 +8,15 @@ export interface ModelSources {
   limits?: SourceName
   prices?: SourceName
   inputs?: SourceName
+  reasoning?: SourceName
+}
+
+/** Mirrors backend services/reasoning_levels.LEVELS, in order. */
+export type ReasoningLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+/** One allowed level and the API value sent for it; off may send nothing (null). */
+export interface ReasoningLevelRow {
+  level: ReasoningLevel
+  api_value: string | null
 }
 
 export type InputModality = 'text' | 'image'
@@ -31,6 +40,8 @@ export interface ProviderModel {
   input_modalities: InputModality[]
   /** Hosted rows whose image support no source answered; treated as text only. */
   inputs_unconfirmed: boolean
+  /** null: never set (hosted rows use provider data); []: turned off. */
+  reasoning_levels: ReasoningLevelRow[] | null
 }
 
 export interface Provider {
@@ -60,6 +71,7 @@ export interface ModelInput {
   sources?: ModelSources
   default_window?: boolean
   input_modalities?: InputModality[]
+  reasoning_levels?: ReasoningLevelRow[] | null
 }
 
 export interface ProviderTestInput {

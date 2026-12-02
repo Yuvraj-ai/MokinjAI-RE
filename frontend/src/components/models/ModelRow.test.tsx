@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import ModelRow, { type ModelDraft } from './ModelRow'
 import type { LlmProvider } from '../../api/llmProfiles'
-import { applyFieldEdit, applyInputsEdit } from './applyFieldEdit'
+import { applyFieldEdit, applyInputsEdit, applyLevelsEdit } from './applyFieldEdit'
 
 vi.hoisted(() => {
   window.matchMedia ??= ((query: string) =>
@@ -242,5 +242,15 @@ describe('ModelRow', () => {
     expect(edited.sources).toEqual({ limits: 'openai' })
     expect(edited.inputs_unconfirmed).toBe(false)
     expect(applyFieldEdit(start, 'context_window', '5').sources).toEqual({ inputs: 'openrouter' })
+  })
+})
+
+describe('applyLevelsEdit', () => {
+  it('stores the levels and drops the reasoning source', () => {
+    const next = applyLevelsEdit({ ...draft, sources: { reasoning: 'langchain', prices: 'openrouter' } }, [
+      { level: 'high', api_value: 'high' },
+    ])
+    expect(next.reasoning_levels).toEqual([{ level: 'high', api_value: 'high' }])
+    expect(next.sources).toEqual({ prices: 'openrouter' })
   })
 })
