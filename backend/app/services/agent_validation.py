@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from app.services.agent_capabilities import Capabilities, supported_parameters
+from app.services.agent_resilience import RETRY_POLICIES
 
 MAX_STOP_SEQUENCES = 4
 MAX_STOP_LENGTH = 200
@@ -38,7 +39,8 @@ def normalise_params(raw: dict[str, Any] | None, capabilities: Capabilities) -> 
     if not isinstance(raw, dict):
         raise AgentValidationError([FieldError("params", "must be an object")])
 
-    allowed = set(supported_parameters(capabilities))
+    # retry_policy is a run setting, not a model parameter: every model accepts it.
+    allowed = set(supported_parameters(capabilities)) | {"retry_policy"}
     errors: list[FieldError] = []
     result: dict[str, Any] = {}
 
@@ -81,6 +83,12 @@ def normalise_params(raw: dict[str, Any] | None, capabilities: Capabilities) -> 
                     FieldError(field, "must be one of " + ", ".join(capabilities.reasoning.levels))
                 )
             else:
+                result[key] = value
+
+        elif key == "retry_policy":
+            if value not in RETRY_POLICIES:
+                errors.append(FieldError(field, "must be one of " + ", ".join(RETRY_POLICIES)))
+            elif value != "default":
                 result[key] = value
 
         elif key == "streaming":

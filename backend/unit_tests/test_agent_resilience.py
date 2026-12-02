@@ -1,5 +1,6 @@
 import logging
 
+import httpx
 import pytest
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, ToolMessage
@@ -207,3 +208,76 @@ async def test_a_run_allows_150_tool_rounds():
 async def test_the_151st_tool_round_stops_the_run():
     with pytest.raises(GraphRecursionError):
         await _stream_rounds(151)
+
+
+class _Flaky(ScriptedChatModel):
+    """Raises the exceptions in its script, answers the messages."""
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        item = self.script[0]
+        if isinstance(item, BaseException):
+            self.script.pop(0)
+            raise item
+        return super()._generate(messages, stop, run_manager, **kwargs)
+
+
+async def _run_model(script, policy):
+    model = _Flaky(script=list(script))
+    agent = create_agent(model, [], middleware=ar.model_middleware(policy) + ar.tool_middleware())
+    out = await agent.ainvoke({"messages": [("user", "go")]})
+    return out["messages"][-1].content, model
+
+
+async def test_transient_model_error_is_retried_twice():
+    script = [httpx.ConnectError("down"), httpx.ConnectError("down"), AIMessage(content="ok")]
+    text, model = await _run_model(script, None)
+    assert text == "ok"
+    assert model.script == []
+
+
+async def test_non_transient_model_error_is_not_retried_by_default():
+    with pytest.raises(ValueError):
+        await _run_model([ValueError("bad request"), AIMessage(content="ok")], "default")
+
+
+async def test_transient_policy_retries_only_transient_errors():
+    with pytest.raises(ValueError):
+        await _run_model([ValueError("bad"), AIMessage(content="ok")], "transient")
+    text, _ = await _run_model([httpx.ReadTimeout("slow"), AIMessage(content="ok")], "transient")
+    assert text == "ok"
+
+
+async def test_all_errors_policy_retries_up_to_five():
+    text, _ = await _run_model([ValueError("x")] * 5 + [AIMessage(content="ok")], "all")
+    assert text == "ok"
+    with pytest.raises(ValueError):
+        await _run_model([ValueError("x")] * 6 + [AIMessage(content="ok")], "all")
+
+
+def test_stream_chunk_timeout_is_transient():
+    from langchain_openai.chat_models._client_utils import StreamChunkTimeoutError
+
+    assert ar.is_transient(StreamChunkTimeoutError(120.0, model_name="m", chunks_received=7))
+
+
+def test_retry_policies_and_cap():
+    assert ar.RETRY_POLICIES == ("default", "transient", "all")
+    assert ar.MODEL_MAX_RETRIES_ALL == 5
+
+
+async def test_failed_model_attempt_logs_one_warning(caplog):
+    caplog.set_level(logging.WARNING, logger=app_logger.name)
+    await _run_model([httpx.ConnectError("down"), AIMessage(content="ok")], None)
+    lines = [r.getMessage() for r in caplog.records if "Model call failed" in r.getMessage()]
+    assert lines == ["Model call failed (attempt 1): ConnectError"]
+
+
+def test_retry_after_is_read_from_the_response_header():
+    class _Resp:
+        headers = {"retry-after": "1.5"}
+
+    class _Err(Exception):
+        response = _Resp()
+
+    assert ar.retry_after_seconds(_Err()) == 1.5
+    assert ar.retry_after_seconds(ValueError("x")) is None

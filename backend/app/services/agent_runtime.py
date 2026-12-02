@@ -31,7 +31,13 @@ from langchain_core.tools import BaseTool, StructuredTool
 from sqlalchemy import select
 
 from app.crypto import decrypt_api_key
-from app.services.agent_resilience import run_config, short_message, tool_middleware
+from app.services.agent_resilience import (
+    MODEL_ATTEMPT_FAILED_EVENT,
+    model_middleware,
+    run_config,
+    short_message,
+    tool_middleware,
+)
 from app.database import async_session
 from app.config import get_settings
 from app.logging import logger
@@ -546,7 +552,7 @@ def build_graph(
             else None
         ),
         name=_graph_name(agent),
-        middleware=tool_middleware(),
+        middleware=model_middleware(validated.params.get("retry_policy")) + tool_middleware(),
     )
 
 
@@ -1470,6 +1476,7 @@ async def stream_turn(
         last_flush = 0.0
 
         model_started = time.monotonic()
+        attempt_marks = (0, 0)
         async for event in graph.astream_events(
             {"messages": history}, version="v2", config=run_config()
         ):
@@ -1493,7 +1500,25 @@ async def stream_turn(
                     await _flush_activity(assistant_message_id, activity)
                     yield {"event": "activity", "data": released}
 
-            if kind == "on_chat_model_stream" and not nested:
+            if kind == "on_chat_model_start" and not nested:
+                # Where this model attempt's output starts, so a failed attempt can be
+                # dropped before its retry streams.
+                attempt_marks = (len(content_parts), len(reasoning_parts))
+
+            elif kind == "on_custom_event" and event.get("name") == MODEL_ATTEMPT_FAILED_EVENT:
+                content_mark, reasoning_mark = attempt_marks
+                del content_parts[content_mark:]
+                del reasoning_parts[reasoning_mark:]
+                if emit_content_reset:
+                    yield {
+                        "event": "attempt_reset",
+                        "data": {
+                            "reasoning_length": len("".join(reasoning_parts)),
+                            "content_length": len("".join(content_parts)),
+                        },
+                    }
+
+            elif kind == "on_chat_model_stream" and not nested:
                 chunk = event["data"].get("chunk")
                 reasoning = _reasoning_delta(chunk)
                 if ttft_ms is None and (reasoning or _message_text(chunk)):

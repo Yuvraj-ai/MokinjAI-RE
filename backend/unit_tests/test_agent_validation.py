@@ -171,3 +171,16 @@ def test_level_not_allowed_by_model_names_allowed_levels():
 
 def test_off_is_a_valid_level_when_the_model_allows_it():
     assert normalise_params({"reasoning": "off"}, CUSTOM_LEVELS)["reasoning"] == "off"
+
+
+def test_retry_policy_must_be_known():
+    with pytest.raises(AgentValidationError) as exc:
+        normalise_params({"retry_policy": "sometimes"}, OPENAI)
+    [error] = exc.value.errors
+    assert error.field == "params.retry_policy"
+    assert error.message == "must be one of default, transient, all"
+
+
+def test_retry_policy_is_kept_and_default_is_dropped():
+    assert normalise_params({"retry_policy": "all"}, OPENAI)["retry_policy"] == "all"
+    assert "retry_policy" not in normalise_params({"retry_policy": "default"}, OPENAI)

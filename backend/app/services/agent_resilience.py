@@ -13,8 +13,13 @@ import re
 from typing import Any
 
 import httpx
-from langchain.agents.middleware import ToolErrorMiddleware, ToolRetryMiddleware
+from langchain.agents.middleware import (
+    ModelRetryMiddleware,
+    ToolErrorMiddleware,
+    ToolRetryMiddleware,
+)
 from langchain.agents.middleware.types import AgentMiddleware, ToolCallRequest
+from langchain_core.callbacks.manager import adispatch_custom_event
 from langchain_core.messages import ToolMessage
 
 from app.logging import logger
@@ -42,6 +47,14 @@ def run_config() -> dict[str, Any]:
     `create_agent` binds to the graph with LangChain's default of 25 steps.
     """
     return {"recursion_limit": 2 * MAX_TOOL_ROUNDS + 2}
+
+
+# Model call retry policy, per agent (`agents.params.retry_policy`). "default" follows
+# the platform default, which is transient errors only.
+RETRY_POLICIES = ("default", "transient", "all")
+MODEL_MAX_RETRIES_TRANSIENT = 2
+MODEL_MAX_RETRIES_ALL = 5
+MODEL_ATTEMPT_FAILED_EVENT = "model_attempt_failed"
 
 
 # Sandbox queue limits (used by the sandbox session, per workspace).
@@ -160,4 +173,64 @@ def tool_middleware() -> list[AgentMiddleware]:
             max_delay=TOOL_RETRY_MAX_DELAY_S,
             jitter=True,
         ),
+    ]
+
+
+def retry_after_seconds(exc: BaseException) -> float | None:
+    """A provider's `Retry-After` header in seconds, when the error carries a response."""
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None)
+    if not headers:
+        return None
+    raw = headers.get("retry-after") if hasattr(headers, "get") else None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value >= 0 else None
+
+
+class ModelAttemptNotifier(AgentMiddleware):
+    """Innermost model middleware: report each failed attempt, then re-raise.
+
+    Logs one WARNING line and dispatches `model_attempt_failed`, so the stream can drop
+    the attempt's partial output before the retry runs. A valid `Retry-After` within
+    the largest configured delay is waited out here, before the retry's own backoff.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tools = []
+        self._attempts = 0
+
+    async def awrap_model_call(self, request, handler):
+        try:
+            return await handler(request)
+        except Exception as exc:
+            self._attempts += 1
+            logger.warning("Model call failed (attempt %d): %s", self._attempts, type(exc).__name__)
+            try:
+                await adispatch_custom_event(MODEL_ATTEMPT_FAILED_EVENT, {})
+            except RuntimeError:
+                pass  # no run context (direct invoke in tests)
+            delay = retry_after_seconds(exc)
+            if delay is not None and delay <= TOOL_RETRY_MAX_DELAY_S:
+                await asyncio.sleep(delay)
+            raise
+
+
+def model_middleware(policy: str | None) -> list[AgentMiddleware]:
+    """A fresh model stack, outermost first: retry per policy, then the notifier."""
+    retry_all = policy == "all"
+    return [
+        ModelRetryMiddleware(
+            max_retries=MODEL_MAX_RETRIES_ALL if retry_all else MODEL_MAX_RETRIES_TRANSIENT,
+            retry_on=(lambda exc: isinstance(exc, Exception)) if retry_all else is_transient,
+            on_failure="error",
+            backoff_factor=TOOL_RETRY_BACKOFF,
+            initial_delay=TOOL_RETRY_INITIAL_DELAY_S,
+            max_delay=TOOL_RETRY_MAX_DELAY_S,
+            jitter=True,
+        ),
+        ModelAttemptNotifier(),
     ]

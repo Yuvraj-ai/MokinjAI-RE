@@ -1301,3 +1301,65 @@ class TestToolRetryActivity:
         assert row.status == "failed"
         ends = [a for a in row.activity if a["type"] == "tool_end"]
         assert len(ends) == 1 and ends[0]["error"] == "boom"
+
+
+class _RetriedAttemptGraph:
+    """First model attempt streams then fails; the retry answers."""
+
+    async def astream_events(self, payload, version, config=None):
+        ns = {"langgraph_checkpoint_ns": "model:1"}
+        yield {"event": "on_chat_model_start", "metadata": ns, "data": {}}
+        yield {
+            "event": "on_chat_model_stream",
+            "metadata": ns,
+            "data": {"chunk": AIMessageChunk(content="", additional_kwargs={"reasoning_content": "r1"})},
+        }
+        yield {"event": "on_chat_model_stream", "metadata": ns, "data": {"chunk": AIMessageChunk(content="partial")}}
+        yield {"event": "on_custom_event", "name": "model_attempt_failed", "metadata": ns, "data": {}}
+        yield {"event": "on_chat_model_start", "metadata": ns, "data": {}}
+        yield {
+            "event": "on_chat_model_stream",
+            "metadata": ns,
+            "data": {"chunk": AIMessageChunk(content="", additional_kwargs={"reasoning_content": "r2"})},
+        }
+        yield {"event": "on_chat_model_stream", "metadata": ns, "data": {"chunk": AIMessageChunk(content="final")}}
+        yield {
+            "event": "on_chain_end",
+            "name": "LangGraph",
+            "parent_ids": [],
+            "metadata": {},
+            "data": {"output": {"messages": [AIMessage(content="final")]}},
+        }
+
+
+class TestFailedModelAttempt:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("playground", [True, False])
+    async def test_failed_attempt_output_is_dropped_from_saved_reply(
+        self, db_session, session_factory, test_workspace, monkeypatch, encryption_key, playground
+    ):
+        agent, chat_session, execution = await _setup(db_session, test_workspace)
+        _install(monkeypatch, session_factory, _RetriedAttemptGraph())
+
+        events = [
+            event
+            async for event in stream_turn(
+                test_workspace.id, chat_session.id, "hi", execution.id,
+                emit_content_reset=playground,
+            )
+        ]
+
+        resets = [e["data"] for e in events if e["event"] == "attempt_reset"]
+        if playground:
+            assert resets == [{"reasoning_length": 0, "content_length": 0}]
+        else:
+            assert resets == []
+        async with session_factory() as check:
+            reply = (
+                await check.execute(
+                    select(ChatMessage)
+                    .where(ChatMessage.session_id == chat_session.id, ChatMessage.role == "assistant")
+                )
+            ).scalar_one()
+        assert reply.content == "final"
+        assert reply.reasoning == "r2"
