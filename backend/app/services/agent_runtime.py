@@ -217,7 +217,7 @@ _PROVIDER_TARGET = {
     "openai": "openai",
     "anthropic": "anthropic",
     "gemini": "google_genai",
-    "custom": "openai",
+    "custom": "deepseek",
 }
 _MAX_TOKENS_KEY = {
     "openai": "max_tokens",

@@ -114,8 +114,26 @@ class TestModelBuilding:
 
         build_chat_model(profile, {})
 
-        assert captured["target"].startswith("openai:")
+        assert captured["target"].startswith("deepseek:")
         assert captured["kwargs"]["base_url"] == "http://localhost:11434/v1"
+
+    def test_custom_provider_builds_chat_deepseek_with_base_url(self, encryption_key):
+        profile = make_profile("w")
+        profile.provider = "custom"
+        profile.connection.base_url = "https://gw.example/v1"
+
+        model = build_chat_model(profile, {})
+
+        assert type(model).__name__ == "ChatDeepSeek"
+        assert model.api_base == "https://gw.example/v1"
+
+    def test_custom_stream_reads_reasoning_field(self):
+        from langchain_deepseek import ChatDeepSeek
+
+        model = ChatDeepSeek(model="m", api_key="k", api_base="https://gw.example/v1")
+        chunk = {"choices": [{"delta": {"reasoning": "think"}, "index": 0}]}
+        out = model._convert_chunk_to_generation_chunk(chunk, AIMessageChunk, {})
+        assert out.message.additional_kwargs["reasoning_content"] == "think"
 
 
 class TestConnectionCredentials:
