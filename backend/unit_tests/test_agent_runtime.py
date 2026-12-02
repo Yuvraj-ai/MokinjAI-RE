@@ -333,3 +333,19 @@ class TestReasoningValues:
         assert reasoning_kwargs("openrouter", "high") == {"reasoning": {"effort": "high"}}
         assert reasoning_kwargs("custom", "high") == {"reasoning_effort": "high"}
         assert reasoning_kwargs("custom", None) == {}
+
+
+class TestOpenRouterModel:
+    def test_openrouter_builds_chat_openrouter_with_mokinjay_title(self, encryption_key):
+        profile = make_profile("w")
+        profile.provider = "openrouter"
+        profile.model_id = "deepseek/deepseek-v4-flash"
+        profile.connection.base_url = None
+        profile.reasoning_levels = [{"level": "high", "api_value": "high"}]
+        model = build_chat_model(profile, {"reasoning": "high", "stop": ["END"], "max_tokens": 100})
+        assert type(model).__name__ == "ChatOpenRouter"
+        assert model.app_title == "Mokinjay"
+        assert model.model_name == "deepseek/deepseek-v4-flash"
+        assert model.reasoning == {"effort": "high"}
+        assert model.stop == ["END"]
+        assert model.max_tokens == 100

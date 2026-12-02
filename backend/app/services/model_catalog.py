@@ -36,6 +36,8 @@ class CatalogEntry:
     cache_read_price: float | None
     text_output: bool | None
     image_input: bool | None = None
+    # Whether OpenRouter lists `reasoning` among the model's supported parameters.
+    reasoning: bool = False
 
 
 _cache: dict[str, CatalogEntry] | None = None
@@ -97,6 +99,7 @@ def _parse(payload: Any) -> dict[str, CatalogEntry]:
             cache_read_price=_price(pricing, "input_cache_read"),
             text_output=("text" in modalities) if isinstance(modalities, list) else None,
             image_input=("image" in inputs) if isinstance(inputs, list) else None,
+            reasoning="reasoning" in (item.get("supported_parameters") or []),
         )
     return out
 

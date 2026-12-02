@@ -18,6 +18,18 @@ LEVELS: tuple[str, ...] = ("off", "minimal", "low", "medium", "high", "xhigh", "
 LANGCHAIN_LEVELS: tuple[str, ...] = ("low", "medium", "high")
 
 
+# OpenRouter's reasoning effort values (sent as reasoning={"effort": value}); "none" turns
+# reasoning off. Filled for catalogue models whose supported_parameters include reasoning.
+OPENROUTER_LEVELS: list[dict[str, str | None]] = [
+    {"level": "off", "api_value": "none"},
+    {"level": "minimal", "api_value": "minimal"},
+    {"level": "low", "api_value": "low"},
+    {"level": "medium", "api_value": "medium"},
+    {"level": "high", "api_value": "high"},
+    {"level": "xhigh", "api_value": "xhigh"},
+]
+
+
 class ReasoningLevelsError(ValueError):
     """A reasoning level list that cannot be stored; the message names the problem."""
 

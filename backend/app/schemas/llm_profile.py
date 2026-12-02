@@ -4,7 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
-ProviderName = Literal["openai", "anthropic", "gemini", "custom"]
+ProviderName = Literal["openai", "anthropic", "gemini", "custom", "openrouter"]
 
 
 class LlmProfileTestRequest(BaseModel):

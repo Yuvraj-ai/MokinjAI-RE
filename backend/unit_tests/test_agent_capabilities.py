@@ -249,3 +249,12 @@ class TestInputModalities:
     def test_as_dict_carries_input_modalities(self):
         caps = capabilities_for("openai", "m", profile={}, input_modalities=["text", "image"])
         assert caps.as_dict()["input_modalities"] == ["text", "image"]
+
+
+def test_openrouter_capabilities():
+    from app.services.agent_capabilities import capabilities_for
+
+    caps = capabilities_for("openrouter", "deepseek/deepseek-v4-flash", profile={})
+    assert caps.native_web_search is False
+    assert caps.advanced.seed is True
+    assert caps.temperature.maximum == 2.0

@@ -129,6 +129,9 @@ def _list_url(provider: str, base_url: str | None) -> str | None:
         return "https://api.anthropic.com/v1/models"
     if provider == "gemini":
         return "https://generativelanguage.googleapis.com/v1beta/models"
+    if provider == "openrouter":
+        # Answers 401 without a valid key; the model list itself is public.
+        return "https://openrouter.ai/api/v1/key"
     if provider == "openai" and not base_url:
         return "https://api.openai.com/v1/models"
     if not base_url:

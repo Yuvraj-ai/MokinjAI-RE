@@ -26,13 +26,17 @@ from app.schemas.llm_provider import (
     ProviderTestRequest,
     ProviderTestResponse,
 )
-from app.services.model_catalog import load_openrouter
+from app.services.model_catalog import CatalogEntry, load_openrouter
 from app.services.model_inputs import normalise_input_modalities
 from app.services.model_discovery import DEFAULT_CONTEXT_WINDOW, DiscoveredModel, discover
 from app.services.provider_models import ListResult, list_provider_models
 from app.services.llm_probe import ConnectionCheck, ModelProbe, check_connection, probe_models
 from app.services.model_profiles import default_compaction_tokens, lookup_max_input_tokens
-from app.services.reasoning_levels import ReasoningLevelsError, normalise_reasoning_levels
+from app.services.reasoning_levels import (
+    OPENROUTER_LEVELS,
+    ReasoningLevelsError,
+    normalise_reasoning_levels,
+)
 from app.utils.errors import BadRequestException, ConflictException, NotFoundException
 
 router = APIRouter()
@@ -179,6 +183,12 @@ async def _run_test(
         except ReasoningLevelsError as exc:
             raise BadRequestException(f"{m.model_id}: {exc}") from None
 
+    openrouter_filled: list[dict[str, str]] = []
+    if request.provider == "openrouter":
+        if base_url:
+            raise BadRequestException("OpenRouter connections have no base URL")
+        openrouter_filled = await _fill_from_openrouter(request.models)
+
     resolved: list[tuple[int, int]] = []
     seen: set[str] = set()
     for m in request.models:
@@ -249,12 +259,16 @@ async def _run_test(
             request,
         )
 
-    probes: list[ModelProbe] = await probe_models(
-        provider=request.provider,
-        api_key=api_key,
-        base_url=base_url,
-        model_ids=[m.model_id for m in request.models],
-    )
+    if request.provider == "openrouter":
+        # Every ID was found in OpenRouter's catalogue above; no completion is sent.
+        probes: list[ModelProbe] = [ModelProbe(m.model_id, True, None, False) for m in request.models]
+    else:
+        probes = await probe_models(
+            provider=request.provider,
+            api_key=api_key,
+            base_url=base_url,
+            model_ids=[m.model_id for m in request.models],
+        )
     any_ok = any(p.ok for p in probes)
 
     if check.outcome == "inconclusive" and not any_ok:
@@ -299,8 +313,12 @@ async def _run_test(
     if existing_models:
         await db.flush()
 
-    for m, (window, compaction), probe in zip(request.models, resolved, probes):
+    for index, (m, (window, compaction), probe) in enumerate(zip(request.models, resolved, probes)):
         row = existing_models.get(m.id) if m.id else None
+        if request.provider == "openrouter":
+            kept = _unchanged_sources(row, m, window) if row is not None else {}
+            kept.update(openrouter_filled[index])
+            pending_sources = kept or None
         if row is None:
             row = LlmProfile(workspace_id=workspace_id)
             row.connection = conn
@@ -319,6 +337,8 @@ async def _run_test(
             row.input_modalities = normalise_input_modalities(m.input_modalities)
         if "reasoning_levels" in m.model_fields_set or row.id is None:
             row.reasoning_levels = m.reasoning_levels
+        if request.provider == "openrouter":
+            row.metadata_sources = pending_sources
         row.status = "verified" if probe.ok else "failed"
         row.last_error = None if probe.ok else probe.error
         db.add(row)
@@ -367,6 +387,66 @@ def _resolve_inputs(m: ModelInput, row: LlmProfile | None) -> tuple[list[str], s
         # A new row or a changed value is a user edit: user-owned, no source, not flagged.
         return modalities, None, False
     return modalities, stored.get("inputs"), bool(stored.get("inputs_unconfirmed"))
+
+
+async def _openrouter_catalog() -> dict[str, CatalogEntry]:
+    try:
+        catalog = await load_openrouter()
+    except Exception:  # noqa: BLE001 - reported below as unavailable
+        catalog = {}
+    if not catalog:
+        raise BadRequestException("OpenRouter's model list is unavailable right now; try again shortly")
+    return catalog
+
+
+async def _fill_from_openrouter(models: list[ModelInput]) -> list[dict[str, str]]:
+    """Refuse IDs OpenRouter does not list; fill empty values from its catalogue.
+
+    Returns, per row, the value groups that were filled (source `openrouter`). A value the
+    user supplied stands and carries no source.
+    """
+    catalog = await _openrouter_catalog()
+    filled: list[dict[str, str]] = []
+    for m in models:
+        entry = catalog.get(m.model_id)
+        if entry is None:
+            raise BadRequestException(f"OpenRouter does not list the model {m.model_id}")
+        groups: dict[str, str] = {}
+        if m.context_window is None and m.max_output_tokens is None:
+            m.context_window = entry.context_window or DEFAULT_CONTEXT_WINDOW
+            m.default_window = entry.context_window is None
+            output = entry.max_output_tokens
+            m.max_output_tokens = output if output and output <= m.context_window else None
+            groups["limits"] = "openrouter"
+        if not (m.input_price_per_million or m.output_price_per_million or m.cache_price_per_million):
+            m.input_price_per_million = entry.input_price or 0.0
+            m.output_price_per_million = entry.output_price or 0.0
+            m.cache_price_per_million = entry.cache_read_price or 0.0
+            if any(v is not None for v in (entry.input_price, entry.output_price, entry.cache_read_price)):
+                groups["prices"] = "openrouter"
+        if m.id is None and entry.image_input is not None and m.input_modalities == ["text"]:
+            m.input_modalities = normalise_input_modalities(["image"] if entry.image_input else [])
+            groups["inputs"] = "openrouter"
+        if m.id is None and m.reasoning_levels is None and entry.reasoning:
+            m.reasoning_levels = [dict(row) for row in OPENROUTER_LEVELS]
+            groups["reasoning"] = "openrouter"
+        filled.append(groups)
+    return filled
+
+
+def _unchanged_sources(row: LlmProfile, m: ModelInput, window: int) -> dict[str, str]:
+    """Stored sources whose values the submission left as they were."""
+    stored = dict(row.metadata_sources or {})
+    same = {
+        "limits": window == row.context_window and m.max_output_tokens == row.max_output_tokens,
+        "prices": (m.input_price_per_million, m.output_price_per_million, m.cache_price_per_million)
+        == (row.input_price_per_million, row.output_price_per_million, row.cache_price_per_million),
+        "inputs": normalise_input_modalities(m.input_modalities)
+        == normalise_input_modalities(row.input_modalities),
+        "reasoning": "reasoning_levels" not in m.model_fields_set
+        or m.reasoning_levels == row.reasoning_levels,
+    }
+    return {g: v for g, v in stored.items() if g in same and same[g]}
 
 
 def _resolve_levels(m: ModelInput, row: LlmProfile | None) -> tuple[list | None, str | None]:
@@ -634,6 +714,44 @@ def _refresh_row(row: LlmProfile, d: DiscoveredModel) -> None:
         row.metadata_sources = stored or None
 
 
+async def _sync_openrouter(db, workspace_id: str, conn: LlmProviderConnection, current_user) -> ProviderSyncResponse:
+    """Refresh catalogue-sourced values; retire IDs OpenRouter no longer lists. Never adds or deletes."""
+    catalog = await _openrouter_catalog()
+    retired = 0
+    for row in conn.models:
+        entry = catalog.get(row.model_id)
+        if entry is None:
+            if row.status != "retired":
+                retired += 1
+            row.status, row.last_error = "retired", "OpenRouter no longer lists this model"
+            continue
+        row.status, row.last_error = "verified", None
+        stored = dict(row.metadata_sources or {})
+        if stored.get("limits") == "openrouter" and entry.context_window:
+            old_default = default_compaction_tokens(row.context_window)
+            row.context_window = entry.context_window
+            row.compaction_at_tokens = (
+                default_compaction_tokens(entry.context_window)
+                if row.compaction_at_tokens == old_default
+                else min(row.compaction_at_tokens, entry.context_window)
+            )
+            output = entry.max_output_tokens
+            row.max_output_tokens = output if output and output <= entry.context_window else None
+        if stored.get("prices") == "openrouter":
+            row.input_price_per_million = entry.input_price or 0.0
+            row.output_price_per_million = entry.output_price or 0.0
+            row.cache_price_per_million = entry.cache_read_price or 0.0
+        if stored.get("inputs") == "openrouter" and entry.image_input is not None:
+            row.input_modalities = normalise_input_modalities(["image"] if entry.image_input else [])
+        if stored.get("reasoning") == "openrouter":
+            row.reasoning_levels = [dict(r) for r in OPENROUTER_LEVELS] if entry.reasoning else None
+    conn.status, conn.last_error = "verified", None
+    await db.commit()
+    saved = await _load_connection(db, workspace_id, conn.id)
+    logger.info(f"OpenRouter connection {conn.id} synced by {current_user.id}: {retired} retired")
+    return ProviderSyncResponse(**_to_response(saved).model_dump(), added=0, retired=retired)
+
+
 @router.post("/{provider_id}/sync", response_model=ProviderSyncResponse)
 async def sync_provider(
     workspace_id: str,
@@ -643,6 +761,8 @@ async def sync_provider(
     db: AsyncSession = Depends(get_db),
 ):
     conn = await _load_connection(db, workspace_id, provider_id)
+    if conn.provider == "openrouter":
+        return await _sync_openrouter(db, workspace_id, conn, current_user)
     if conn.provider not in HOSTED:
         raise BadRequestException("Only OpenAI, Anthropic and Gemini connections can be synced")
     try:

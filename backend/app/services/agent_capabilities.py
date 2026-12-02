@@ -19,11 +19,11 @@ from app.services.reasoning_levels import levels_from_langchain
 DEFAULT_MAX_OUTPUT_TOKENS = 4096
 """Universal completion ceiling when neither the app nor LangChain knows better."""
 
-PROVIDERS = ("openai", "anthropic", "gemini", "custom")
+PROVIDERS = ("openai", "anthropic", "gemini", "custom", "openrouter")
 
-_TEMPERATURE_MAX = {"openai": 2.0, "custom": 2.0, "anthropic": 1.0, "gemini": 2.0}
-_NATIVE_WEB_SEARCH = {"openai": True, "anthropic": True, "gemini": True, "custom": False}
-_SEED_SUPPORTED = {"openai": True, "custom": True, "anthropic": False, "gemini": True}
+_TEMPERATURE_MAX = {"openai": 2.0, "custom": 2.0, "anthropic": 1.0, "gemini": 2.0, "openrouter": 2.0}
+_NATIVE_WEB_SEARCH = {"openai": True, "anthropic": True, "gemini": True, "custom": False, "openrouter": False}
+_SEED_SUPPORTED = {"openai": True, "custom": True, "anthropic": False, "gemini": True, "openrouter": True}
 
 
 @dataclass(frozen=True)

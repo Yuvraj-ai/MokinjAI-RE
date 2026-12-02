@@ -224,18 +224,21 @@ _PROVIDER_TARGET = {
     "anthropic": "anthropic",
     "gemini": "google_genai",
     "custom": "deepseek",
+    "openrouter": "openrouter",
 }
 _MAX_TOKENS_KEY = {
     "openai": "max_tokens",
     "custom": "max_tokens",
     "anthropic": "max_tokens",
     "gemini": "max_output_tokens",
+    "openrouter": "max_tokens",
 }
 _STOP_KEY = {
     "openai": "stop",
     "custom": "stop",
     "anthropic": "stop_sequences",
     "gemini": "stop",
+    "openrouter": "stop_sequences",
 }
 
 
@@ -254,6 +257,9 @@ def build_chat_model(profile: LlmProfile, params: dict[str, Any], *, streaming: 
         if not base_url:
             raise AgentRuntimeError("the custom connection has no base URL")
         kwargs["base_url"] = base_url
+    if provider == "openrouter":
+        # Requests are attributed to Mokinjay on OpenRouter, not to LangChain's default.
+        kwargs["app_title"] = "Mokinjay"
 
     if "temperature" in params:
         kwargs["temperature"] = params["temperature"]
