@@ -216,3 +216,34 @@ async def test_openrouter_sync_with_an_empty_catalogue_changes_nothing(
     state["catalog"] = {}
     response = await client.post(_url(test_workspace, f"/{provider['id']}/sync"), headers=auth_headers)
     assert response.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_editing_a_connection_with_a_retired_model_keeps_it_retired(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    state = _patch(monkeypatch)
+    provider = await _save(
+        client, auth_headers, test_workspace,
+        [_model("deepseek/deepseek-v4-flash"), _model("acme/plain")],
+    )
+    state["catalog"] = {"deepseek/deepseek-v4-flash": _entry()}
+    synced = (await client.post(_url(test_workspace, f"/{provider['id']}/sync"), headers=auth_headers)).json()
+    rows = [
+        _model(m["model_id"], id=m["id"], name=m["name"], context_window=m["context_window"],
+               max_output_tokens=m["max_output_tokens"],
+               input_price_per_million=m["input_price_per_million"],
+               output_price_per_million=m["output_price_per_million"],
+               cache_price_per_million=m["cache_price_per_million"])
+        for m in synced["models"]
+    ]
+    response = await client.post(
+        _url(test_workspace, f"/{provider['id']}/test"),
+        json=_body(rows, name="Renamed", api_key=""),
+        headers=auth_headers,
+    )
+    assert response.status_code == 200, response.text
+    models = {m["model_id"]: m for m in response.json()["provider"]["models"]}
+    assert response.json()["provider"]["name"] == "Renamed"
+    assert models["acme/plain"]["status"] == "retired"
+    assert models["deepseek/deepseek-v4-flash"]["status"] == "verified"

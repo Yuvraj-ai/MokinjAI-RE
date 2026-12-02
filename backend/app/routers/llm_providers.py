@@ -187,7 +187,8 @@ async def _run_test(
     if request.provider == "openrouter":
         if base_url:
             raise BadRequestException("OpenRouter connections have no base URL")
-        openrouter_filled = await _fill_from_openrouter(request.models)
+        stored_ids = {m.id: m.model_id for m in existing.models} if existing is not None else {}
+        openrouter_filled = await _fill_from_openrouter(request.models, stored_ids)
 
     resolved: list[tuple[int, int]] = []
     seen: set[str] = set()
@@ -319,6 +320,12 @@ async def _run_test(
             kept = _unchanged_sources(row, m, window) if row is not None else {}
             kept.update(openrouter_filled[index])
             pending_sources = kept or None
+            # A saved row with its ID unchanged keeps its status; only Sync retires or revives it.
+            kept_status = (
+                (row.status, row.last_error)
+                if row is not None and row.model_id == m.model_id
+                else None
+            )
         if row is None:
             row = LlmProfile(workspace_id=workspace_id)
             row.connection = conn
@@ -341,6 +348,8 @@ async def _run_test(
             row.metadata_sources = pending_sources
         row.status = "verified" if probe.ok else "failed"
         row.last_error = None if probe.ok else probe.error
+        if request.provider == "openrouter" and kept_status is not None:
+            row.status, row.last_error = kept_status
         db.add(row)
 
     try:
@@ -399,8 +408,16 @@ async def _openrouter_catalog() -> dict[str, CatalogEntry]:
     return catalog
 
 
-async def _fill_from_openrouter(models: list[ModelInput]) -> list[dict[str, str]]:
-    """Refuse IDs OpenRouter does not list; fill empty values from its catalogue.
+def _openrouter_checked(m: ModelInput, stored_ids: dict[str, str]) -> bool:
+    """New rows and rows whose model ID changed are checked against the catalogue. A saved
+    row with its ID unchanged keeps its stored status (Sync is what retires or revives it)."""
+    return m.id is None or stored_ids.get(m.id) != m.model_id
+
+
+async def _fill_from_openrouter(
+    models: list[ModelInput], stored_ids: dict[str, str]
+) -> list[dict[str, str]]:
+    """Refuse new IDs OpenRouter does not list; fill empty values from its catalogue.
 
     Returns, per row, the value groups that were filled (source `openrouter`). A value the
     user supplied stands and carries no source.
@@ -410,6 +427,9 @@ async def _fill_from_openrouter(models: list[ModelInput]) -> list[dict[str, str]
     for m in models:
         entry = catalog.get(m.model_id)
         if entry is None:
+            if not _openrouter_checked(m, stored_ids):
+                filled.append({})
+                continue
             raise BadRequestException(f"OpenRouter does not list the model {m.model_id}")
         groups: dict[str, str] = {}
         if m.context_window is None and m.max_output_tokens is None:
