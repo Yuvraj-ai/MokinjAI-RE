@@ -145,6 +145,36 @@ class TestReasoning:
         )
         assert caps.reasoning.supported is False
 
+    def test_capabilities_use_stored_levels_for_custom(self):
+        caps = capabilities_for(
+            "custom",
+            "mine",
+            profile={},
+            reasoning_levels=[
+                {"level": "off", "api_value": None},
+                {"level": "high", "api_value": "HIGH-X"},
+            ],
+        )
+        assert caps.reasoning.supported is True
+        assert caps.reasoning.levels == ("off", "high")
+        assert caps.reasoning.api_values == {"off": None, "high": "HIGH-X"}
+
+    def test_stored_empty_list_means_no_control_even_for_hosted(self):
+        caps = capabilities_for(
+            "openai", "gpt-5", profile={"reasoning_effort_levels": ["low"]}, reasoning_levels=[]
+        )
+        assert caps.reasoning.supported is False
+
+    def test_hosted_row_without_stored_levels_keeps_langchain_levels(self):
+        caps = capabilities_for(
+            "openai",
+            "gpt-5",
+            profile={"reasoning_effort_levels": ["low", "high"]},
+            reasoning_levels=None,
+        )
+        assert caps.reasoning.levels == ("low", "high")
+        assert caps.reasoning.api_values == {"low": "low", "high": "high"}
+
 
 class TestProviderCapabilities:
     @pytest.mark.parametrize(

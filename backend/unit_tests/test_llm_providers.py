@@ -580,3 +580,56 @@ def test_response_for_a_legacy_row_is_plain():
     corrupt = build_model("w", provider="custom", input_modalities="junk")
     corrupt.id = "id-2"
     assert _model_response(corrupt).input_modalities == ["text"]
+
+
+LEVELS = [{"level": "off", "api_value": ""}, {"level": "high", "api_value": "high"}]
+
+
+@pytest.mark.asyncio
+async def test_custom_model_saves_reasoning_levels(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    _patch(monkeypatch, OK)
+    provider = await _save(
+        client, auth_headers, test_workspace, models=[_model("m-one", reasoning_levels=LEVELS)]
+    )
+    expected = [{"level": "off", "api_value": None}, {"level": "high", "api_value": "high"}]
+    assert provider["models"][0]["reasoning_levels"] == expected
+    assert "reasoning" not in provider["models"][0]["sources"]
+    db_session.expire_all()
+    row = (await db_session.execute(select(LlmProfile))).scalar_one()
+    assert row.reasoning_levels == expected
+
+
+@pytest.mark.asyncio
+async def test_invalid_reasoning_levels_answer_400_naming_level(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    _patch(monkeypatch, OK)
+    response = await client.post(
+        _url(test_workspace, "/test"),
+        json=_body(models=[_model("m-one", reasoning_levels=[{"level": "ultra", "api_value": "u"}])]),
+        headers=auth_headers,
+    )
+    assert response.status_code == 400
+    assert "ultra" in response.text
+
+
+@pytest.mark.asyncio
+async def test_custom_update_without_levels_keeps_the_stored_value(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    _patch(monkeypatch, OK)
+    provider = await _save(
+        client, auth_headers, test_workspace, models=[_model("m-one", reasoning_levels=LEVELS)]
+    )
+    resend = _model("m-one", id=provider["models"][0]["id"])
+    response = await client.post(
+        _url(test_workspace, f"/{provider['id']}/test"),
+        json=_body(models=[resend], api_key=""),
+        headers=auth_headers,
+    )
+    assert response.status_code == 200, response.text
+    db_session.expire_all()
+    row = (await db_session.execute(select(LlmProfile))).scalar_one()
+    assert [r["level"] for r in row.reasoning_levels] == ["off", "high"]

@@ -32,12 +32,13 @@ from app.services.model_discovery import DEFAULT_CONTEXT_WINDOW, DiscoveredModel
 from app.services.provider_models import ListResult, list_provider_models
 from app.services.llm_probe import ConnectionCheck, ModelProbe, check_connection, probe_models
 from app.services.model_profiles import default_compaction_tokens, lookup_max_input_tokens
+from app.services.reasoning_levels import ReasoningLevelsError, normalise_reasoning_levels
 from app.utils.errors import BadRequestException, ConflictException, NotFoundException
 
 router = APIRouter()
 
 HOSTED = ("openai", "anthropic", "gemini")
-_GROUPS = ("limits", "prices", "inputs")
+_GROUPS = ("limits", "prices", "inputs", "reasoning")
 
 
 def _model_response(model: LlmProfile) -> ProviderModelResponse:
@@ -60,6 +61,7 @@ def _model_response(model: LlmProfile) -> ProviderModelResponse:
         input_modalities=normalise_input_modalities(model.input_modalities),
         inputs_unconfirmed=model.provider in HOSTED
         and bool((model.metadata_sources or {}).get("inputs_unconfirmed")),
+        reasoning_levels=model.reasoning_levels,
     )
 
 
@@ -168,6 +170,14 @@ async def _run_test(
     submitted_row_ids = [m.id for m in request.models if m.id]
     if len(submitted_row_ids) != len(set(submitted_row_ids)):
         raise BadRequestException("Each model can appear only once")
+
+    for m in request.models:
+        if "reasoning_levels" not in m.model_fields_set:
+            continue
+        try:
+            m.reasoning_levels = normalise_reasoning_levels(m.reasoning_levels)
+        except ReasoningLevelsError as exc:
+            raise BadRequestException(f"{m.model_id}: {exc}") from None
 
     resolved: list[tuple[int, int]] = []
     seen: set[str] = set()
@@ -307,6 +317,8 @@ async def _run_test(
         row.cache_price_per_million = m.cache_price_per_million
         if "input_modalities" in m.model_fields_set:
             row.input_modalities = normalise_input_modalities(m.input_modalities)
+        if "reasoning_levels" in m.model_fields_set or row.id is None:
+            row.reasoning_levels = m.reasoning_levels
         row.status = "verified" if probe.ok else "failed"
         row.last_error = None if probe.ok else probe.error
         db.add(row)
@@ -357,6 +369,16 @@ def _resolve_inputs(m: ModelInput, row: LlmProfile | None) -> tuple[list[str], s
     return modalities, stored.get("inputs"), bool(stored.get("inputs_unconfirmed"))
 
 
+def _resolve_levels(m: ModelInput, row: LlmProfile | None) -> tuple[list | None, str | None]:
+    """(levels, reasoning source) for a submitted hosted row; same user-edit rule as inputs."""
+    stored = (row.metadata_sources or {}) if row is not None else {}
+    if row is not None and "reasoning_levels" not in m.model_fields_set:
+        return row.reasoning_levels, stored.get("reasoning")
+    if row is None or m.reasoning_levels != row.reasoning_levels:
+        return m.reasoning_levels, None
+    return row.reasoning_levels, stored.get("reasoning")
+
+
 async def _discover_models(provider: str, api_key: str) -> tuple[ListResult, list[DiscoveredModel]]:
     listed = await list_provider_models(provider=provider, api_key=api_key)
     if not listed.ok:
@@ -378,6 +400,7 @@ def _apply_discovered(row: LlmProfile, found: DiscoveredModel) -> None:
     row.cache_price_per_million = found.cache_read_price or 0.0
     row.metadata_sources = _sources_blob(found.sources, found.default_window, found.inputs_unconfirmed)
     row.input_modalities = found.input_modalities
+    row.reasoning_levels = found.reasoning_levels
 
 
 async def _run_hosted(
@@ -464,10 +487,14 @@ async def _run_hosted(
             row.output_price_per_million = m.output_price_per_million
             row.cache_price_per_million = m.cache_price_per_million
             modalities, inputs_source, unconfirmed = _resolve_inputs(m, stored_row)
-            row_sources = {k: v for k, v in m.sources.items() if k != "inputs"}
+            levels, levels_source = _resolve_levels(m, stored_row)
+            row_sources = {k: v for k, v in m.sources.items() if k not in ("inputs", "reasoning")}
             if inputs_source:
                 row_sources["inputs"] = inputs_source
+            if levels_source:
+                row_sources["reasoning"] = levels_source
             row.input_modalities = modalities
+            row.reasoning_levels = levels
             row.metadata_sources = _sources_blob(row_sources, window_defaulted, unconfirmed)
             if m.model_id in listed_ids:
                 row.status, row.last_error = "verified", None
@@ -597,6 +624,11 @@ def _refresh_row(row: LlmProfile, d: DiscoveredModel) -> None:
         row.input_modalities = d.input_modalities
         stored["inputs"] = d.sources["inputs"]
         stored.pop("inputs_unconfirmed", None)
+        changed = True
+    # Reasoning levels: rows still holding the source, or never set (NULL) ones.
+    if ("reasoning" in stored or row.reasoning_levels is None) and d.reasoning_levels:
+        row.reasoning_levels = d.reasoning_levels
+        stored["reasoning"] = "langchain"
         changed = True
     if changed:
         row.metadata_sources = stored or None

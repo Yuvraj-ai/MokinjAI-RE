@@ -836,3 +836,83 @@ async def test_sync_after_the_migration_data_step_fills_flagged_rows(
     assert after["input_modalities"] == ["text", "image"]
     assert after["sources"]["inputs"] == "anthropic"
     assert after["inputs_unconfirmed"] is False
+
+
+def _lc_levels(monkeypatch, levels=("low", "high")):
+    monkeypatch.setattr(
+        "app.services.model_discovery.lookup_profile",
+        lambda provider, model_id: {"reasoning_effort_levels": list(levels)},
+    )
+
+
+@pytest.mark.asyncio
+async def test_hosted_save_fills_levels_from_langchain_with_source(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    _patch(monkeypatch)
+    _lc_levels(monkeypatch)
+    models = (await _create(client, auth_headers, test_workspace))["provider"]["models"]
+    a = next(m for m in models if m["model_id"] == "claude-a")
+    assert a["reasoning_levels"] == [
+        {"level": "low", "api_value": "low"},
+        {"level": "high", "api_value": "high"},
+    ]
+    assert a["sources"]["reasoning"] == "langchain"
+
+
+@pytest.mark.asyncio
+async def test_editing_levels_drops_reasoning_source(
+    client, auth_headers, test_workspace, encryption_key, monkeypatch
+):
+    _patch(monkeypatch)
+    _lc_levels(monkeypatch)
+    provider = (await _create(client, auth_headers, test_workspace))["provider"]
+    a, nolimit = sorted(provider["models"], key=lambda m: m["model_id"])
+    edited = _as_input(a, reasoning_levels=[{"level": "high", "api_value": "max-ish"}])
+    response = await client.post(
+        _url(test_workspace, f"/{provider['id']}/test"),
+        json=_body(api_key="", models=[edited, _as_input(nolimit)]),
+        headers=auth_headers,
+    )
+    assert response.status_code == 200, response.text
+    saved = {m["model_id"]: m for m in response.json()["provider"]["models"]}
+    assert saved["claude-a"]["reasoning_levels"] == [{"level": "high", "api_value": "max-ish"}]
+    assert "reasoning" not in saved["claude-a"]["sources"]
+    assert saved["claude-nolimit"]["sources"].get("reasoning") == "langchain"
+
+
+@pytest.mark.asyncio
+async def test_sync_refreshes_only_rows_with_reasoning_source(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    _patch(monkeypatch)
+    _lc_levels(monkeypatch)
+    provider = (await _create(client, auth_headers, test_workspace))["provider"]
+    a, _nolimit = sorted(provider["models"], key=lambda m: m["model_id"])
+    row = (
+        await db_session.execute(select(LlmProfile).where(LlmProfile.id == a["id"]))
+    ).scalar_one()
+    row.reasoning_levels = [{"level": "high", "api_value": "mine"}]
+    row.metadata_sources = {k: v for k, v in row.metadata_sources.items() if k != "reasoning"}
+    await db_session.commit()
+
+    _lc_levels(monkeypatch, levels=("low", "medium", "high"))
+    body = (await client.post(_url(test_workspace, f"/{provider['id']}/sync"), headers=auth_headers)).json()
+    models = {m["model_id"]: m for m in body["models"]}
+    assert models["claude-a"]["reasoning_levels"] == [{"level": "high", "api_value": "mine"}]
+    assert [r["level"] for r in models["claude-nolimit"]["reasoning_levels"]] == ["low", "medium", "high"]
+
+
+@pytest.mark.asyncio
+async def test_sync_fills_a_hosted_row_whose_levels_were_never_set(
+    client, auth_headers, test_workspace, db_session, encryption_key, monkeypatch
+):
+    _patch(monkeypatch)
+    _lc_levels(monkeypatch, levels=())
+    provider = (await _create(client, auth_headers, test_workspace))["provider"]
+    rows = (await db_session.execute(select(LlmProfile))).scalars().all()
+    assert all(r.reasoning_levels is None for r in rows)
+
+    _lc_levels(monkeypatch, levels=("high",))
+    body = (await client.post(_url(test_workspace, f"/{provider['id']}/sync"), headers=auth_headers)).json()
+    assert all(m["reasoning_levels"] == [{"level": "high", "api_value": "high"}] for m in body["models"])

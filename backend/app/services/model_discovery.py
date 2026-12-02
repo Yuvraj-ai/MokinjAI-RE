@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 
 from app.services.model_catalog import CatalogEntry, langchain_card, match_openrouter
 from app.services.model_inputs import normalise_input_modalities
+from app.services.model_profiles import lookup_profile
+from app.services.reasoning_levels import levels_from_langchain
 from app.services.provider_models import ListedModel
 
 DEFAULT_CONTEXT_WINDOW = 120_000
@@ -32,6 +34,7 @@ class DiscoveredModel:
     default_window: bool = False
     input_modalities: list[str] = field(default_factory=lambda: ["text"])
     inputs_unconfirmed: bool = False
+    reasoning_levels: list[dict] | None = None
 
 
 def _is_chat(provider: str, listed: ListedModel, router: CatalogEntry | None, card: CatalogEntry | None) -> bool:
@@ -112,6 +115,10 @@ def discover(
                 image = answer
                 sources["inputs"] = source
                 break
+        # Reasoning levels: LangChain profile data only (no provider list carries them).
+        levels = levels_from_langchain(lookup_profile(provider, item.model_id))
+        if levels:
+            sources["reasoning"] = "langchain"
         out.append(
             DiscoveredModel(
                 model_id=item.model_id,
@@ -125,6 +132,7 @@ def discover(
                 default_window=default_window,
                 input_modalities=normalise_input_modalities(["image"] if image else []),
                 inputs_unconfirmed=image is None,
+                reasoning_levels=levels,
             )
         )
     return out

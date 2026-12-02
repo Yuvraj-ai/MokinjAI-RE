@@ -172,6 +172,7 @@ async def validate_agent(
         capabilities = capabilities_for(
             profile.provider, profile.model_id, max_output_tokens_override=profile.max_output_tokens,
             input_modalities=profile.input_modalities,
+            reasoning_levels=profile.reasoning_levels,
         )
 
     params: dict[str, Any] = {}

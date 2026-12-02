@@ -3,6 +3,7 @@ import pytest
 from app.services.reasoning_levels import (
     LEVELS,
     ReasoningLevelsError,
+    levels_from_langchain,
     normalise_reasoning_levels,
 )
 
@@ -23,9 +24,17 @@ def test_off_keeps_a_given_value():
     ]
 
 
-def test_empty_means_no_control():
-    assert normalise_reasoning_levels([]) is None
+def test_empty_list_means_explicitly_no_levels_and_none_means_not_set():
+    assert normalise_reasoning_levels([]) == []
     assert normalise_reasoning_levels(None) is None
+
+
+def test_levels_from_langchain_keep_the_offered_ui_levels():
+    assert levels_from_langchain({"reasoning_effort_levels": ["minimal", "low", "high"]}) == [
+        {"level": "low", "api_value": "low"},
+        {"level": "high", "api_value": "high"},
+    ]
+    assert levels_from_langchain({}) is None
 
 
 @pytest.mark.parametrize(

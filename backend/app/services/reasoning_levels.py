@@ -1,8 +1,9 @@
 """Reasoning levels a model accepts and the API value sent for each.
 
 Stored per model in `llm_profiles.reasoning_levels` as an ordered list of
-`{"level": <name>, "api_value": <string or None>}`. None (or an empty list) means the
-model has no reasoning control. `off` may have no API value: it then sends nothing
+`{"level": <name>, "api_value": <string or None>}`. None means the
+model has no reasoning levels stored (hosted rows then fall back to LangChain data); an
+empty list means the user turned levels off. `off` may have no API value: it then sends nothing
 that turns reasoning on.
 """
 
@@ -12,16 +13,33 @@ from typing import Any
 
 LEVELS: tuple[str, ...] = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
 
+# Levels taken from LangChain profile data. Kept to the three the UI offered before
+# stored levels existed, so hosted rows behave as they did (a user may add others).
+LANGCHAIN_LEVELS: tuple[str, ...] = ("low", "medium", "high")
+
 
 class ReasoningLevelsError(ValueError):
     """A reasoning level list that cannot be stored; the message names the problem."""
 
 
+def levels_from_langchain(profile: dict[str, Any]) -> list[dict[str, str | None]] | None:
+    """A LangChain profile's effort levels as stored rows (API value = level name)."""
+    raw = profile.get("reasoning_effort_levels")
+    if not isinstance(raw, (list, tuple)):
+        return None
+    offered = {str(level).lower() for level in raw}
+    rows = [{"level": level, "api_value": level} for level in LANGCHAIN_LEVELS if level in offered]
+    return rows or None
+
+
 def normalise_reasoning_levels(
     raw: list[dict[str, Any]] | None,
 ) -> list[dict[str, str | None]] | None:
-    if not raw:
+    """None stays None (not set). [] stays [] (the user turned levels off)."""
+    if raw is None:
         return None
+    if not raw:
+        return []
     rows: dict[str, str | None] = {}
     for item in raw:
         if not isinstance(item, dict):

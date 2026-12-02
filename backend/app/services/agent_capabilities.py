@@ -14,6 +14,7 @@ from typing import Any
 from app.services.model_inputs import normalise_input_modalities
 from app.services.model_profiles import lookup_profile
 from app.services.output_formats import MARKDOWN, get_supported_output_formats
+from app.services.reasoning_levels import levels_from_langchain
 
 DEFAULT_MAX_OUTPUT_TOKENS = 4096
 """Universal completion ceiling when neither the app nor LangChain knows better."""
@@ -23,7 +24,6 @@ PROVIDERS = ("openai", "anthropic", "gemini", "custom")
 _TEMPERATURE_MAX = {"openai": 2.0, "custom": 2.0, "anthropic": 1.0, "gemini": 2.0}
 _NATIVE_WEB_SEARCH = {"openai": True, "anthropic": True, "gemini": True, "custom": False}
 _SEED_SUPPORTED = {"openai": True, "custom": True, "anthropic": False, "gemini": True}
-_UI_REASONING_LEVELS = ("low", "medium", "high")
 
 
 @dataclass(frozen=True)
@@ -38,6 +38,8 @@ class ReasoningCapability:
     supported: bool
     levels: tuple[str, ...]
     default: str | None
+    # level -> API value sent for it (None: send nothing). Not part of the API response.
+    api_values: dict[str, str | None] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -101,6 +103,7 @@ def capabilities_for(
     max_output_tokens_override: int | None = None,
     context_window: int | None = None,
     input_modalities: list[str] | None = None,
+    reasoning_levels: list[dict[str, Any]] | None = None,
 ) -> Capabilities:
     """Resolve the controls the UI may show for one model.
 
@@ -115,7 +118,8 @@ def capabilities_for(
     data = lookup_profile(provider, model_id) if profile is None else profile
 
     ceiling, source = _resolve_output_ceiling(data, max_output_tokens_override)
-    levels = _reasoning_levels(provider, data)
+    rows = _reasoning_rows(provider, data, reasoning_levels)
+    levels = tuple(row["level"] for row in rows)
     default = data.get("reasoning_effort_default")
     if default not in levels:
         default = None
@@ -134,6 +138,7 @@ def capabilities_for(
             supported=bool(levels),
             levels=levels,
             default=default,
+            api_values={row["level"]: row["api_value"] for row in rows},
         ),
         advanced=AdvancedCapability(
             top_p=True,
@@ -178,13 +183,13 @@ def _resolve_output_ceiling(
     return DEFAULT_MAX_OUTPUT_TOKENS, "fallback"
 
 
-def _reasoning_levels(provider: str, profile: dict[str, Any]) -> tuple[str, ...]:
+def _reasoning_rows(
+    provider: str, profile: dict[str, Any], stored: list[dict[str, Any]] | None
+) -> list[dict[str, Any]]:
+    """Stored levels win. With none stored, hosted rows fall back to LangChain data;
+    an OpenAI-compatible Custom endpoint gives no evidence, so it has no control."""
+    if stored is not None:
+        return list(stored)
     if provider == "custom":
-        # An OpenAI-compatible endpoint gives no evidence that it understands
-        # provider-specific reasoning kwargs; showing the control would lie.
-        return ()
-    raw = profile.get("reasoning_effort_levels")
-    if not isinstance(raw, (list, tuple)):
-        return ()
-    offered = {str(level).lower() for level in raw}
-    return tuple(level for level in _UI_REASONING_LEVELS if level in offered)
+        return []
+    return levels_from_langchain(profile) or []
