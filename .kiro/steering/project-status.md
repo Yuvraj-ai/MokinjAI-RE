@@ -66,6 +66,10 @@ Chat uploads and the generated-file store (server side): `chat_files` and `stora
 
 Office image (file handling area d): shipped. LibreOffice image with a pinned package lock, confined launcher, `office_render`, `office_recalculate` and `office_convert`, `exec_as` on Docker, subprocess, Instabox and the daemon, image selection and memory sizing for Document output agents. Owner actions: build the image on each sandbox host (`bash docker/office/build.sh 1`) and update the daemon before enabling Document output; confirm the production kernel (6.12 or newer for Landlock ABI 6) and LSM, then set `SANDBOX_OFFICE_CONFINEMENT=required` on the daemon host; decide the LibreOffice rebuild cadence; set `kernel.io_uring_disabled=2` only after checking other users of it.
 
+## Next piece (agreed, not started)
+
+- **Playground timeline.** Replace the single thinking card above the reply with one ordered timeline: short status lines from the model between steps, each tool call as a labelled step, thinking in place as a collapsed headline, a clean final answer, and a summary header that folds the process ("Created 2 files and 33 more steps"). It starts with its own design discussion. Already decided: headlines come from prompting the agent for a one-line status before each step, raw thinking collapsed beneath, fallback "Thinking" plus the first sentence of the reasoning; build only from the existing Playground UI (ActivityCard, ThinkingCard, TextShimmer, current tokens and sizes). Today a message stores one `reasoning` string and the Playground discards text written before a tool call (`emit_content_reset=True`). Research and open questions are in the local decision log `docs/superpowers/specs/*agent-timeline-decisions.md`.
+
 ## Known gaps (open)
 
 - A tool card that failed on every attempt reads "Called X after N attempts"; only its red icon marks the failure.
@@ -81,6 +85,7 @@ Office image (file handling area d): shipped. LibreOffice image with a pinned pa
 - Execution WebSocket manager has no publishers; `useWebSocket` is defined but never mounted. Runs are synchronous; the Celery path is unused.
 - `frontend/src/types/nodes.ts` is dead code (marked, not deleted).
 - Agent duplication does not copy data-source attachments.
+- OpenRouter: `ReasoningDetailsRepair` works around a langchain-core streaming merge that concatenates repeated `reasoning_details` fields (for example `format`); remove it once LangChain fixes the merge.
 - ChromaDB connections are creatable but not queryable.
 - Vector retrieval for files is undesigned and deferred.
 - Office image: no Basic engine or macros by design; headless LibreOffice does not refresh external links; recalculate and convert rewrite the file through LibreOffice and can drop shapes or slicers (named in the result); the 20 MiB input cap leaves the 128 MB `/app/office` tmpfs tight for the largest workbooks; the pinned LibreOffice had open CVEs in the Debian tracker at build time; the image is about 1.25 GB.

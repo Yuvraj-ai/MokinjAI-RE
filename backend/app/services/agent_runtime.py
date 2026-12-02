@@ -33,6 +33,7 @@ from sqlalchemy import select
 from app.crypto import decrypt_api_key
 from app.services.agent_resilience import (
     MODEL_ATTEMPT_FAILED_EVENT,
+    ReasoningDetailsRepair,
     model_middleware,
     run_config,
     short_message,
@@ -535,6 +536,14 @@ def file_prompt_block(switches: FileSwitches, *, write: bool, office: bool = Fal
     return text
 
 
+def _model_stack(validated: ValidatedAgent) -> list:
+    stack = model_middleware(validated.params.get("retry_policy"))
+    if validated.profile.provider == "openrouter":
+        # Innermost: the model receives reasoning_details as OpenRouter sent them.
+        stack.append(ReasoningDetailsRepair())
+    return stack
+
+
 def build_graph(
     validated: ValidatedAgent,
     agent: Agent,
@@ -558,7 +567,7 @@ def build_graph(
             else None
         ),
         name=_graph_name(agent),
-        middleware=model_middleware(validated.params.get("retry_policy")) + tool_middleware(),
+        middleware=_model_stack(validated) + tool_middleware(),
     )
 
 

@@ -20,7 +20,7 @@ from langchain.agents.middleware import (
 )
 from langchain.agents.middleware.types import AgentMiddleware, ToolCallRequest
 from langchain_core.callbacks.manager import adispatch_custom_event
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import AIMessage, ToolMessage
 
 from app.logging import logger
 
@@ -234,3 +234,67 @@ def model_middleware(policy: str | None) -> list[AgentMiddleware]:
         ),
         ModelAttemptNotifier(),
     ]
+
+
+# Fields of an OpenRouter reasoning detail whose value is content and may legitimately
+# repeat; every other string field is metadata sent unchanged on each streamed chunk.
+_REASONING_CONTENT_KEYS = frozenset({"text", "summary", "data", "signature"})
+
+
+def _undo_repeat(value: str) -> str:
+    """"abcabcabc" -> "abc"; a value that is not a whole repeat is returned unchanged."""
+    size = len(value)
+    for period in range(1, size // 2 + 1):
+        if size % period == 0 and value[:period] * (size // period) == value:
+            return value[:period]
+    return value
+
+
+def repair_reasoning_details(details: list) -> list:
+    """Undo langchain-core's concatenation of repeated metadata in streamed reasoning details.
+
+    Chunks that share an `index` are merged and their strings joined, so `format` (sent on
+    every chunk) becomes "unknownunknown...". OpenRouter wants reasoning_details back as
+    the model produced them. Content fields (text, summary, data, signature) are kept.
+    """
+    repaired = []
+    for detail in details:
+        if not isinstance(detail, dict):
+            repaired.append(detail)
+            continue
+        repaired.append({
+            key: _undo_repeat(value)
+            if isinstance(value, str) and key not in _REASONING_CONTENT_KEYS and key != "type"
+            else value
+            for key, value in detail.items()
+        })
+    return repaired
+
+
+def _repaired_messages(messages: list) -> list:
+    out = []
+    for message in messages:
+        details = getattr(message, "additional_kwargs", {}).get("reasoning_details")
+        if isinstance(message, AIMessage) and isinstance(details, list):
+            kwargs = {**message.additional_kwargs, "reasoning_details": repair_reasoning_details(details)}
+            message = message.model_copy(update={"additional_kwargs": kwargs})
+        out.append(message)
+    return out
+
+
+class ReasoningDetailsRepair(AgentMiddleware):
+    """OpenRouter only: repair reasoning_details in the history before each model call.
+
+    Works around a LangChain streaming-merge bug (see `repair_reasoning_details`). The
+    stored history is not changed; the model gets repaired copies.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tools = []
+
+    def wrap_model_call(self, request, handler):
+        return handler(request.override(messages=_repaired_messages(request.messages)))
+
+    async def awrap_model_call(self, request, handler):
+        return await handler(request.override(messages=_repaired_messages(request.messages)))
