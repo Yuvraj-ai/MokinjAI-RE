@@ -73,7 +73,7 @@ class FakeGraph:
     def __init__(self, capture: Capture):
         self._capture = capture
 
-    async def astream_events(self, payload, version):
+    async def astream_events(self, payload, version, config=None):
         self._capture.payloads.append(payload)
         yield {
             "event": "on_chain_end",

@@ -28,6 +28,22 @@ TOOL_BLOCKED_MESSAGE = (
     "This tool is not available right now. Continue without it or tell the user."
 )
 
+# Most model-and-tool rounds one run (main agent or subagent) may take. A round is
+# one model call plus its tool step (two LangGraph steps) and the final answer is
+# one more step. LangGraph stops a run when its step count reaches the limit, so
+# the limit is one above the steps the run needs.
+MAX_TOOL_ROUNDS = 150
+
+
+def run_config() -> dict[str, Any]:
+    """Config every agent graph run is started with.
+
+    Passed at the call site because `astream_events` replaces the limit that
+    `create_agent` binds to the graph with LangChain's default of 25 steps.
+    """
+    return {"recursion_limit": 2 * MAX_TOOL_ROUNDS + 2}
+
+
 # Sandbox queue limits (used by the sandbox session, per workspace).
 SANDBOX_QUEUE_MAX_WAIT_S = 120
 SANDBOX_QUEUE_MAX_WAITERS = 20

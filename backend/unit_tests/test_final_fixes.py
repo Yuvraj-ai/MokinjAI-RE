@@ -144,7 +144,7 @@ async def test_tool_error_card_redacts_url_credentials(
     _agent, chat_session, execution = await _setup(db_session, test_workspace)
 
     class Graph:
-        async def astream_events(self, payload, version):
+        async def astream_events(self, payload, version, config=None):
             yield {
                 "event": "on_tool_start",
                 "run_id": "r1",

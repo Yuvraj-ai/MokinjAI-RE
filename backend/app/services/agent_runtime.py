@@ -31,7 +31,7 @@ from langchain_core.tools import BaseTool, StructuredTool
 from sqlalchemy import select
 
 from app.crypto import decrypt_api_key
-from app.services.agent_resilience import short_message, tool_middleware
+from app.services.agent_resilience import run_config, short_message, tool_middleware
 from app.database import async_session
 from app.config import get_settings
 from app.logging import logger
@@ -812,7 +812,9 @@ def _subagent_runner(workspace_id: str, child_id: str, depth: int):
                 graph = build_graph(
                     validated, child, tools, streaming=False, unavailable=unavailable
                 )
-            result = await graph.ainvoke({"messages": [HumanMessage(content=task)]})
+            result = await graph.ainvoke(
+                {"messages": [HumanMessage(content=task)]}, config=run_config()
+            )
             return _message_text(result.get("messages", [])[-1]) or "(the subagent returned no answer)"
         finally:
             try:
@@ -1447,7 +1449,9 @@ async def stream_turn(
         last_flush = 0.0
 
         model_started = time.monotonic()
-        async for event in graph.astream_events({"messages": history}, version="v2"):
+        async for event in graph.astream_events(
+            {"messages": history}, version="v2", config=run_config()
+        ):
             kind = event["event"]
             metadata = event.get("metadata") or {}
             nested = "|" in str(metadata.get("langgraph_checkpoint_ns", ""))

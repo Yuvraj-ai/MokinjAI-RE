@@ -46,7 +46,7 @@ class FakeGraphV2:
     def __init__(self):
         self.payloads: list[dict] = []
 
-    async def astream_events(self, payload, version):
+    async def astream_events(self, payload, version, config=None):
         self.payloads.append(payload)
         yield {
             "event": "on_chat_model_stream",
@@ -380,7 +380,7 @@ class TestStreamTurn:
         agent, chat_session, execution = await _setup(db_session, test_workspace)
 
         class BloatedGraph:
-            async def astream_events(self, payload, version):
+            async def astream_events(self, payload, version, config=None):
                 yield {
                     "event": "on_tool_start",
                     "run_id": "r1",
@@ -518,7 +518,7 @@ class TestStreamTurn:
                 pass
 
         class _Graph:
-            async def ainvoke(self, _input):
+            async def ainvoke(self, _input, config=None):
                 return {"messages": [AIMessage(content="ok")]}
 
         async def fake_stage(documents):
@@ -546,6 +546,62 @@ class TestStreamTurn:
         expected = ["File gone.csv (not found in storage)"]
         assert seen["tools"] == expected
         assert seen["graph"] == expected
+
+    @pytest.mark.asyncio
+    async def test_turn_runs_with_the_step_limit(
+        self, db_session, session_factory, test_workspace, monkeypatch, encryption_key
+    ):
+        from app.services.agent_resilience import run_config
+
+        agent, chat_session, execution = await _setup(db_session, test_workspace)
+        configs: list = []
+
+        class _Graph(FakeGraphV2):
+            async def astream_events(self, payload, version, config=None):
+                configs.append(config)
+                async for event in super().astream_events(payload, version):
+                    yield event
+
+        _install(monkeypatch, session_factory, _Graph())
+        async for _ in stream_turn(test_workspace.id, chat_session.id, "hi", execution.id):
+            pass
+
+        assert configs == [run_config()]
+
+    @pytest.mark.asyncio
+    async def test_subagent_runs_with_the_step_limit(
+        self, db_session, session_factory, test_workspace, monkeypatch, encryption_key
+    ):
+        from app.services import agent_runtime
+        from app.services.agent_resilience import run_config
+
+        agent, _chat_session, _execution = await _setup(db_session, test_workspace)
+        configs: list = []
+
+        class _Session:
+            def close(self):
+                pass
+
+        class _Graph:
+            async def ainvoke(self, _input, config=None):
+                configs.append(config)
+                return {"messages": [AIMessage(content="ok")]}
+
+        async def fake_stage(documents):
+            return None, [], []
+
+        async def fake_build_tools(*_a, **_k):
+            return []
+
+        monkeypatch.setattr(agent_runtime, "async_session", session_factory)
+        monkeypatch.setattr(agent_runtime, "_stage_files", fake_stage)
+        monkeypatch.setattr(agent_runtime, "_open_session", lambda *a, **k: (_Session(), 0))
+        monkeypatch.setattr(agent_runtime, "build_tools", fake_build_tools)
+        monkeypatch.setattr(agent_runtime, "build_graph", lambda *a, **k: _Graph())
+
+        await agent_runtime._subagent_runner(test_workspace.id, agent.id, 1)("do it")
+
+        assert configs == [run_config()]
 
     @pytest.mark.asyncio
     async def test_live_config_reread_between_turns(
@@ -589,7 +645,7 @@ class TestStreamTurn:
         agent, chat_session, execution = await _setup(db_session, test_workspace)
 
         class SlowAfterToolGraph:
-            async def astream_events(self, payload, version):
+            async def astream_events(self, payload, version, config=None):
                 yield {
                     "event": "on_tool_start",
                     "run_id": "r1",
@@ -632,7 +688,7 @@ class TestStreamTurn:
         agent, chat_session, execution = await _setup(db_session, test_workspace)
 
         class ToolThenHangGraph:
-            async def astream_events(self, payload, version):
+            async def astream_events(self, payload, version, config=None):
                 yield {
                     "event": "on_tool_start",
                     "run_id": "r1",
@@ -677,7 +733,7 @@ class TestStreamTurn:
         agent, chat_session, execution = await _setup(db_session, test_workspace)
 
         class FailingToolGraph:
-            async def astream_events(self, payload, version):
+            async def astream_events(self, payload, version, config=None):
                 yield {
                     "event": "on_tool_start",
                     "run_id": "r1",
@@ -718,7 +774,7 @@ class TestStreamTurn:
         agent, chat_session, execution = await _setup(db_session, test_workspace)
 
         class ChattyGraph:
-            async def astream_events(self, payload, version):
+            async def astream_events(self, payload, version, config=None):
                 for index in range(250):
                     yield {
                         "event": "on_tool_start",
@@ -945,7 +1001,7 @@ class TestOutputFormatTurn:
 class NarratingGraph:
     """The model says something, calls a tool, then gives the real answer."""
 
-    async def astream_events(self, payload, version):
+    async def astream_events(self, payload, version, config=None):
         meta = {"langgraph_checkpoint_ns": "model:1"}
         yield {"event": "on_chat_model_stream", "metadata": meta,
                "data": {"chunk": AIMessageChunk(content="Let me check.")}}
@@ -1043,7 +1099,7 @@ class RetryGraph:
     def __init__(self, events):
         self._events = events
 
-    async def astream_events(self, payload, version):
+    async def astream_events(self, payload, version, config=None):
         for event in self._events:
             yield event
         yield {
@@ -1226,7 +1282,7 @@ class TestToolRetryActivity:
         agent, chat_session, execution = await _setup(db_session, test_workspace)
 
         class Boom:
-            async def astream_events(self, payload, version):
+            async def astream_events(self, payload, version, config=None):
                 yield _tool_event("on_tool_start", "a0", "A", input={})
                 yield _tool_event(
                     "on_tool_error", "a0", "A", input={}, error="boom", tool_call_id="ca"

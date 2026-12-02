@@ -4,6 +4,7 @@ import pytest
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import tool
+from langgraph.errors import GraphRecursionError
 
 from app.logging import logger as app_logger
 from app.services import agent_resilience as ar
@@ -180,3 +181,29 @@ async def test_failure_counts_reset_for_a_new_graph():
     )
     assert len(calls) == 4
     assert msgs[0].content != BLOCKED
+
+
+async def _stream_rounds(rounds):
+    t = make_tool("good", lambda n: "ok", calls := [])
+    script = [tool_call_message("good", str(i)) for i in range(rounds)]
+    agent = create_agent(
+        ScriptedChatModel(script=script + [AIMessage(content="d")]),
+        [t],
+        middleware=ar.tool_middleware(),
+    )
+    async for _ in agent.astream_events(
+        {"messages": [("user", "go")]}, version="v2", config=ar.run_config()
+    ):
+        pass
+    return calls
+
+
+async def test_a_run_allows_150_tool_rounds():
+    assert ar.MAX_TOOL_ROUNDS == 150
+    calls = await _stream_rounds(150)
+    assert len(calls) == 150
+
+
+async def test_the_151st_tool_round_stops_the_run():
+    with pytest.raises(GraphRecursionError):
+        await _stream_rounds(151)

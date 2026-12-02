@@ -86,7 +86,7 @@ class TestAddUsage:
 
 
 class FakeGraphReasoning:
-    async def astream_events(self, payload, version):
+    async def astream_events(self, payload, version, config=None):
         yield {
             "event": "on_chat_model_stream",
             "metadata": {"langgraph_checkpoint_ns": "model:1"},
@@ -149,7 +149,7 @@ class TestRunRecord:
         _agent, chat_session, execution = await _setup(db_session, test_workspace)
 
         class Boom:
-            async def astream_events(self, payload, version):
+            async def astream_events(self, payload, version, config=None):
                 raise RuntimeError("provider exploded")
                 yield  # pragma: no cover
 

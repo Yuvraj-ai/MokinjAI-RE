@@ -139,7 +139,7 @@ class _Graph:
     def __init__(self, *, text="partial", raises=None, quiet=False):
         self.text, self.raises, self.quiet = text, raises, quiet
 
-    async def astream_events(self, payload, version):
+    async def astream_events(self, payload, version, config=None):
         if not self.quiet:
             yield {
                 "event": "on_chat_model_stream",
@@ -494,7 +494,7 @@ class _ToolGraph:
     def __init__(self, output):
         self.output = output
 
-    async def astream_events(self, payload, version):
+    async def astream_events(self, payload, version, config=None):
         base = {"name": "read_file", "run_id": "r1", "parent_ids": [], "metadata": {}}
         yield {**base, "event": "on_tool_start", "data": {"input": {"path": "a.png"}}}
         yield {**base, "event": "on_tool_end", "data": {"output": self.output}}
