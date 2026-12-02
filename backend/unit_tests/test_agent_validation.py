@@ -151,3 +151,23 @@ class TestWebSearch:
             normalise_web_search(
                 {"enabled": True, "method": "google-scrape"}, OPENAI, has_credential=lambda p: True
             )
+
+
+CUSTOM_LEVELS = capabilities_for(
+    "custom",
+    "m",
+    profile={},
+    reasoning_levels=[{"level": "off", "api_value": None}, {"level": "high", "api_value": "HIGH-X"}],
+)
+
+
+def test_level_not_allowed_by_model_names_allowed_levels():
+    with pytest.raises(AgentValidationError) as exc:
+        normalise_params({"reasoning": "low"}, CUSTOM_LEVELS)
+    [error] = exc.value.errors
+    assert error.field == "params.reasoning"
+    assert error.message == "must be one of off, high"
+
+
+def test_off_is_a_valid_level_when_the_model_allows_it():
+    assert normalise_params({"reasoning": "off"}, CUSTOM_LEVELS)["reasoning"] == "off"

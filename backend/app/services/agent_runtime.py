@@ -260,9 +260,30 @@ def build_chat_model(profile: LlmProfile, params: dict[str, Any], *, streaming: 
     if "stop" in params and params["stop"]:
         kwargs[_STOP_KEY[provider]] = params["stop"]
     if "reasoning" in params:
-        kwargs["reasoning_effort"] = params["reasoning"]
+        kwargs.update(reasoning_kwargs(provider, _reasoning_api_value(profile, params["reasoning"])))
 
     return init_chat_model(f"{target}:{profile.model_id}", **kwargs)
+
+
+def _reasoning_api_value(profile: LlmProfile, level: str) -> str | None:
+    """The API value stored for `level` on the model; rows with no stored levels (hosted
+    rows saved before levels existed) send the level name, as before."""
+    rows = profile.reasoning_levels
+    if rows is None:
+        return level
+    for row in rows:
+        if row.get("level") == level:
+            return row.get("api_value")
+    return None
+
+
+def reasoning_kwargs(provider: str, api_value: str | None) -> dict[str, Any]:
+    """Model kwargs for a reasoning API value; None sends nothing."""
+    if api_value is None:
+        return {}
+    if provider == "openrouter":
+        return {"reasoning": {"effort": api_value}}
+    return {"reasoning_effort": api_value}
 
 
 async def build_tools(

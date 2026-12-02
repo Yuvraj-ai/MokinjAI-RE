@@ -25,6 +25,7 @@ from app.services.agent_runtime import (
     _cost,
     build_chat_model,
     build_tools,
+    reasoning_kwargs,
 )
 from app.services.sandbox import InMemoryToolSource, SandboxSession
 from unit_tests.factories import build_model
@@ -293,3 +294,42 @@ class TestCost:
         assert _cost(profile, usage) == pytest.approx(2.625)
 
 
+
+
+class TestReasoningValues:
+    def _profile(self, provider, levels):
+        profile = make_profile("w")
+        profile.provider = provider
+        profile.connection.base_url = "https://gw.example/v1"
+        profile.reasoning_levels = levels
+        return profile
+
+    def _capture(self, monkeypatch):
+        captured = {}
+
+        def fake_init(target, **kwargs):
+            captured.update(kwargs)
+            return object()
+
+        monkeypatch.setattr("app.services.agent_runtime.init_chat_model", fake_init)
+        return captured
+
+    def test_custom_level_sends_its_api_value(self, monkeypatch, encryption_key):
+        captured = self._capture(monkeypatch)
+        build_chat_model(self._profile("custom", [{"level": "high", "api_value": "HIGH-X"}]), {"reasoning": "high"})
+        assert captured["reasoning_effort"] == "HIGH-X"
+
+    def test_off_with_empty_value_sends_nothing(self, monkeypatch, encryption_key):
+        captured = self._capture(monkeypatch)
+        build_chat_model(self._profile("custom", [{"level": "off", "api_value": None}]), {"reasoning": "off"})
+        assert "reasoning_effort" not in captured and "reasoning" not in captured
+
+    def test_hosted_row_without_stored_levels_sends_the_level_name(self, monkeypatch, encryption_key):
+        captured = self._capture(monkeypatch)
+        build_chat_model(self._profile("openai", None), {"reasoning": "medium"})
+        assert captured["reasoning_effort"] == "medium"
+
+    def test_openrouter_level_sends_reasoning_effort_dict(self):
+        assert reasoning_kwargs("openrouter", "high") == {"reasoning": {"effort": "high"}}
+        assert reasoning_kwargs("custom", "high") == {"reasoning_effort": "high"}
+        assert reasoning_kwargs("custom", None) == {}
