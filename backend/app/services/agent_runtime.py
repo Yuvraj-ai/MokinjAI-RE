@@ -1505,7 +1505,13 @@ async def stream_turn(
                 # dropped before its retry streams.
                 attempt_marks = (len(content_parts), len(reasoning_parts))
 
-            elif kind == "on_custom_event" and event.get("name") == MODEL_ATTEMPT_FAILED_EVENT:
+            elif (
+                kind == "on_custom_event"
+                and event.get("name") == MODEL_ATTEMPT_FAILED_EVENT
+                and not nested
+            ):
+                # A subagent's retry stays inside its tool call; only the main model's
+                # failed attempt is dropped from the reply.
                 content_mark, reasoning_mark = attempt_marks
                 del content_parts[content_mark:]
                 del reasoning_parts[reasoning_mark:]

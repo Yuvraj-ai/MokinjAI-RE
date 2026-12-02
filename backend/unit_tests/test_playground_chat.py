@@ -1363,3 +1363,54 @@ class TestFailedModelAttempt:
             ).scalar_one()
         assert reply.content == "final"
         assert reply.reasoning == "r2"
+
+
+class _NestedFailureGraph:
+    """The main model streams thinking and text; a subagent's model attempt then fails."""
+
+    async def astream_events(self, payload, version, config=None):
+        ns = {"langgraph_checkpoint_ns": "model:1"}
+        nested = {"langgraph_checkpoint_ns": "tools:1|model:2"}
+        yield {"event": "on_chat_model_start", "metadata": ns, "data": {}}
+        yield {
+            "event": "on_chat_model_stream",
+            "metadata": ns,
+            "data": {"chunk": AIMessageChunk(content="", additional_kwargs={"reasoning_content": "main"})},
+        }
+        yield {"event": "on_chat_model_stream", "metadata": ns, "data": {"chunk": AIMessageChunk(content="answer")}}
+        yield {"event": "on_chat_model_start", "metadata": nested, "data": {}}
+        yield {"event": "on_custom_event", "name": "model_attempt_failed", "metadata": nested, "data": {}}
+        yield {
+            "event": "on_chain_end",
+            "name": "LangGraph",
+            "parent_ids": [],
+            "metadata": {},
+            "data": {"output": {"messages": [AIMessage(content="answer")]}},
+        }
+
+
+class TestNestedModelAttempt:
+    @pytest.mark.asyncio
+    async def test_subagent_failed_attempt_leaves_main_output_alone(
+        self, db_session, session_factory, test_workspace, monkeypatch, encryption_key
+    ):
+        agent, chat_session, execution = await _setup(db_session, test_workspace)
+        _install(monkeypatch, session_factory, _NestedFailureGraph())
+
+        events = [
+            event
+            async for event in stream_turn(
+                test_workspace.id, chat_session.id, "hi", execution.id, emit_content_reset=True
+            )
+        ]
+
+        assert [e for e in events if e["event"] == "attempt_reset"] == []
+        async with session_factory() as check:
+            reply = (
+                await check.execute(
+                    select(ChatMessage)
+                    .where(ChatMessage.session_id == chat_session.id, ChatMessage.role == "assistant")
+                )
+            ).scalar_one()
+        assert reply.content == "answer"
+        assert reply.reasoning == "main"
