@@ -38,6 +38,7 @@ backend/
     api_keys (incl. agent access) / public_limits   sessions / otp_store / telegram / seed
     activity (dashboard + logs aggregations over executions)
     output_formats (Markdown/OpenUI eligibility, threshold, committed openui_prompt.txt)
+    reasoning_levels (closed level set, validator, LangChain-derived levels)
     openui_repair (one model call that returns corrected OpenUI statements; attempts, staleness, execution record)
     sandbox/       kernel.py (stdlib-only), protocol, backends (Docker, Subprocess, Instabox), session,
                    office.py (host side: OfficeRequest, ExecOutcome, outcome classification, exec_as), fileops/office.py (in-box
@@ -65,7 +66,7 @@ frontend/src/
   pages/             Activity (dashboard), ActivityLogs, Agents, Playground, ApiKeys(+Detail), Dashboard(workflows, deprecated), WorkflowEditor (deprecated),
                      ExecutionHistory (retired, replaced by ActivityLogs, kept unrouted),
                      Prompts, StructuredOutputs, Files, DataSources, Skills, ModelsPage (route /models; LlmProfilesPage retired, unrouted), Tools, Connectors, Login
-  components/        agents/ (config dialog, pickers, AgentFileSwitches), models/ (provider connections, ModelRow with source lines), activity/, apikeys/, files/, skills/, structured-output/,
+  components/        agents/ (config dialog, pickers incl. LlmPicker provider-then-model, ReasoningControls (Thinking, Effort, Retry policy), AgentFileSwitches), models/ (provider connections, ModelRow with source lines, ReasoningLevelsEditor), activity/, apikeys/, files/, skills/, structured-output/,
                      tools/ (CodeMirror editor), ui/ (shared primitives, Spinner, Badge), flow/ (legacy canvas),
                      execution/, auth/, layout/, dashboard/ (legacy workflow list, WorkflowDeprecatedBanner)
   store/             Zustand (auth, workflow, execution, theme)
