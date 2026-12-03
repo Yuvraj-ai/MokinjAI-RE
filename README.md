@@ -276,3 +276,4 @@ FastAPI (uvicorn, port 8001) ──────────────┘
 Released under the [MIT License](LICENSE).
 
 ---
+Inspired by TKAE (To Kill An Eagle), a college pet project that no longer exists. No code from it is used.
