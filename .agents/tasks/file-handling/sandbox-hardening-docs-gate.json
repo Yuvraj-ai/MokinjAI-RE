@@ -1,0 +1,14 @@
+{
+  "verdict": "CHANGES_REQUESTED",
+  "findings": [
+    {"id": 1, "severity": "MEDIUM", "where": "plan Task 5 test_command_never_weakens_isolation; spec R3", "summary": "Substring check for '--pid' in the joined command matches '--pids-limit', so the test fails by construction. Check tokens (split on '=') against a forbidden-flag set instead."},
+    {"id": 2, "severity": "MEDIUM", "where": "plan Task 10 and Tasks 5, 7, 8; spec section 7 V1/V7 rule", "summary": "The 'double the default' rule conflicts with hard-coded thresholds (peak < 128, < 512, shm 63/64, size=65536k, literal ulimits); after a doubled default the tests still fail. Derive thresholds from the spec object and list every literal Step 5 must update."},
+    {"id": 3, "severity": "NIT", "where": "plan Task 10 pids test", "summary": "Fallback to pids.current after the workload is not a peak; sample it in a background thread or skip."},
+    {"id": 4, "severity": "NIT", "where": "plan Task 4 Step 4", "summary": "DockerBackend.collect_outputs is rewritten without a docker-marked run until Task 5; add one."},
+    {"id": 5, "severity": "NIT", "where": "plan Task 4", "summary": "Six production files and five test files in one task and commit; split into 4a and 4b."},
+    {"id": 6, "severity": "NIT", "where": "plan Task 7 low-nproc test", "summary": "Direct _run_command start does not create host ipc and data dirs; Docker creates them root-owned in tmp_path. mkdir first."},
+    {"id": 7, "severity": "NIT", "where": "spec R9; plan Task 1", "summary": "No test pins ContainerSpec and SandboxConfig defaults equal to settings defaults."},
+    {"id": 8, "severity": "NIT", "where": "plan Task 11 Step 2", "summary": "git diff main is wrong if main moves; diff against the recorded base eca3c18. Also list the remote-daemon one-liner as an owner action in the final report."}
+  ],
+  "reviewDoc": "/home/imyuvi/projects/mokinjay project/mokinjay project/.agents/tasks/file-handling/sandbox-hardening-docs-review.md"
+}

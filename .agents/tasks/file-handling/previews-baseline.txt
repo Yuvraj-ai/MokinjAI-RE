@@ -1,0 +1,3 @@
+backend: 2218 passed, 21 skipped, 0 failed (75 docker deselected)
+frontend: 200 tests passed (26 files)
+lint: 40 problems (39 errors, 1 warning)

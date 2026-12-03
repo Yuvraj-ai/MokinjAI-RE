@@ -1,0 +1,148 @@
+{
+ "tasks": [
+  {
+   "id": "1",
+   "title": "Package-lock checker (pure)"
+  },
+  {
+   "id": "2",
+   "title": "Office Dockerfile, the stop-rule check and the lock (early gate)"
+  },
+  {
+   "id": "3",
+   "title": "Image tag, build script and image tests"
+  },
+  {
+   "id": "4",
+   "title": "Settings and SandboxConfig plumbing"
+  },
+  {
+   "id": "5",
+   "title": "Host office module, `ExecOutcome` and outcome classification"
+  },
+  {
+   "id": "6",
+   "title": "`exec_as` on the Docker and subprocess backends"
+  },
+  {
+   "id": "7",
+   "title": "Instabox `exec_as` and the daemon office endpoint"
+  },
+  {
+   "id": "8",
+   "title": "Launcher core (arguments, job directories, environment, registry, flow)"
+  },
+  {
+   "id": "9",
+   "title": "Launcher seccomp deny-list"
+  },
+  {
+   "id": "10",
+   "title": "Landlock, the confinement switch and the default-seccomp check"
+  },
+  {
+   "id": "11",
+   "title": "Launcher in the image; first conversions with confinement off"
+  },
+  {
+   "id": "12a",
+   "title": "Registry keys: macros off and link updates off"
+  },
+  {
+   "id": "12b",
+   "title": "Recalculation with macros off and hyperlinks surviving"
+  },
+  {
+   "id": "13a",
+   "title": "Trace helper"
+  },
+  {
+   "id": "13b",
+   "title": "Traced path lists and the `required` conversion regression"
+  },
+  {
+   "id": "13c",
+   "title": "Confinement probes"
+  },
+  {
+   "id": "13d",
+   "title": "Permission scheme and exec capabilities"
+  },
+  {
+   "id": "14",
+   "title": "Kernel office fileops, part 1: helpers and `office_prepare`"
+  },
+  {
+   "id": "15",
+   "title": "Kernel office fileops, part 2: `office_finish` (recalculate, convert), `office_cleanup`, dispatch wiring"
+  },
+  {
+   "id": "16",
+   "title": "Kernel office fileops, part 3: render"
+  },
+  {
+   "id": "17",
+   "title": "`SandboxSession.run_office`"
+  },
+  {
+   "id": "18",
+   "title": "The three office tools"
+  },
+  {
+   "id": "19",
+   "title": "Image selection and sizing in the runtime"
+  },
+  {
+   "id": "20",
+   "title": "Attach the tools, prompt sentence, office guide, `/v1` regression"
+  },
+  {
+   "id": "21a",
+   "title": "End-to-end tool tests"
+  },
+  {
+   "id": "21b",
+   "title": "OOM, large-workbook and duration measurements"
+  },
+  {
+   "id": "22",
+   "title": "Builder-verifies record and host facts"
+  },
+  {
+   "id": "23",
+   "title": "Steering, `/v1` check and the full gate"
+  }
+ ],
+ "completed": [
+  "1",
+  "2",
+  "3",
+  "4",
+  "5",
+  "6",
+  "7",
+  "8",
+  "9",
+  "10",
+  "11",
+  "12a",
+  "12b",
+  "13a",
+  "13b",
+  "13c",
+  "13d",
+  "14",
+  "15",
+  "16",
+  "17",
+  "18",
+  "19",
+  "20",
+  "21a",
+  "21b",
+  "22"
+ ],
+ "current": "23",
+ "currentBaseSha": "5bbadacaa048c10f8c7a0f0d8b8f096ada56e51a",
+ "failedReviews": 0
+}

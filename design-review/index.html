@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f5f5ef">
+<title>Activity overview · Project Mokinjay</title>
+<style>
+:root{color-scheme:light;--paper:#f6f6f1;--side:#eeefe7;--surface:#fdfdf9;--ink:#202820;--muted:#586459;--line:#d5d9ce;--forest:#1a3229;--green:#266547;--mint:#a9d6ae;--red:#96412b;--mono:ui-monospace,"DejaVu Sans Mono",monospace;--ui:Inter,"Helvetica Neue",Arial,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);font:14px/1.46 var(--ui);color:var(--ink)}button,input,select{font:inherit;color:inherit}button,select{cursor:pointer}button,a,select,input{touch-action:manipulation}button{background:none;border:0}a{color:inherit}button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:3px solid #508652;outline-offset:3px}button:hover,a:hover{color:var(--green)}[hidden]{display:none!important}
+.icon{width:17px;height:17px;flex:none;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}.shell{display:grid;grid-template-columns:210px minmax(0,1fr);min-height:100vh}
+aside{position:sticky;top:0;height:100dvh;background:var(--side);border-right:1px solid var(--line);padding:0 16px 17px;display:flex;flex-direction:column;z-index:3;overflow:auto}.brand{display:flex;gap:11px;align-items:center;height:74px;flex:none;font-size:19px;letter-spacing:-.9px;font-weight:700}.mark{width:33px;height:35px;display:grid;place-items:center;background:var(--forest);border-radius:8px;color:#d1ebbb}.mark .icon{width:24px;height:24px}.project{font-weight:450;font-size:10px;letter-spacing:1.8px;text-transform:uppercase;display:block;line-height:1.1;margin-bottom:1px}.workspace{border-block:1px solid var(--line);padding:18px 0;display:flex;gap:9px;align-items:center;font-weight:600}.workspace small,.agentname small,.workflow small{display:block;color:var(--muted);font-size:12px;font-weight:400}.wslogo,.tileicon{display:grid;place-items:center;width:33px;height:33px;border:1px solid var(--line);background:var(--surface);border-radius:7px}.group{margin:24px 8px 7px;font-size:10px;font-family:var(--mono);letter-spacing:1.15px;text-transform:uppercase;color:var(--muted)}nav a{display:flex;align-items:center;gap:11px;padding:10px 11px;margin:2px 0;text-decoration:none;color:#455346;border-radius:6px;font-size:13px;font-weight:500}nav a:hover{background:#e3e6dc}nav a[aria-current=page]{background:#d9e2d4;color:#213e2e;font-weight:650}.foot{margin-top:auto;padding:20px 3px 0}.foot div{border-top:1px solid var(--line);padding-top:16px;display:flex;align-items:center;gap:9px;color:var(--muted);font-size:12px}.dot{width:7px;height:7px;border-radius:100%;background:#738372;display:inline-block}
+.top{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 clamp(18px,3vw,52px);height:61px;border-bottom:1px solid var(--line);background:var(--surface)}.crumb,.row,.actions,.btn,.link,.legend,.sectionhead,.filters,.agentname{display:flex;align-items:center;gap:8px}.crumb{font-size:12px;color:var(--muted)}.crumb b{color:var(--ink);font-weight:550}.sep{color:#9ba693}.btn,.selectwrap{border:1px solid var(--line);border-radius:6px;background:var(--surface);min-height:35px;padding:6px 11px;font-size:12px;font-weight:550}.btn:hover,.selectwrap:hover{background:var(--side)}.mobile,.closemenu{display:none}
+main{max-width:1560px;margin:auto;padding:32px clamp(18px,3vw,52px) 40px}h1,h2,h3,p{margin:0}h1{font-weight:560;font-size:clamp(31px,3.15vw,49px);letter-spacing:-.058em;line-height:1.1}h2{font-size:19px;letter-spacing:-.7px;font-weight:600}.lead,.sectionhead{display:flex;align-items:center;justify-content:space-between;gap:14px}.lead{margin-bottom:24px}.lead p,.subtitle{color:var(--muted);font-size:13px;margin-top:6px}.selectwrap{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}.selectwrap select{border:0;background:none;padding:2px 2px;font-size:12px}.primary{background:var(--forest);color:white;border-color:var(--forest)}.primary:hover{background:#2b4938;color:white}.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--line);border-radius:10px;background:var(--surface);margin-bottom:16px}.metric{padding:16px 18px;min-width:0}.metric+.metric{border-left:1px solid var(--line)}.metriclabel{font-size:12px;font-weight:550;color:var(--muted)}.metricbody{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:9px}.metric strong{font:530 clamp(23px,2.1vw,34px)/1 var(--ui);font-variant-numeric:tabular-nums;letter-spacing:-.055em}.spark{width:54px;height:28px;color:#557c5f}.metric small{display:block;margin-top:9px;font:10px/1.5 var(--mono);color:var(--muted)}
+.middle{display:grid;grid-template-columns:minmax(0,1.68fr) minmax(250px,1fr);gap:16px;margin-bottom:16px}.panel{border:1px solid var(--line);border-radius:10px;background:var(--surface);min-width:0}.traffic{display:flex;flex-direction:column;background:var(--forest);color:#f8faf2;padding:20px 21px 14px;border-color:var(--forest)}.traffic .subtitle{color:#cad6c7;margin-top:2px;font-size:12px}.legend{gap:12px;flex-wrap:wrap;color:#e6eee0;font-size:11px}.legend i{display:inline-block;width:8px;height:8px;margin-right:4px;background:var(--mint);border-radius:2px}.legend span+span i{background:#638a78}.plot{flex:1;min-height:145px;width:100%;height:166px;display:block;margin-top:11px;overflow:visible}.chartmeta{border-top:1px solid #466052;color:#d7e6d1;display:flex;align-items:center;gap:7px;padding-top:9px;font:10px/1.4 var(--mono)}.chartmeta .icon{width:14px;height:14px}.agents{padding:19px 19px 13px}.agentline{display:grid;grid-template-columns:34px minmax(0,1fr) auto;align-items:center;gap:10px;border:0;border-top:1px solid var(--line);border-radius:0;width:100%;background:none;text-align:left;padding:11px 0}.agentline:first-child{border:0}.agentline:hover,.workflow:hover{background:var(--side)}.agentname{display:block;font-size:13px;font-weight:620}.agentname small{font-size:11px}.tileicon{background:#e9ede2;border:0}.tone1{background:#e9e1d3}.tone2{background:#e3e8ed}.tone3{background:#ece1e3}.count,.mono,.tabletime{font-family:var(--mono);font-variant-numeric:tabular-nums}.count{font-size:12px}.link{font-size:12px;font-weight:600;text-decoration:none;padding:7px 2px}.link .icon{width:14px;height:14px}.panelhead{padding:17px 20px 14px}.agents .sectionhead{margin-bottom:6px}.agents .subtitle{margin:1px 0 6px;font-size:12px}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:13px}th{font-size:11px;font-weight:550;color:var(--muted);background:#f1f3eb}th,td{padding:10px 13px;border-top:1px solid var(--line);white-space:nowrap}td:first-child,th:first-child{padding-left:20px}td:last-child,th:last-child{padding-right:20px}.tabletime{font-size:11px;color:var(--muted)}.detailbtn{display:inline-flex;align-items:center;gap:6px;padding:4px 0;font-weight:600;text-align:left}.detailbtn .icon{width:13px;height:13px}.pill{display:inline-flex;align-items:center;gap:5px;border-radius:5px;color:var(--green);background:#e7f0e4;padding:2px 7px;font-size:11px}.pill::before{content:'';width:5px;height:5px;background:currentColor;border-radius:50%}.failed{color:var(--red);background:#f8e7df}.scroll{overflow:auto;border-radius:0 0 10px 10px}.filters{gap:10px;flex-wrap:wrap;padding:0 20px 16px}.search{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:6px;padding:7px 10px;background:var(--surface)}input{border:0;background:transparent;min-width:0;width:170px;font-size:13px}.empty{padding:28px;text-align:center;color:var(--muted)}.workflow{padding:18px 20px;border-top:1px solid var(--line);width:100%;text-align:left;display:flex;align-items:center;gap:13px}.workflow b{font-size:15px}.workflow .pill{margin-left:auto}.workflow small{margin-top:3px}.neutral{background:var(--side);color:var(--muted)}.allagents{padding:0 20px}.allagents .agentline{padding:17px 0}
+dialog{color:var(--ink);border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:23px;width:min(520px,calc(100% - 26px));max-height:85dvh;box-shadow:0 15px 55px #14271930}dialog::backdrop{background:#15231bb0}dialog h2{font-size:23px}dialog h3{font-size:15px}dialog p{margin:6px 0 15px;color:var(--muted)}dialog dl{display:grid;grid-template-columns:1fr 1.3fr;gap:0;margin:16px 0}dialog dt,dialog dd{padding:9px 0;border-bottom:1px solid var(--line);font-size:13px}dialog dt{color:var(--muted)}dialog dd{margin:0;text-align:right}.skip{position:fixed;left:8px;top:-100px;z-index:10;background:#fff;padding:10px}.skip:focus{top:8px}.scrim{display:none}.sr{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+@media(min-width:1600px){.plot{height:200px}}@media(max-width:1150px){.shell{grid-template-columns:183px minmax(0,1fr)}.metric{padding:14px}.spark{width:37px}.traffic .sectionhead{align-items:flex-start;flex-direction:column;gap:8px}.plot{height:148px}.middle{grid-template-columns:minmax(0,1.45fr) minmax(238px,1fr)}}
+@media(max-width:850px){.shell{display:block}aside{display:none}aside.open{display:flex;position:fixed;inset:0 auto 0 0;width:240px;z-index:6}.scrim.open{display:block;position:fixed;inset:0;background:#12271f80;z-index:5}.mobile,.closemenu{display:inline-flex}.closemenu{margin-left:auto}.top{height:53px}.metric small{font-size:10px}}
+@media(max-width:650px){main{padding-top:23px}.lead{align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:16px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metric:nth-child(3){border-left:0}.metric:nth-child(n+3){border-top:1px solid var(--line)}.middle{display:block}.agents{margin-top:14px}.traffic .sectionhead{flex-direction:row}.plot{height:155px}.top .crumb>span{display:none}.top .crumb{gap:6px}.spark{width:44px}.panelhead,.agents,.traffic{padding-left:15px;padding-right:15px}.recent .sourcecol,.recent .latcol{display:none}.recent td,.recent th{padding:9px 7px}.recent td:first-child,.recent th:first-child{padding-left:12px}.recent td:last-child{padding-right:10px}.detailbtn{font-size:12px}.filters{padding-inline:14px}.actions{flex-wrap:wrap}.workflow{flex-wrap:wrap}.workflow .pill{margin-left:0}.group{margin-top:20px}.top .btn{min-height:36px}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main" onclick="event.preventDefault();document.querySelector('#main').focus()">Skip to content</a>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true" id="symbols"></svg>
+<div class="shell">
+<aside id="rail" data-od-id="workspace-navigation" aria-label="Workspace navigation">
+<div class="brand"><span class="mark" data-icon="brand"></span><span><span class="project">Project</span>Mokinjay</span><button class="btn closemenu" aria-label="Close navigation" data-icon="x"></button></div>
+<div class="workspace"><span class="wslogo" data-icon="layers"></span><div>Studio workspace<small>Sample data</small></div></div>
+<nav aria-label="Main"><p class="group">Monitor</p><a href="#overview"><i data-icon="dashboard"></i>Overview</a><a href="#logs"><i data-icon="list"></i>Activity logs</a><p class="group">Build</p><a href="#agents"><i data-icon="bot"></i>Agents</a><a href="#workflows"><i data-icon="branch"></i>Workflows</a></nav>
+<div class="foot"><div><span class="dot"></span>Local design preview</div></div>
+</aside>
+<button id="scrim" class="scrim" tabindex="-1" aria-label="Close navigation"></button>
+<div id="surface">
+<header class="top"><div class="crumb"><button class="btn mobile" id="menu" aria-controls="rail" aria-expanded="false" aria-label="Open navigation" data-icon="menu"></button><span data-icon="layers"></span><span>Workspace</span><span class="sep">/</span><b id="location">Overview</b></div><button class="btn" id="notes" data-od-id="design-notes"><i data-icon="note"></i>Design notes</button></header>
+<main id="main" tabindex="-1"><div class="lead" data-od-id="page-heading"><div><h1 id="title">Activity overview</h1><p id="intro"></p></div><div class="actions" id="datecontrol"><label class="selectwrap"><i data-icon="calendar"></i><select id="period" aria-label="Date range"><option value="7">Last 7 days</option><option value="14">Last 14 days</option></select></label></div></div>
+<div id="view"></div></main></div></div>
+<dialog id="detail" aria-labelledby="modal-title"><div class="sectionhead"><h2 id="modal-title"></h2><button class="btn" id="dismiss" aria-label="Close dialog" data-icon="x"></button></div><div id="modal-content"></div></dialog>
+<script>
+const paths={
+ brand:'<path d="m3 17 9-13 9 13-9-6z" fill="currentColor" stroke="none"/><path d="m5 20 7-5 7 5"/>',
+ dashboard:'<rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/>',
+ list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',bot:'<rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 3v4M8 12v2m8-2v2m-6 3h4"/>',
+ branch:'<circle cx="6" cy="5" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="6" cy="19" r="2"/><path d="M6 7v10m0-3c1-4 12 0 12-6"/>',
+ layers:'<path d="m12 3 9 5-9 5-9-5 9-5zm-9 9 9 5 9-5m-18 4 9 5 9-5"/>',note:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8m-8 4h4"/>',
+ calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/>',arrow:'<path d="M4 12h15m-5-5 5 5-5 5"/>',x:'<path d="m6 6 12 12M18 6 6 18"/>',menu:'<path d="M3 6h18M3 12h18M3 18h18"/>',
+ books:'<path d="M3 5h5v15H3zm8 0h4v15h-4zm6 1 3-1 3 14-3 1z"/>',headset:'<path d="M4 14v-3a8 8 0 0 1 16 0v6a3 3 0 0 1-3 3h-3"/><rect x="3" y="11" width="4" height="6" rx="1"/><rect x="17" y="11" width="4" height="6" rx="1"/>',search:'<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>',code:'<path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16"/>',pulse:'<path d="M2 12h4l3-7 5 14 3-7h5"/>'
+};
+const $=s=>document.querySelector(s);
+const ico=n=>'<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-'+n+'"/></svg>';
+$('#symbols').innerHTML=Object.entries(paths).map(([n,p])=>'<symbol id="i-'+n+'" viewBox="0 0 24 24">'+p+'</symbol>').join('');
+document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=ico(el.dataset.icon));
+const agents=[['Support assistant','Customer support','headset'],['Research analyst','Knowledge retrieval','search'],['Document parser','Document processing','books'],['Code reviewer','Developer tools','code']];
+const workflows=[['Support triage','Classify inbound requests and route them to a support agent.','Published','Input → Support assistant → Output'],['Document intake','Extract structured fields from an uploaded document.','Draft','Input → Document parser → Transform → Output'],['Release review','Review a change and summarize findings.','Draft','Input → Code reviewer → Output']];
+const names={overview:'Overview',logs:'Activity logs',agents:'Agents',workflows:'Workflows'};
+const titles={...names,overview:'Activity overview'};
+const records=[];
+const num=n=>new Intl.NumberFormat('en-US').format(n);
+const dayLabel=t=>new Date(t).toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric'});
+const end=Date.UTC(2026,10,24), day=86400000;
+let seed=29;
+function random(){seed=seed*16807%2147483647;return seed/2147483647}
+for(let d=0;d<28;d++){
+ const dayStart=end-(28-d)*day;
+ const volume=Math.round(285+d*9+95*Math.sin(d*.94)+random()*55);
+ for(let i=0;i<volume;i++){
+  const roll=random();
+  records.push({id:'RQ-'+(710000+records.length),time:dayStart+Math.floor(random()*day),agent:roll<.43?0:roll<.72?1:roll<.90?2:3,source:random()<.79?'API':'Playground',failed:random()<.019,tokens:100+Math.floor(random()*1900),ms:320+Math.floor(random()*1700)});
+ }
+}
+records.sort((a,b)=>b.time-a.time);
+function summary(rows){
+ const totals=rows.reduce((s,r)=>({ok:s.ok+Number(!r.failed),tokens:s.tokens+r.tokens,ms:s.ms+r.ms}),{ok:0,tokens:0,ms:0});
+ return [rows.length,rows.length?100*totals.ok/rows.length:0,rows.length?totals.ms/rows.length/1000:0,totals.tokens];
+}
+function interval(days,offset=0){return records.filter(r=>r.time>=end-(days+offset)*day && r.time<end-offset*day)}
+const data=()=>interval(Number($('#period').value));
+function spark(values){
+ const lo=Math.min(...values),range=Math.max(...values)-lo||1;
+ const pts=values.map((v,i)=>(2+i*50/(values.length-1)).toFixed(1)+','+(24-19*(v-lo)/range).toFixed(1)).join(' ');
+ return '<svg class="spark" viewBox="0 0 54 28" aria-hidden="true"><polyline points="'+pts+'" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
+}
+function metrics(rows,days){
+ const current=summary(rows),previous=summary(interval(days,days));
+ const history=Array.from({length:days},(_,i)=>summary(interval(1,days-i-1)));
+ const values=[num(current[0]),current[1].toFixed(1)+'%',current[2].toFixed(2)+'s',(current[3]/1e6).toFixed(2)+'M'];
+ return '<div class="metrics" data-od-id="health-metrics">'+['Total requests','Success rate','Avg latency','Token volume'].map((n,i)=>{
+ const change=i===1?current[i]-previous[i]:100*(current[i]/previous[i]-1);
+ return '<div class="metric"><div class="metriclabel">'+n+'</div><div class="metricbody"><strong>'+values[i]+'</strong>'+spark(history.map(v=>v[i]))+'</div><small>'+(change>=0?'+':'−')+Math.abs(change).toFixed(1)+(i===1?' pp':'%')+' vs prior '+days+'d</small></div>';
+ }).join('')+'</div>';
+}
+function chart(rows,days){
+ const buckets=Array.from({length:28},()=>[0,0]),start=end-days*day;
+ rows.forEach(r=>buckets[Math.floor((r.time-start)/(days*day/28))][Number(r.source==='Playground')]++);
+ const width=matchMedia('(max-width:650px)').matches?340:610;
+ const step=(width-58)/28;
+ const peak=Math.max(...buckets.map(([a,b])=>a+b)),max=Math.ceil(peak/40)*40;
+ let drawing='';
+ for(let i=0;i<=2;i++){const y=15+54*i;drawing+='<line x1="38" x2="'+(width-16)+'" y1="'+y+'" y2="'+y+'" stroke="#476052" stroke-dasharray="3 5"/><text x="26" y="'+(y+4)+'" text-anchor="end">'+max*(2-i)/2+'</text>'}
+ buckets.forEach(([api,pg],i)=>{const x=41+i*step,a=108*api/max,b=108*pg/max;drawing+='<g><title>'+dayLabel(start+i*days*day/28)+' · '+api+' API, '+pg+' Playground</title><rect x="'+x+'" y="'+(123-a)+'" width="'+(step*.64)+'" height="'+a+'" fill="#a9d6ae"/><rect x="'+x+'" y="'+(123-a-b)+'" width="'+(step*.64)+'" height="'+b+'" fill="#638a78"/></g>'});
+ for(let i=0;i<4;i++){const idx=Math.round(i*(days-1)/3);drawing+='<text x="'+(41+i*(width-63)/3)+'" y="146" text-anchor="'+(i===0?'start':i===3?'end':'middle')+'">'+dayLabel(start+idx*day)+'</text>'}
+ return '<section class="panel traffic" data-od-id="request-volume"><div class="sectionhead"><div><h2>Request volume</h2><p class="subtitle">Traffic by source</p></div><div class="legend"><span><i></i>API</span><span><i></i>Playground</span></div></div><svg class="plot" role="img" aria-label="Request volume by source in '+(days*24/28)+'-hour buckets. Peak '+peak+' requests." viewBox="0 0 '+width+' 152" preserveAspectRatio="none"><g fill="#d0decf" font-family="monospace" font-size="11">'+drawing+'</g></svg><div class="chartmeta">'+ico('pulse')+'Peak volume · '+peak+' requests / '+(days*24/28)+'h</div></section>';
+}
+let agentFilter='',outcome='',flowSearch='',page=0;
+function ranked(rows){return agents.map((a,i)=>({i,count:rows.filter(r=>r.agent===i).length})).sort((a,b)=>b.count-a.count)}
+function agentList(rows){return ranked(rows).map(({i,count})=>'<button class="agentline" data-agent="'+i+'" aria-label="View requests for '+agents[i][0]+'"><span class="tileicon tone'+i+'">'+ico(agents[i][2])+'</span><span class="agentname">'+agents[i][0]+'<small>'+agents[i][1]+'</small></span><span class="count">'+num(count)+'</span></button>').join('')}
+function table(rows,recent){
+ return '<div class="scroll"><table class="'+(recent?'recent':'')+'"><caption class="sr">Requests ordered from newest to oldest</caption><thead><tr><th>Time (UTC)</th><th>Agent / request</th><th>Status</th><th class="sourcecol">Source</th><th class="latcol">Latency</th></tr></thead><tbody>'+rows.map(r=>'<tr><td class="tabletime">'+(recent?'':dayLabel(r.time)+' · ')+new Date(r.time).toISOString().slice(11,19)+'</td><td><button class="detailbtn" data-request="'+r.id+'" aria-label="Inspect '+r.id+' for '+agents[r.agent][0]+'">'+agents[r.agent][0]+ico('arrow')+'</button></td><td><span class="pill '+(r.failed?'failed':'')+'">'+(r.failed?'Failed':'Completed')+'</span></td><td class="sourcecol">'+r.source+'</td><td class="mono latcol">'+(r.ms/1000).toFixed(2)+'s</td></tr>').join('')+'</tbody></table></div>';
+}
+function overview(rows,days){
+ return metrics(rows,days)+'<div class="middle">'+chart(rows,days)+'<section class="panel agents" data-od-id="top-agents"><div class="sectionhead"><h2>Top agents</h2><a class="link" href="#agents">View all '+ico('arrow')+'</a></div><p class="subtitle">Ranked by request volume</p>'+agentList(rows)+'</section></div><section class="panel" data-od-id="recent-requests"><div class="panelhead sectionhead"><div><h2>Recent requests</h2><p class="subtitle">Latest activity across agents</p></div><a class="link" href="#logs" data-clear>All logs '+ico('arrow')+'</a></div>'+table(rows.slice(0,4),true)+'</section>';
+}
+function logResults(){
+ const filtered=data().filter(r=>(agentFilter===''||r.agent===Number(agentFilter))&&(!outcome||outcome===(r.failed?'Failed':'Completed')));
+ const first=page*10;
+ $('#logresults').innerHTML=filtered.length?table(filtered.slice(first,first+10),false)+'<div class="panelhead sectionhead"><span class="tabletime">'+(first+1)+'–'+Math.min(first+10,filtered.length)+' of '+num(filtered.length)+'</span><div class="actions"><button class="btn" id="prev" '+(page===0?'disabled':'')+'>Previous</button><button class="btn" id="next" '+(first+10>=filtered.length?'disabled':'')+'>Next</button></div></div>':'<div class="empty" role="status">No matching requests. Choose another agent or outcome.</div>';
+}
+function flowResults(){
+ const list=workflows.map((w,i)=>({w,i})).filter(({w})=>w.slice(0,2).join(' ').toLowerCase().includes(flowSearch.toLowerCase()));
+ $('#flowresults').innerHTML=list.length?list.map(({w,i})=>'<button class="workflow" data-workflow="'+i+'"><span class="tileicon">'+ico('branch')+'</span><span><b>'+w[0]+'</b><small>'+w[1]+'</small></span><span class="pill '+(w[2]==='Draft'?'neutral':'')+'">'+w[2]+'</span>'+ico('arrow')+'</button>').join(''):'<div class="empty" role="status">No matching workflows. Try a different name.</div>';
+}
+function screen(){const hash=location.hash.slice(1);return Object.hasOwn(names,hash)?hash:'overview'}
+function render(){
+ const route=screen(),days=Number($('#period').value),rows=data();
+ const range=dayLabel(end-days*day)+' – '+dayLabel(end-day)+', 2026';
+ $('#location').textContent=names[route];$('#title').textContent=titles[route];document.title=titles[route]+' · Project Mokinjay';
+ $('#intro').textContent=({overview:'Sample workspace · '+range,logs:'Inspect individual requests · '+range,agents:'Explore request activity by agent · '+range,workflows:'Find a workflow and review its steps.'})[route];
+ $('#datecontrol').hidden=route==='workflows';
+ document.querySelectorAll('nav a').forEach(a=>{if(a.hash==='#'+route)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
+ const v=$('#view');
+ if(route==='overview'){v.innerHTML=overview(rows,days);return}
+ if(route==='agents'){v.innerHTML='<section class="panel"><div class="panelhead sectionhead"><h2>Workspace agents</h2><span class="tabletime">Requests</span></div><div class="allagents">'+agentList(rows)+'</div></section>';return}
+ if(route==='workflows'){v.innerHTML='<section class="panel"><div class="panelhead"><h2>Workflow library</h2></div><div class="filters"><label class="search">'+ico('search')+'<input type="search" id="flowsearch" aria-label="Search workflows" placeholder="Search workflows"></label></div><div id="flowresults"></div></section>';$('#flowsearch').value=flowSearch;flowResults();return}
+ v.innerHTML='<section class="panel"><div class="panelhead"><h2>Request log</h2></div><div class="filters"><label class="selectwrap">Agent <select id="agent" aria-label="Agent"><option value="">All agents</option>'+agents.map((a,i)=>'<option value="'+i+'">'+a[0]+'</option>').join('')+'</select></label><label class="selectwrap">Status <select id="outcome" aria-label="Status"><option value="">All outcomes</option><option>Failed</option><option>Completed</option></select></label><button class="link" id="reset">Clear filters</button></div><div id="logresults"></div></section>';
+ $('#agent').value=agentFilter;$('#outcome').value=outcome;logResults();
+}
+function modal(title,html){$('#modal-title').textContent=title;$('#modal-content').innerHTML=html;$('#detail').showModal()}
+const notes=[
+ ['Keep the workspace still','The current sidebar widens from 56 to 224 pixels on hover and moves the content. Keep labels visible on desktop and use a dismissible drawer on phones.'],
+ ['Make reliability legible','The success-rate tile currently charts completed counts. Plot the percentage in each bucket, label changes in percentage points, and show the comparison period.'],
+ ['Shorten the investigation','Put traffic and ranked agents together. Select an agent to carry its filter and date range into logs, then open a request with Enter. The current request row depends on a pointer click.'],
+ ['Make workflows discoverable','The workflow grid has no search and a mouse-click card opens the editor. Give each item a visible, keyboard-operable action and let users search by name or purpose.'],
+ ['Give mobile chats their full width','The Playground mounts 210px and 240px side panes beside the conversation. On phones, put agent and session selection behind pickers and give the thread the screen.']
+];
+function menu(open,restore=true){$('#rail').classList.toggle('open',open);$('#scrim').classList.toggle('open',open);$('#surface').inert=open;$('#menu').setAttribute('aria-expanded',String(open));if(open)$('.closemenu').focus();else if(restore)$('#menu').focus()}
+$('#menu').onclick=()=>menu(true);$('.closemenu').onclick=$('#scrim').onclick=()=>menu(false);
+matchMedia('(max-width:850px)').addEventListener('change',()=>menu(false,false));
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#rail').classList.contains('open'))menu(false)});
+$('#notes').onclick=()=>modal('Design notes',notes.map(([h,p])=>'<h3>'+h+'</h3><p>'+p+'</p>').join(''));
+$('#dismiss').onclick=()=>$('#detail').close();
+$('#period').onchange=()=>{page=0;render()};
+document.addEventListener('input',e=>{if(e.target.id==='flowsearch'){flowSearch=e.target.value;flowResults()}});
+document.addEventListener('change',e=>{if(['agent','outcome'].includes(e.target.id)){agentFilter=$('#agent').value;outcome=$('#outcome').value;page=0;logResults()}});
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button,a');if(!b)return;
+ if(b.matches('nav a')){menu(false,false);if(innerWidth<=850)$('#main').focus()}
+ if(b.matches('[data-clear],nav a[href="#logs"],#reset')){agentFilter='';outcome='';page=0;if(screen()==='logs')render()}
+ if(b.hasAttribute('data-agent')){agentFilter=b.dataset.agent;outcome='';page=0;location.hash='logs'}
+ if(b.id==='prev'||b.id==='next'){page+=b.id==='next'?1:-1;logResults();(document.querySelector('#'+b.id+':not(:disabled)')||document.querySelector('#logresults .detailbtn'))?.focus()}
+ if(b.hasAttribute('data-workflow')){const w=workflows[Number(b.dataset.workflow)];modal(w[0],'<p>'+w[1]+'</p><h3>Workflow steps</h3><ol>'+w[3].split(' → ').map(s=>'<li>'+s+'</li>').join('')+'</ol>')}
+ if(b.hasAttribute('data-request')){const r=records.find(r=>r.id===b.dataset.request);modal('Request details','<p class="mono">'+r.id+'</p><dl>'+Object.entries({Agent:agents[r.agent][0],Status:r.failed?'Failed':'Completed',Source:r.source,'Started (UTC)':new Date(r.time).toISOString().replace('T',' ').slice(0,19),Latency:(r.ms/1000).toFixed(2)+'s',Tokens:num(r.tokens)}).map(([k,v])=>'<dt>'+k+'</dt><dd>'+v+'</dd>').join('')+'</dl>'+(r.failed?'<h3>Error</h3><p>The provider timed out before returning a response.</p>':''))}
+});
+matchMedia('(max-width:650px)').addEventListener('change',()=>{if(screen()==='overview')render()});
+window.addEventListener('hashchange',()=>{render();$('#main').focus({preventScroll:true});window.scrollTo(0,0)});
+render();
+console.assert(summary(records)[0]===records.length && ranked(data()).reduce((n,a)=>n+a.count,0)===data().length,'Sample totals must agree across views');
+</script>
+</body>
+</html>

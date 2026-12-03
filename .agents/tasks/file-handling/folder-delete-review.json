@@ -1,0 +1,1 @@
+{"verdict": "APPROVED", "findings": ["nit: report cites files.py:389 for _persist_document; the call is at line 390", "nit: no test asserts a refused (attached) folder delete writes zero StoragePurge rows; the code order guarantees it"], "reviewDoc": "/home/imyuvi/projects/mokinjay project/mokinjay project/.agents/tasks/file-handling/folder-delete-review.md"}

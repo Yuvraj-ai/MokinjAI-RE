@@ -1,0 +1,11 @@
+{
+  "verdict": "APPROVED",
+  "findings": [
+    {"id": 1, "severity": "NIT", "where": "plan Task 10", "summary": "Large single task; order steps as ModelRow/applyInputsEdit then ProviderForm with a vitest run between, or make the new ModelRow props optional first."},
+    {"id": 2, "severity": "NIT", "where": "plan Task 1 migration fixture", "summary": "Type map would fill id, FK, provider and model_id with 'x'; name those columns explicitly per row."},
+    {"id": 3, "severity": "NIT", "where": "plan Task 6 Step 3 _resolve_inputs", "summary": "Rules (c) and (d) overlap; restate as four ordered cases."},
+    {"id": 4, "severity": "NIT", "where": "spec R10", "summary": "Cites the decision log for 'refreshes untouched values'; that wording is in conventions.md. Fix the citation; Task 9 Step 5 already records the rule."},
+    {"id": 5, "severity": "NIT", "where": "plan Task 11 Step 3", "summary": "/v1 check is vague and diffs against eca3c18; diff against the area start commit, grep for public|api_key, and run the public and api_key tests."}
+  ],
+  "reviewDoc": "/home/imyuvi/projects/mokinjay project/mokinjay project/.agents/tasks/file-handling/model-inputs-docs-review.md"
+}

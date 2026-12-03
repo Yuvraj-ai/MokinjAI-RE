@@ -1,0 +1,12 @@
+{
+  "verdict": "CHANGES_REQUESTED",
+  "findings": [
+    {"id": 1, "severity": "HIGH", "title": "Task 9 always appends --max-output-files/--max-output-bytes; old kernel's argparse rejects them, so every run (including /v1) fails on a host with an un-rebuilt image; the old-image handshake test is unreachable. Append flags only in persist mode, map the argparse start failure to the rebuild message, add a byte-identical legacy command test"},
+    {"id": 2, "severity": "MEDIUM", "title": "Design 9 item 8 pixel cap: no task measures memory of validating/reading a valid image near PIXEL_CAP inside the 792 MB container; add a docker test with a ~39.9 MP image and record VmHWM"},
+    {"id": 3, "severity": "NIT", "title": "Task 17 says 'nine calls in spec 8'; spec 8 lists twelve"},
+    {"id": 4, "severity": "NIT", "title": "Task 13 too large for one commit; split into 13a and 13b"},
+    {"id": 5, "severity": "NIT", "title": "Read tools attach with Document output alone differs from design text (recorded build-time call, unchanged)"},
+    {"id": 6, "severity": "NIT", "title": "R9 names the dispatch function two ways (run_op and dispatch); state once"}
+  ],
+  "reviewDoc": "/home/imyuvi/projects/mokinjay project/mokinjay project/.agents/tasks/file-handling/file-tools-docs-review.md"
+}

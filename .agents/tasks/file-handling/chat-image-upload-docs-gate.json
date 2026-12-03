@@ -1,0 +1,20 @@
+{
+  "verdict": "CHANGES_REQUESTED",
+  "findings": [
+    {"id": "M1", "severity": "MEDIUM", "title": "Spec R3 says an unparsable worker frame raises ImageRejected; plan Task 3 test and step say ImageProcessingFailed (422 vs 500). Make the spec say ImageProcessingFailed."},
+    {"id": "M2", "severity": "MEDIUM", "title": "Spec R2 adds MPO to Image.open formats, departing from the log's allow-list; Pillow 13.0.0 opens MPO with the log's list unchanged, and the plan hedges on it. Keep the exact list and pin it with a test."},
+    {"id": "M3", "severity": "MEDIUM", "title": "16-bit grayscale PNG converts to a saturated white image (verified on Pillow 13.0.0: 40000 -> 255); edge case 2 claims it works and no test or sample covers it. Scale I;16 to 8 bit and add a test."},
+    {"id": "M4", "severity": "MEDIUM", "title": "Errors after the first commit (composition error, unsupported format, provider error) leave files linked, but the client keeps the strip so a retry answers attachment_not_found. Define which errors keep or clear the strip and add tests."},
+    {"id": "M5", "severity": "MEDIUM", "title": "R14 maps sandbox_busy to a fixed sentence, contradicting the existing ThreadPane.queued test that expects the server detail, and drops retry_after_s. Show the server detail instead."},
+    {"id": "M6", "severity": "MEDIUM", "title": "Task 16 is not bite-sized (about 19 tests, one implementation paragraph, no signatures); messages for unsupported file types and for a disallowed kind are unspecified. Split into 16a/16b/16c and add exact strings."},
+    {"id": "N1", "severity": "NIT", "title": "except AppException branch in stream_turn is not gated by file_features; gate it or add a /v1 generic-path test."},
+    {"id": "N2", "severity": "NIT", "title": "R4 says 'router unchanged except two arguments' but section 3 says the upload route passes nothing new."},
+    {"id": "N3", "severity": "NIT", "title": "transform sets global Image.MAX_IMAGE_PIXELS and warnings filter in-process, leaking across tests; restore in finally."},
+    {"id": "N4", "severity": "NIT", "title": "Task 10 mislabels langchain-openai/langchain-anthropic versions as openai/anthropic."},
+    {"id": "N5", "severity": "NIT", "title": "HEIC upload with Image upload off: state that image_type_not_supported wins over media_upload_off and assert it."},
+    {"id": "N6", "severity": "NIT", "title": "No test for two concurrent sends of the same attachment ids."},
+    {"id": "N7", "severity": "NIT", "title": "Send-while-uploading is tested only through the button, not the Enter path."},
+    {"id": "N8", "severity": "NIT", "title": "Task 12 measurement command lacks PYTHONPATH and has no commit/no-commit note beyond 'No commit'."}
+  ],
+  "reviewDoc": "/home/imyuvi/projects/mokinjay project/mokinjay project/.agents/tasks/file-handling/chat-image-upload-docs-review.md"
+}

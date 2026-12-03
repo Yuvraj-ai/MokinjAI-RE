@@ -1,0 +1,18 @@
+{
+  "verdict": "CHANGES_REQUESTED",
+  "findings": [
+    {"id": 1, "severity": "MEDIUM", "summary": "Drift test (R10, Task 4) only walks the frontend sets, so a type added on the server side passes; iterate the server constants too and add a second mutation check."},
+    {"id": 2, "severity": "MEDIUM", "summary": "Picker frame-src origins cannot be tested live; the plan cites no source for the three hosts, does not say why apis.google.com is excluded, and lacks the brief's info message to the parent."},
+    {"id": 3, "severity": "MEDIUM", "summary": "Task 10 Step 2 'create an agent without a model' is impossible (AgentCreate.llm_profile_id is required); seed a provider connection and profile row first."},
+    {"id": 4, "severity": "MEDIUM", "summary": "Tasks 6 and 7 are not bite-sized (about 25 and 12 tests, one commit each) and their implement steps have no component signatures; split into sub-tasks per viewer."},
+    {"id": 5, "severity": "NIT", "summary": "Task 2 says 8 passed; nine tests are listed."},
+    {"id": 6, "severity": "NIT", "summary": "expiryLabel test is time-zone dependent; use a noon UTC instant or pin TZ."},
+    {"id": 7, "severity": "NIT", "summary": "Place the files_delivered early return after useState in ActivityCard."},
+    {"id": 8, "severity": "NIT", "summary": "Specify iframe height and Modal title/description for the header line."},
+    {"id": 9, "severity": "NIT", "summary": "R4 omits the ref in useBlobUrl's return; section 3.2 includes it."},
+    {"id": 10, "severity": "NIT", "summary": "R2 says attachments is required; scope and Task 3 make it optional."},
+    {"id": 11, "severity": "NIT", "summary": "Key the viewers by file.id in the dialog."},
+    {"id": 12, "severity": "NIT", "summary": "_to_message_response default is a tuple while the schema field is a list; convert with list()."}
+  ],
+  "reviewDoc": "/home/imyuvi/projects/mokinjay project/mokinjay project/.agents/tasks/file-handling/previews-docs-review.md"
+}

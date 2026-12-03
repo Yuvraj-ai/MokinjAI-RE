@@ -1,0 +1,14 @@
+{
+  "verdict": "CHANGES_REQUESTED",
+  "findings": [
+    {"id": 1, "severity": "HIGH", "where": "spec R5/R6, plan Tasks 3 and 4", "summary": "zip_entry_count walks the central directory from the end record's cd_offset, but zipfile reads it at eocd_location - size_cd and ignores cd_offset (verified). A lying cd_offset hides a huge directory from the walker while ZipFile still builds every ZipInfo in the API process. Fix: pick the end record with rfind in the last 65,557 bytes, start the walk at eocd_pos - size_cd, require it to end at eocd_pos, return None on mismatch, and add tests for a patched cd_offset, a fake end record in the comment, and the sniff path."},
+    {"id": 2, "severity": "MEDIUM", "where": "spec R16, plan Task 9", "summary": "Sweeper step 1 bulk-updates expired rows and step 2 does B2 calls before one commit, so row locks last the whole purge; a second sweep or a user DELETE blocks. The concurrency test seeds non-expired rows to dodge this. Fix: commit after step 1 and after each row in step 2, and test two sweeps and a user delete with expired rows without blocking."},
+    {"id": 3, "severity": "MEDIUM", "where": "spec R17 and section 6, plan Task 10", "summary": "routers/workspaces.py line 139 deletes library objects with hide-only delete_file on workspace delete; the spec records only the upload and import rollback paths. Either write StoragePurge rows in the workspace delete transaction with a test, or record the path and its risk in spec section 6 and the decision log; list every delete_file caller."},
+    {"id": 4, "severity": "NIT", "where": "plan Task 1 Step 1", "summary": "Baseline suite run uses -x and stops at the known test_builtin_tools failures, so the recorded counts are incomplete. Drop -x."},
+    {"id": 5, "severity": "NIT", "where": "spec R21, plan Task 9 Step 3", "summary": "Autouse fixture returns a fresh MemoryStorage on every get_storage call. Use one instance per test and expose it as a fixture."},
+    {"id": 6, "severity": "NIT", "where": "spec R4/R13, plan Tasks 12, 14, 19", "summary": "PREVIEW_WORKER_CONCURRENCY and the 503 preview_busy answer are not in the design; add a decision-log line in Task 19 Step 2 so the owner can overrule."},
+    {"id": 7, "severity": "NIT", "where": "plan Task 19 Step 3", "summary": "The /v1 untouched grep covers the whole diff and can match edited test fixtures from Task 5. Restrict it to backend/app."},
+    {"id": 8, "severity": "NIT", "where": "spec R3, plan Task 7", "summary": "The storage_purges partial index name ix_storage_purges_pending is asserted in the plan but not named in the spec."}
+  ],
+  "reviewDoc": "/home/imyuvi/projects/mokinjay project/mokinjay project/.agents/tasks/file-handling/file-store-docs-review.md"
+}

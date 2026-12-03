@@ -1,0 +1,18 @@
+{
+  "verdict": "CHANGES_REQUESTED",
+  "findings": [
+    "1. MEDIUM. The chat-upload allow-list does not match the log's Document upload list: it includes application/json via the library list. Remove JSON or list it as an owner choice and drop the 'matching the log' claim.",
+    "2. MEDIUM. The sniff on the library route (strict UTF-8, json.loads) changes library behaviour the log did not decide and is inconsistent with cloud imports. Restrict the library route to family-vs-allow-list matching; put UTF-8/JSON gates on chat upload and generated-file validation only, or make it an owner question.",
+    "3. MEDIUM. Owner-visible 'Choice made here' additions are scattered across ~12 places. Add a §10.3 table of all of them with defaults and label the area g migration data step as a choice.",
+    "4. MEDIUM. The encrypted and macro_file not_delivered reasons have no validation rule. Add detection rules (OLE/CFB with EncryptionInfo; vbaProject.bin or macro content types) or remove the reasons.",
+    "5. MEDIUM. Attachment limits in the chat request are undefined (area i step 4). State the exact validator, e.g. max_length=20 plus at most 10 images and at most 10 documents, failing with 400 too_many_attachments, and say which cap is a choice.",
+    "6. MEDIUM. Which chat uploads are staged to /app/data each turn is ambiguous. Stage only non-deleted, non-expired origin=chat_upload, category=document rows in the session linked to a user message, including earlier turns; cap count at 20; per-file MAX_FILE_BYTES check at upload.",
+    "7. MEDIUM. The office profile permission scheme fails its claim: uid 1000 owns the job directory and can replace profile/. Create the profile as /app/office/<job>.profile (0700, uid 10001) under the sticky parent, lstat-refuse symlinked in/ and out/, and name the private temp directory (e.g. /app/office/<job>.tmp).",
+    "8. MEDIUM. Memory reservation for the office image with persistent output is undefined. State the formula memory_mb = max(tier_memory, 512) + output_tmpfs_mb + office_tmpfs_mb + work_tmpfs_mb, have SlotRequest reserve it, and add a unit test.",
+    "9. NIT. Reject chat uploads to /v1-created sessions (ChatSession.api_key_id IS NOT NULL) with 404, and test it.",
+    "10. NIT. Reword the fsize risk: Python ignores SIGXFSZ, so over-limit writes fail with OSError (EFBIG). Add the check to 'Builder verifies'.",
+    "11. NIT. State server_default=false and server_default=0 for chat_files purge_pending and purge_attempts in both model and revision, for schema parity.",
+    "12. NIT. Say how the kernel finds the fileops package: kernel script directory on sys.path, or PYTHONPATH=/app in the environment allow-list."
+  ],
+  "reviewDoc": "/home/imyuvi/projects/mokinjay project/mokinjay project/.agents/tasks/file-handling-design/review.md"
+}

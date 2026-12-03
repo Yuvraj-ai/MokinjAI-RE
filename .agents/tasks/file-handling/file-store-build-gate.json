@@ -1,0 +1,6 @@
+{"verdict": "APPROVED", "findings": [
+"Workspace-delete test isolation (low): add app.routers.workspaces to the autouse get_storage patch list in conftest.py.",
+"Chat objects of a deleted workspace are covered only by bucket lifecycle rules (accepted by spec R16); the owner must apply the rules with the lifecycle CLI.",
+"Live B2 checks (builder-verifies item 6) not run; run test_b2_scratch.py -m b2 against a scratch bucket before applying lifecycle rules.",
+"file_previews captures settings and the semaphore at import (low); no production effect."
+], "reviewDoc": "/home/imyuvi/projects/mokinjay project/mokinjay project/.agents/tasks/file-handling/file-store-build-review.md"}

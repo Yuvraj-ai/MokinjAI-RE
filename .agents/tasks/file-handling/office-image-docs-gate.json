@@ -1,0 +1,20 @@
+{
+  "verdict": "CHANGES_REQUESTED",
+  "findings": [
+    {"id": 1, "severity": "MEDIUM", "title": "parse_simulation regex in plan (^Inst (\\S+) ) differs from spec (Inst <name> ( ) and would include upgrade lines, breaking verify-installed and the lock"},
+    {"id": 2, "severity": "MEDIUM", "title": "Stop-rule whitelist of 19 non-lib packages (gnupg, gpg-agent, dirmngr, procps, x11-common, ...) is fixed from the planning simulation; lock committed after only an info message; anchor 186 has no names"},
+    {"id": 3, "severity": "MEDIUM", "title": "Task 21b forbids changing the pids limit although design area (a) says the office tier may need a higher value; lowering input size cannot fix pids"},
+    {"id": 4, "severity": "MEDIUM", "title": "Landlock rule paths opened without O_NOFOLLOW or post-open verification after the lstat check; leftover-thread symlink swap can grant write to /app/work"},
+    {"id": 5, "severity": "MEDIUM", "title": "Docker security tests in Tasks 12b, 13b, 13c, 13d are written to pass on first run with no red step or mutation check"},
+    {"id": 6, "severity": "MEDIUM", "title": "Design test 'two jobs and the memory budget queue' for office runs is missing from spec acceptance and plan Task 19"},
+    {"id": 7, "severity": "NIT", "title": "<area start> used in Task 23 is never recorded"},
+    {"id": 8, "severity": "NIT", "title": "Task 22 says nine build-time calls, spec section 8 lists thirteen; log heading level differs from the log convention"},
+    {"id": 9, "severity": "NIT", "title": "Residual exposure of the unconfined same-uid launcher to the confined child is not documented or probed"},
+    {"id": 10, "severity": "NIT", "title": "Exit 137 maps to TIMEOUT even when the child was SIGKILLed (OOM with unreadable memory.events)"},
+    {"id": 11, "severity": "NIT", "title": "Daemon source/target validation is stated in the Instabox paragraph, not the daemon bullet, in spec R5"},
+    {"id": 12, "severity": "NIT", "title": "env argument of exec_as in run_office is unspecified and untested"},
+    {"id": 13, "severity": "NIT", "title": "Baked-file comparison should cover *.py only; no .dockerignore so host __pycache__ is baked"},
+    {"id": 14, "severity": "NIT", "title": "_sandbox_config existing office_tmpfs_mb parameter precedence versus new office flag is unstated"}
+  ],
+  "reviewDoc": "/home/imyuvi/projects/mokinjay project/mokinjay project/.agents/tasks/file-handling/office-image-docs-review.md"
+}
