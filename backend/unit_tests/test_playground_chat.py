@@ -1035,6 +1035,16 @@ class TestContentReset:
         live = [e["data"]["delta"] for e in events[len(kinds) - len(after):] if e["event"] == "token"]
         assert "".join(live) == "The answer is 42."
 
+        activity = [e["data"] for e in events if e["event"] == "activity"]
+        assert [entry["type"] for entry in activity] == [
+            "tool_start", "tool_end", "answer_confirmed",
+        ]
+        assert activity[-1]["duration_ms"] >= 0
+        assert events[-2]["data"] == activity[-1]
+        async with session_factory() as db:
+            row = await db.get(ChatMessage, events[0]["data"]["assistant_message_id"])
+            assert row.activity[-1] == activity[-1]
+
     @pytest.mark.asyncio
     async def test_no_reset_event_by_default(
         self, db_session, session_factory, test_workspace, monkeypatch, encryption_key

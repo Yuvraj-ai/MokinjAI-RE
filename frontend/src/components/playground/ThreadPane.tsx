@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Bot, Paperclip, Send, Square, StopCircle, User, CircleAlert } from 'lucide-react'
+import { Bot, ChevronDown, Paperclip, Send, Square, StopCircle, User, CircleAlert } from 'lucide-react'
 import type { AgentCapabilities, AgentFiles, OutputFormat } from '../../api/agents'
 import type { ChatFile } from '../../api/chatFiles'
 import { useComposerAttachments } from '../../hooks/useComposerAttachments'
@@ -15,6 +15,7 @@ import {
   uploadAllowance,
 } from '../../lib/chatUploads'
 import { attachmentsForTurn } from '../../lib/filePreview'
+import { duration } from '../../lib/format'
 import { cn } from '../../lib/utils'
 import {
   streamSessionChat,
@@ -60,6 +61,7 @@ interface RenderedAssistant {
   attachments?: ChatFile[]
   /** Position in the sandbox wait line; set only while the run is queued. */
   queuedPosition?: number | null
+  persistedAnswer?: boolean
 }
 
 function fromPersisted(message: PlaygroundMessage): RenderedAssistant {
@@ -72,6 +74,7 @@ function fromPersisted(message: PlaygroundMessage): RenderedAssistant {
     cost_usd: message.cost_usd,
     format: message.output_format ?? 'markdown',
     attachments: message.attachments,
+    persistedAnswer: (message.status ?? 'completed') === 'completed',
   }
 }
 
@@ -138,14 +141,39 @@ const AssistantTurn = memo(function AssistantTurn({
   workspaceId: string | null
   canSave: boolean
 }) {
-  const events = collapseEvents(turn.events)
+  const confirmation = turn.events.find((event) => event.type === 'answer_confirmed')
+  const hasAnswer = Boolean(turn.content.trim() && (confirmation || turn.persistedAnswer))
+  const steps = collapseEvents(turn.events).filter(
+    (event) =>
+      event.type !== 'answer_confirmed' &&
+      event.type !== 'files_delivered' &&
+      event.type !== 'files_not_delivered'
+  )
+  const process = (
+    <>
+      {turn.reasoning && <ThinkingCard reasoning={turn.reasoning} live={streaming && !turn.content} />}
+      {steps.map((event, index) => (
+        <ActivityCard key={`${event.type}-${event.id ?? index}`} event={event} />
+      ))}
+    </>
+  )
   const files = attachmentsForTurn(turn.attachments, turn.events)
   return (
     <div className="flex min-w-0 max-w-[85%] flex-col">
-      {turn.reasoning && <ThinkingCard reasoning={turn.reasoning} live={streaming && !turn.content} />}
-      {events.map((event, index) => (
-        <ActivityCard key={`${event.type}-${event.id ?? index}`} event={event} />
-      ))}
+      {hasAnswer && (turn.reasoning || steps.length > 0) ? (
+        <details className="group mb-1.5">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-1 py-1.5 text-[11.5px] text-ink-muted focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+            <span>
+              {confirmation?.duration_ms != null
+                ? `Thought for ${duration(confirmation.duration_ms)}`
+                : 'Thought while answering'}
+            </span>
+            <span className="h-px min-w-5 flex-1 bg-line" aria-hidden />
+            <ChevronDown className="h-3 w-3 shrink-0 group-open:rotate-180" aria-hidden />
+          </summary>
+          {process}
+        </details>
+      ) : process}
       {turn.content ? (
         <AgentResponseRenderer
           format={turn.format}
@@ -163,6 +191,9 @@ const AssistantTurn = memo(function AssistantTurn({
           )}
         </p>
       ) : null}
+      {turn.events.filter((event) => event.type === 'files_not_delivered').map((event, index) => (
+        <ActivityCard key={index} event={event} />
+      ))}
       {workspaceId && files.length > 0 && (
         <AttachmentChips workspaceId={workspaceId} files={files} canSave={canSave} layout="chips" />
       )}

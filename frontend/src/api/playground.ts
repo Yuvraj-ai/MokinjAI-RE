@@ -26,6 +26,7 @@ export interface ActivityEvent {
     | 'unavailable'
     | 'files_delivered'
     | 'files_not_delivered'
+    | 'answer_confirmed'
   id?: string
   /** Only present when a tool call needed more than one attempt. */
   attempts?: number

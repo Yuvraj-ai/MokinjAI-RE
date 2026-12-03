@@ -1491,7 +1491,8 @@ async def stream_turn(
         last_flush = 0.0
 
         model_started = time.monotonic()
-        attempt_marks = (0, 0)
+        first_answer_text_at: float | None = None
+        attempt_marks = (0, 0, first_answer_text_at)
         async for event in graph.astream_events(
             {"messages": history}, version="v2", config=run_config()
         ):
@@ -1518,7 +1519,7 @@ async def stream_turn(
             if kind == "on_chat_model_start" and not nested:
                 # Where this model attempt's output starts, so a failed attempt can be
                 # dropped before its retry streams.
-                attempt_marks = (len(content_parts), len(reasoning_parts))
+                attempt_marks = (len(content_parts), len(reasoning_parts), first_answer_text_at)
 
             elif (
                 kind == "on_custom_event"
@@ -1527,7 +1528,7 @@ async def stream_turn(
             ):
                 # A subagent's retry stays inside its tool call; only the main model's
                 # failed attempt is dropped from the reply.
-                content_mark, reasoning_mark = attempt_marks
+                content_mark, reasoning_mark, first_answer_text_at = attempt_marks
                 del content_parts[content_mark:]
                 del reasoning_parts[reasoning_mark:]
                 if emit_content_reset:
@@ -1549,6 +1550,8 @@ async def stream_turn(
                     yield {"event": "reasoning", "data": {"delta": reasoning}}
                 delta = _message_text(chunk)
                 if delta:
+                    if emit_content_reset and first_answer_text_at is None and delta.strip():
+                        first_answer_text_at = time.monotonic()
                     streamed = True
                     content_parts.append(delta)
                     yield {"event": "token", "data": {"delta": delta}}
@@ -1565,6 +1568,7 @@ async def stream_turn(
                     # the client to drop it keeps the live bubble identical to
                     # the saved one (an OpenUI program must not start with prose).
                     content_parts.clear()
+                    first_answer_text_at = None
                     yield {"event": "content_reset", "data": {}}
                 run_id = str(event.get("run_id") or event.get("name", ""))
                 key = _tool_key(event)
@@ -1643,11 +1647,22 @@ async def stream_turn(
             yield {"event": "activity", "data": released}
 
         text = final_text or "".join(content_parts)
-        if not streamed and text:
+        if text and (not streamed or (emit_content_reset and not content_parts)):
             yield {"event": "token", "data": {"delta": text}}
+
+        answer_event = None
+        if emit_content_reset and text.strip():
+            # Only the completed graph can distinguish final text from pre-tool narration.
+            answer_event = {
+                "type": "answer_confirmed",
+                "duration_ms": int(((first_answer_text_at or time.monotonic()) - model_started) * 1000),
+            }
+            yield {"event": "activity", "data": answer_event}
 
         for file_event in await _deliver_once():
             yield {"event": "activity", "data": file_event}
+        if answer_event is not None:
+            activity.append(answer_event)
 
         cost = _cost(validated.profile, usage)
         await _write_assistant_message(

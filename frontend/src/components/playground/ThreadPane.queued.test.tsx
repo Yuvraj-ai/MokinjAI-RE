@@ -79,6 +79,41 @@ describe('ThreadPane queued state', () => {
   })
 })
 
+it('folds the process only when the answer is confirmed and lets the reader reopen it', async () => {
+  let startTool!: () => void
+  let finish!: () => void
+  const narration = new Promise<void>((resolve) => (startTool = resolve))
+  const confirmed = new Promise<void>((resolve) => (finish = resolve))
+  script = async function* () {
+    yield { type: 'reasoning', delta: 'Checking the source.' }
+    yield { type: 'token', delta: 'Let me look that up.' }
+    await narration
+    yield { type: 'content_reset' }
+    yield { type: 'activity', payload: { type: 'tool_end', kind: 'web', name: 'search', duration_ms: 900 } }
+    yield { type: 'token', delta: 'Here is the answer.' }
+    await confirmed
+    yield { type: 'activity', payload: { type: 'answer_confirmed', duration_ms: 4200 } }
+    await new Promise(() => {})
+  }
+  renderPane()
+
+  expect(await screen.findByText('Let me look that up.')).toBeTruthy()
+  expect(screen.queryByText(/Thought for/)).toBeNull()
+  await act(async () => startTool())
+  expect(await screen.findByText('Searched the web')).toBeTruthy()
+  expect(await screen.findByText('Here is the answer.')).toBeTruthy()
+  expect(screen.queryByText('Thought for 4.20s')).toBeNull()
+  expect(screen.queryByText('Let me look that up.')).toBeNull()
+
+  await act(async () => finish())
+  const summary = await screen.findByText('Thought for 4.20s')
+  const details = summary.closest('details')
+  expect(details?.open).toBe(false)
+  fireEvent.click(summary)
+  expect(details?.open).toBe(true)
+  expect(details?.contains(screen.getByText('Searched the web'))).toBe(true)
+})
+
 describe('ActivityCard resilience', () => {
   it('lists unavailable names with the warning tone', () => {
     const { container } = render(
