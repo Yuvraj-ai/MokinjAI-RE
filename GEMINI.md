@@ -59,7 +59,7 @@ cd backend && ./venv/bin/uvicorn app.main:app --reload --port 8001
 cd backend && ./venv/bin/alembic upgrade head
 
 # Seed admin user & default workspace (idempotent)
-backend/venv/bin/python backend/seed.py --generate-password
+backend/venv/bin/python backend/seed.py --email admin@example.com --generate-password
 
 # Frontend dev / build
 cd frontend && npm run dev
