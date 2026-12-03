@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Schema parity on model or migration save",
+      "description": "When a SQLAlchemy model or an Alembic migration changes, build a scratch database from the migrations and compare it column by column with the models (test_schema_parity.py). Catches a model column without a migration, or a migration out of step with the models, before it reaches the hosted Neon database. Needs the local Postgres test database (mokinjay_test).",
+      "trigger": "PostFileSave",
+      "matcher": "backend/(app/models|alembic/versions)/[^/]+\\.py$",
+      "action": {
+        "type": "command",
+        "command": "cd backend && ./venv/bin/python -m pytest unit_tests/test_schema_parity.py -q -p no:cacheprovider"
+      },
+      "timeout": 180
+    }
+  ]
+}
