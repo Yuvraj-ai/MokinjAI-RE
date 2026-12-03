@@ -73,8 +73,7 @@ mokinjay project/
 │   ├── store/  lib/  hooks/  types/
 ├── docker/                  # Dockerfile.backend, Dockerfile.frontend, Dockerfile.sandbox
 ├── neon.ts, hello.ts        # Neon config (Postgres, object storage bucket, starter function)
-├── render.yaml              # Render blueprint from the test deployment (not deployed)
-├── deployment.md            # How the test deployment was set up; reference only
+├── render.yaml              # Render blueprint for a future deployment (not deployed)
 ├── run_mokinjay.sh          # One-command local start
 └── .env.example             # Environment template
 ```

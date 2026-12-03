@@ -23,7 +23,7 @@ description: Map of the local-only docs/ tree (plans, specs, ADRs, manuals, runb
 
 ## Tracked deployment files
 
-`deployment.md`, `render.yaml`, `backend/deploy/`, and `docker/` are tracked. `deployment.md`, `render.yaml` and `backend/deploy/` describe the owner's test deployment of this project (Render + Supabase); this repository is not deployed.
+`render.yaml`, `backend/deploy/`, and `docker/` are tracked. `render.yaml` and `backend/deploy/` are templates for a future deployment (Render, a remote sandbox daemon); this repository is not deployed.
 
 ## Guidance
 

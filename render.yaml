@@ -1,4 +1,4 @@
-# Render Blueprint — test deployment.
+# Render Blueprint — template for a future deployment.
 # Runbook and the values you must fill in by hand: docs/guides/deploy-render.md
 # (local-only — docs/ is gitignored). All compute resources share one region.
 

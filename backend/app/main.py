@@ -191,7 +191,7 @@ async def health_check():
 
 @app.get("/health/db")
 async def health_db():
-    """The keep-alive probe: Render awake and Supabase not paused.
+    """The keep-alive probe: the host awake and the database not paused.
 
     Catch broadly on purpose: the probe's job is to answer, not to classify driver
     errors, and the body must never carry the DSN. The log line is where detail goes.
