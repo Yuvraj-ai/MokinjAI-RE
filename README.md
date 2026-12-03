@@ -83,69 +83,72 @@ mokinjay project/
 | Software | Version | Required For |
 |----------|---------|-------------|
 | Python | 3.12+ | Backend |
-| Node.js | 20+ | Frontend |
+| Node.js | 20.19+ on 20.x, or 22.12+ | Frontend |
 | PostgreSQL | 14+ | Database (local, or a hosted URL) |
 | Redis | 7+ | Public API rate limiter (fails open without it) |
 | Docker | 20+ | Sandbox containers (optional; a subprocess fallback exists) |
 
 ## Setup & Run
 
-### Quick Start
+### Local setup
+
+Start PostgreSQL and create an empty database named `mokinjay`. For example, if your local PostgreSQL role has permission to create databases, run `createdb mokinjay`.
+
+From the repository root, run:
 
 ```bash
 cp .env.example .env
-# Set at least:
-#   DATABASE_URL=<PostgreSQL URL>
-#   JWT_SECRET_KEY=<python scripts/generate_jwt_secret.py>
-#   LLM_ENCRYPTION_KEY=<python scripts/generate_fernet_key.py>
-
-./run_mokinjay.sh
+python3 scripts/generate_jwt_secret.py >> .env
+python3 scripts/generate_fernet_key.py >> .env
 ```
 
-The script starts Redis, the backend on port 8001, a Celery worker and the frontend on port 5173. It does not run migrations. Run them yourself first (see below). Then open **http://localhost:5173**.
-
-### Manual Setup
+Edit `DATABASE_URL` in `.env` to point to the database you created, with your PostgreSQL role and password if required. The example URL shows the expected format.
 
 ```bash
-# Backend
 cd backend
 python3 -m venv venv
-./venv/bin/pip install -r requirements.txt
-
-# Migrations. Alembic reads DATABASE_URL from the repo-root .env and refuses a
-# remote host unless ALLOW_REMOTE_MIGRATIONS=1 is set.
+./venv/bin/python -m pip install -r requirements.txt
 ./venv/bin/alembic upgrade head
-
-# Admin user and Default workspace (idempotent)
-./venv/bin/python seed.py --generate-password
-
-# API server (port 8001, not 8000)
-./venv/bin/uvicorn app.main:app --reload --port 8001
+./venv/bin/python seed.py --email admin@example.com --generate-password
+./venv/bin/uvicorn app.main:app --port 8001
 ```
+
+In a second terminal, from the repository root:
 
 ```bash
-# Frontend
 cd frontend
-npm install          # set OPENUI_TELEMETRY_DISABLED=1 to skip OpenUI install telemetry
-npm run dev          # http://localhost:5173, proxies /api to 8001
+OPENUI_TELEMETRY_DISABLED=1 npm ci
+npm run dev
 ```
+
+Open [the login page](http://localhost:5173/login) and sign in as `admin@example.com` with the password printed by the seed command. Check [database health](http://localhost:8001/health/db) if the login fails. To run an agent, add a model provider with your API key under **Models**, then choose one model in **Agents**. Redis enables rate limiting for public API keys.
+
+For local Docker-backed Python tools, build the sandbox image from the repository root with `docker build -f docker/Dockerfile.sandbox -t mokinjay-sandbox:1 .`. To use the convenience launcher on Linux after setting up and seeding the database, stop the two servers and run `bash run_mokinjay.sh`. The launcher starts Redis and the legacy Celery worker as well.
 
 ### Tests
 
+Create a separate local database, for example `createdb mokinjay_test`, and set `TEST_DATABASE_URL` in `.env`. Its database name must end in `_test`. The suite truncates its tables. The schema parity check also needs permission to create a temporary database.
+
 ```bash
-# Backend: needs a local PostgreSQL database whose name ends in _test (it truncates tables)
+# Backend
 cd backend && ./venv/bin/python -m pytest unit_tests/ -q -m "not docker"
 
 # Frontend
 cd frontend && npm test
 ```
 
-### Docker (Full Stack)
+### Docker Compose
+
+Create `.env` and generate keys as above. The Compose services supply their own database URL. Use an empty local database volume for the first setup.
 
 ```bash
-cp .env.example .env
-docker-compose up --build
+docker compose up -d --wait postgres redis
+docker compose run --rm -e ALLOW_REMOTE_MIGRATIONS=1 backend alembic upgrade head
+docker compose run --rm backend python seed.py --yes --email admin@example.com --generate-password
+docker compose up --build
 ```
+
+The migration and seed commands explicitly allow the PostgreSQL container hostname on the local Compose network. The application is available at [localhost:5173](http://localhost:5173).
 
 ## Environment Variables
 
