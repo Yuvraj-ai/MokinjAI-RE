@@ -1,12 +1,13 @@
-# Deployment record — Mokinjay demo (earlier repository)
+# Deployment record — Mokinjay test deployment
 
-> **This repository has no deployment.** This file records how the user's *earlier*
-> Mokinjay repository was deployed (Render, Supabase, Backblaze B2, InstaBox). It is
-> kept as reference for a future deployment of this repository. Nothing here runs from
-> this repository, and pushing this repository deploys nothing. This repository's
-> database is Neon (see the repo-root `.env` and `neon.ts`).
+> **This repository has no deployment.** This file records how the owner tested a
+> deployment of this same project from a separate repository (Render, Supabase,
+> Backblaze B2, InstaBox). It is kept as reference for a future deployment of this
+> repository. Nothing here runs from this repository, and pushing this repository
+> deploys nothing. This repository's database is Neon (see the repo-root `.env` and
+> `neon.ts`).
 
-**Status (earlier repository):** live and verified — core flow, cloud imports and sandbox execution work end to end.
+**Status (test deployment):** live and verified — core flow, cloud imports and sandbox execution work end to end.
 **Last updated:** 2026-11-20.
 **Decision record:** `docs/guides/deployment-architecture.md` (local-only, authoritative for *why*).
 **Runbooks:** `docs/guides/deploy-render.md`, `backend/deploy/README-sandbox-daemon.md`.

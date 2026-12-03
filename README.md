@@ -1,8 +1,10 @@
 # Project Mokinjay — AI Agent Platform as a Service
 
+See the [Kiro Pro+ one-shot work summary](KIRO-ONESHOT.md).
+
 Mokinjay is an **AI agent platform as a service**. Users build customized AI agents from a per-workspace resource library (system prompts, LLM profiles, structured outputs, tools, skills, connectors, files and data sources), then expose each agent as an API endpoint. External applications such as chatbots, CRMs and dashboards call that endpoint with an API key and get AI features without building an AI stack.
 
-**The agent is the product.** The resource library feeds agent construction, and API exposure is the delivery mechanism. The Playground exists to test agents. The visual workflow canvas is a legacy feature, kept working but no longer developed.
+**The agent is the product.** The resource library feeds agent construction, and API exposure is the delivery mechanism. The Playground exists to test agents. The visual workflow canvas is deprecated. Creating and running workflows is disabled.
 
 **Flow: build an agent → expose it with an API key → an external app calls it.**
 
@@ -71,8 +73,8 @@ mokinjay project/
 │   ├── store/  lib/  hooks/  types/
 ├── docker/                  # Dockerfile.backend, Dockerfile.frontend, Dockerfile.sandbox
 ├── neon.ts, hello.ts        # Neon config (Postgres, object storage bucket, starter function)
-├── render.yaml              # Render blueprint kept from the earlier repository (not deployed)
-├── deployment.md            # How the earlier repository was deployed; reference only
+├── render.yaml              # Render blueprint from the test deployment (not deployed)
+├── deployment.md            # How the test deployment was set up; reference only
 ├── run_mokinjay.sh          # One-command local start
 └── .env.example             # Environment template
 ```
@@ -271,7 +273,7 @@ FastAPI (uvicorn, port 8001) ──────────────┘
 
 ## License
 
-This project is for personal/educational use.
+Released under the [MIT License](LICENSE).
 
 ---
 

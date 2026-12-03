@@ -10,22 +10,20 @@ description: Map of the local-only docs/ tree (plans, specs, ADRs, manuals, runb
 
 | Path | Contents |
 |---|---|
-| `docs/reference/decisions.md` | Full ADRs with context and "what would change it". |
+| [KIRO-ONESHOT.md](../../KIRO-ONESHOT.md) | Consolidated implementation summary. |
+| `docs/reference/decisions.md` | Detailed public API and OpenUI decisions, with a link to architecture steering. |
 | `docs/reference/project-status.md` | Feature table, completed work, known gaps. |
-| `docs/reference/backend-issues.md` | Resolved backend defects (OTP bugs, token expiry) and open-issue pointer. |
-| `docs/superpowers/ROADMAP.md` | Build tracker: built / tested / verified per feature, cross-document issues. |
-| `docs/superpowers/specs/` | Design specs per feature. Phase 3 early specs are VOID. |
+| `docs/superpowers/ROADMAP.md` | Build tracker: built / tested / verified per feature. |
+| `docs/superpowers/specs/` | Design specs per feature. |
 | `docs/superpowers/plans/` | Implementation plans per feature. |
-| `docs/directives/agent-creation.md` | Owner's original agent-creation directions and detailed spec (two-pane config window: parameters left, configuration right). |
 | `docs/guides/backend-manual/` | 18-chapter backend manual (stack, config, models, auth, routers, sandbox, engine, migrations, recipes, verification, watch-outs). |
 | `docs/guides/frontend-manual/` | Frontend manual (stack, Vite proxy, styling, API layer, stores, hooks, pages, canvas, UI flows). |
 | `docs/guides/agent-workflow-manual.md` | Safe operating procedure for agents in this repo. |
 | `docs/guides/deployment-architecture.md`, `deploy-render.md`, `admin-otp-setup.md` | Hosting decisions, Render runbook, OTP setup. |
-| `docs/plans/agent-builder-plan/` | Historical preliminary design. Not current architecture. |
 
 ## Tracked deployment files
 
-`deployment.md`, `render.yaml`, `backend/deploy/`, and `docker/` are tracked. `deployment.md`, `render.yaml` and `backend/deploy/` describe the earlier repository's deployment; this repository is not deployed.
+`deployment.md`, `render.yaml`, `backend/deploy/`, and `docker/` are tracked. `deployment.md`, `render.yaml` and `backend/deploy/` describe the owner's test deployment of this project (Render + Supabase); this repository is not deployed.
 
 ## Guidance
 

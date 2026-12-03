@@ -12,11 +12,9 @@ description: Current feature status, known gaps, and what is shipped vs deferred
 2. **Agent runtime and sandbox** — complete.
 3. **Agent creation, Playground, public API exposure** — complete.
 
-The earlier Phase 3 design specs were voided by the owner. They are research records only, never to be built from. The shipped design came from the later agent-creation plan, Playground spec, and API-keys spec.
-
 ## Shipped
 
-Sessions, PostgreSQL-only, structured outputs, LLM profiles, prompt token counts, repo hygiene guards, workspaces, legacy workflows and engine (deprecated, see below), executions, auth/RBAC, tools, skills, seed script, connectors, file library (replaced the original Knowledge Base), data sources (Postgres, MySQL, MongoDB find-only), Docker sandbox, agents, Playground, API keys with public `/v1`, remote sandbox host (InstaBox daemon), S3-compatible object storage, Render deployment config (used by the earlier repository; this one is not deployed), and cloud file import (OneDrive OAuth per user, Google Picker) through one `import_document()` path.
+Sessions, PostgreSQL-only, structured outputs, LLM profiles, prompt token counts, repo hygiene guards, workspaces, legacy workflows and engine (deprecated, see below), executions, auth/RBAC, tools, skills, seed script, connectors, workspace file library, data sources (Postgres, MySQL, MongoDB find-only), Docker sandbox, agents, Playground, API keys with public `/v1`, remote sandbox host (InstaBox daemon), S3-compatible object storage, Render deployment config (used for the owner's test deployment of this project; this repository is not deployed), and cloud file import (OneDrive OAuth per user, Google Picker) through one `import_document()` path.
 
 ## Workflows (deprecated, non-functional)
 
@@ -74,7 +72,7 @@ Office image (file handling area d): shipped. LibreOffice image with a pinned pa
 
 - A tool card that failed on every attempt reads "Called X after N attempts"; only its red icon marks the failure.
 - If the cleanup write after a busy refusal fails, the client does not receive the `sandbox_busy` event.
-- Three documents copied from the earlier repository's Supabase into Neon have no bytes in Neon storage (they exist only in that deployment's B2 bucket). Runs that attach them report them as unavailable.
+- Three documents copied from the test deployment's Supabase into Neon have no bytes in Neon storage (they exist only in that deployment's B2 bucket). Runs that attach them report them as unavailable.
 - The Playground's waiting line can linger briefly after Stop or an early error until the session refetches.
 - The sandbox queue is in-process; with several API workers each has its own queue.
 - Sandbox hardening flags (capabilities, pids and ulimits, hardened tmpfs, environment allow-list) and host-side output caps are shipped; the model-visible output caps arrive with the file tools. A remote sandbox host needs a Docker CLI that accepts these flags.
@@ -93,12 +91,12 @@ Office image (file handling area d): shipped. LibreOffice image with a pinned pa
 
 ## Nothing is waiting on the user
 
-No pending decisions. Do not re-propose the voided specs. Do not invent API-exposure directions; ask.
+No pending decisions. Ask before changing the public API direction.
 
 ## Deployment and database
 
 This repository has no deployment. Pushing it deploys nothing.
 
-Database and storage: a Neon project (`mokinjay-sg`, region AWS Singapore `aws-ap-southeast-1`, branch `main`; `neon.ts`: Postgres, an `assets` Object Storage bucket, a starter `hello` function). The repo-root `.env` points at it, and it is at the latest migration. It holds a one-time copy of the earlier repository's Supabase data; Supabase is left untouched.
+Database and storage: a Neon project (`mokinjay-sg`, region AWS Singapore `aws-ap-southeast-1`, branch `main`; `neon.ts`: Postgres, an `assets` Object Storage bucket, a starter `hello` function). The repo-root `.env` points at it, and it is at the latest migration. It holds a one-time copy of the test deployment's Supabase data; Supabase is left untouched.
 
-`deployment.md`, `render.yaml` and `backend/deploy/` record how the earlier Mokinjay repository was deployed (Render static site and API, Supabase Postgres via session pooler, Backblaze B2 uploads, a sandbox daemon on an InstaBox VM reached by `InstaboxBackend` over HMAC-signed HTTP). They are reference for a future deployment of this repository, not a live setup. No secrets belong in the repo.
+`deployment.md`, `render.yaml` and `backend/deploy/` record the owner's test deployment of this project (Render static site and API, Supabase Postgres via session pooler, Backblaze B2 uploads, a sandbox daemon on an InstaBox VM reached by `InstaboxBackend` over HMAC-signed HTTP). They are reference for a future deployment of this repository, not a live setup. No secrets belong in the repo.

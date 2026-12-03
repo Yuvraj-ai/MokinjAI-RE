@@ -6,7 +6,7 @@ description: Condensed architecture decision records for Mokinjay (ADR-000 to AD
 
 # Architecture decisions (condensed)
 
-The full records live in the local-only `docs/reference/decisions.md`. Each decision lists what would change it; consult it before reversing one.
+See the [implementation summary](../../KIRO-ONESHOT.md) for system details. The local-only `docs/reference/decisions.md` covers the public API and OpenUI in more depth.
 
 | ADR | Decision |
 |---|---|
