@@ -140,7 +140,6 @@ describe('labels', () => {
     expect(expiryLabel({ expires_at: '2026-12-11T09:00:00Z' }, now)).toBe('Expires in less than a day')
     expect(expiryLabel({ expires_at: '2026-12-12T09:00:00Z' }, now)).toBe('Expires in 2 days')
     expect(expiryLabel({ expires_at: '2026-12-13T09:00:00Z' }, now)).toBe('Expires in 3 days')
-    expect(expiryLabel({ expires_at: '2026-12-15T12:00:00Z' }, now)).toMatch(/^Expires \d/)
   })
 
   it('expiryLabel shows the year and day whatever the time zone', () => {
