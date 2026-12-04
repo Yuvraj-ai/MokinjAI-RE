@@ -1,3 +1,4 @@
+import { showDemoLock, useDemo } from '../components/demo/DemoAccess'
 import { useEffect, useState } from 'react'
 import { Plug, Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { listWorkspaces } from '../api/workspaces'
@@ -46,6 +47,7 @@ const FIELD_LABELS: Record<string, string> = {
 }
 
 export default function ConnectorsPage() {
+  const demo = useDemo()
   const [tab, setTab] = useState('library')
   const [query, setQuery] = useState('')
   const [custom, setCustom] = useState<Connector | null | undefined>(undefined)
@@ -117,6 +119,7 @@ export default function ConnectorsPage() {
   }
 
   const handleSave = async () => {
+    if (demo && entry?.transport === "stdio") return void showDemoLock()
     if (!workspaceId || !entry) return
     setSaving(true)
     setFormError(null)
@@ -273,13 +276,17 @@ export default function ConnectorsPage() {
                   value={entryId}
                   disabled={editingId !== null}
                   onChange={(event) => {
+                    const selected = usable.find((item) => item.id === event.target.value)
+                    if (demo && selected?.transport === 'stdio') return void showDemoLock()
                     setEntryId(event.target.value)
                     setConfig({})
                     setSecret('')
                   }}
                 >
                   {usable.map((item) => (
-                    <option key={item.id} value={item.id}>{item.display_name}</option>
+                    <option key={item.id} value={item.id}>
+                      {item.display_name}{demo && item.transport === 'stdio' ? ' (sign in required)' : ''}
+                    </option>
                   ))}
                 </Select>
               </div>

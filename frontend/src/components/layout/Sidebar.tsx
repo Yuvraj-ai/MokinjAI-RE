@@ -1,3 +1,4 @@
+import { useDemo } from '../demo/DemoAccess'
 import { useState, useRef, useCallback } from 'react'
 import { NavLink } from 'react-router-dom'
 import { LayoutDashboard, ScrollText, GitBranch, FileText, Bot, Braces, FolderOpen, Database, BookOpen, Wrench, Plug, Cpu, MessagesSquare, KeyRound } from 'lucide-react'
@@ -32,6 +33,7 @@ interface SidebarProps {
 }
 
 export default function Sidebar({ open }: SidebarProps) {
+  const demo = useDemo()
   const [hoverExpanded, setHoverExpanded] = useState(false)
   const collapseTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -71,7 +73,7 @@ export default function Sidebar({ open }: SidebarProps) {
           'bg-surface border-r border-line',
           'flex flex-col shrink-0',
           'transition-all duration-200 ease-out',
-          'h-[calc(100vh-3rem)]',
+          'h-full overflow-y-auto',
         )}
         data-od-id="sidebar"
       >
@@ -85,7 +87,7 @@ export default function Sidebar({ open }: SidebarProps) {
                   </p>
                 )}
                 <div className="space-y-0.5">
-                  {section.items.map((item) => (
+                  {section.items.filter((item) => !demo || !item.deprecated).map((item) => (
                     <NavLink
                       key={item.to}
                       to={item.to}

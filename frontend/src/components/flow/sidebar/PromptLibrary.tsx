@@ -1,3 +1,6 @@
+import Modal from '../../ui/Modal'
+import { toast } from '../../../lib/toast'
+import { showDemoLock, useDemo } from '../../demo/DemoAccess'
 import { useState, useEffect, useCallback } from 'react'
 import { Plus, FileText } from 'lucide-react'
 import { listPrompts, type PromptTemplate } from '../../../api/prompts'
@@ -12,6 +15,7 @@ interface PromptLibraryProps {
 }
 
 export default function PromptLibrary({ workspaceId, fullPage }: PromptLibraryProps) {
+  const demo = useDemo()
   const [prompts, setPrompts] = useState<PromptTemplate[]>([])
   const [loading, setLoading] = useState(true)
   const [editing, setEditing] = useState<PromptTemplate | null>(null)
@@ -65,7 +69,11 @@ export default function PromptLibrary({ workspaceId, fullPage }: PromptLibraryPr
               Create and manage reusable prompts for your AI agents
             </p>
           </div>
-          <Button onClick={() => { setEditing(null); setShowEditor(true) }}>
+          <Button onClick={() => {
+            if (demo && prompts.length >= 10) return void toast.info('Demo limit reached', 'This workspace can hold 10 prompts.')
+            setEditing(null)
+            setShowEditor(true)
+          }}>
             <Plus className="w-4 h-4" aria-hidden /> Create Prompt
           </Button>
         </div>
@@ -90,7 +98,13 @@ export default function PromptLibrary({ workspaceId, fullPage }: PromptLibraryPr
           </div>
         )}
 
-        {showEditor && (
+        {showEditor && editing && demo?.demo_locked_ids?.includes(editing.id) ? (
+          <Modal open onClose={() => setShowEditor(false)} title={editing.name} description={editing.description ?? undefined}
+            footer={<><Button variant="ghost" onClick={showDemoLock}>Edit</Button><Button onClick={() => setShowEditor(false)}>Close</Button></>}
+          >
+            <p className="whitespace-pre-wrap rounded-lg border border-line bg-surface-muted p-4 text-sm leading-relaxed text-ink">{editing.content}</p>
+          </Modal>
+        ) : showEditor && (
           <PromptEditor workspaceId={workspaceId} prompt={editing}
             onClose={() => { setShowEditor(false); setEditing(null) }}
             onSaved={handleSaved} />

@@ -188,6 +188,22 @@ When every sandbox in the workspace is busy, a `/v1/chat` request waits for up t
 
 6. **Watch usage** on the dashboard and in **Activity Logs**.
 
+### Public demo
+
+Open `/demo` on the frontend and choose **Enter Demo Mode**. Each guest gets a private
+workspace with two starter agents, sample documents and a disabled example API key.
+The workspace and any saved credentials expire five hours after entry.
+
+To enable it on Render, add these variables to the **API** service and deploy both services.
+
+- `DEMO_ENABLED=true`
+- `DEMO_MODELS` as a JSON array with exactly two connections. Each entry needs
+  `name`, `provider`, `model_id`, and `api_key`. Optional fields include
+  `context_window`, `input_modalities`, `input_price_per_million`, and
+  `output_price_per_million`. Store this value in Render's environment settings.
+- Use dedicated provider credentials with spend limits and models that support tool calls.
+  An explicit `SANDBOX_BACKEND=instabox` or `docker` is required for the demo's file tools.
+
 ## API Endpoints
 
 Internal routes are workspace-scoped and use session JWTs. `W` below stands for `/api/workspaces/{workspace_id}`.

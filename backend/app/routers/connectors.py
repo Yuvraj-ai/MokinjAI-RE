@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.crypto import decrypt_api_key, encrypt_api_key
 from app.database import async_session, get_db
 from app.logging import logger
+from app.middleware.demo import DEMO_LOCKED
 from app.middleware.auth import get_current_user
 from app.middleware.rbac import require_workspace_role
 from app.models.connector import ConnectorGrant, ConnectorInstance
@@ -35,7 +36,7 @@ from app.services.custom_mcp_oauth import (
     FLOW_SECONDS, ConnectorOAuth, GrantStorage, await_callback, complete_flow, open_flow,
     redirect_uri, revoke_grant, set_flow_state,
 )
-from app.utils.errors import BadRequestException, ConflictException, NotFoundException
+from app.utils.errors import BadRequestException, ConflictException, ForbiddenException, NotFoundException
 
 router = APIRouter()
 
@@ -47,12 +48,14 @@ def _entry_for(connector_type: str) -> CatalogEntry:
     return entry
 
 
-def _assert_supported(entry: CatalogEntry) -> None:
+def _assert_supported(entry: CatalogEntry, user: User) -> None:
     """OAuth is declared in the catalog and refused on every write path.
 
     Refusing rather than hiding the entries means the catalog stays a complete
     statement of what exists, and adding OAuth later changes this one predicate.
     """
+    if user.demo_expires_at is not None and entry.transport == "stdio":
+        raise ForbiddenException(DEMO_LOCKED)
     if entry.auth_type == "oauth":
         raise BadRequestException(
             f"{entry.display_name} signs in with OAuth, which is not supported yet."
@@ -269,7 +272,7 @@ async def create_connector(
         config, encrypted, _ = _custom_config(request, current_user.id)
     else:
         entry = _entry_for(request.connector_type)
-        _assert_supported(entry)
+        _assert_supported(entry, current_user)
         secret = request.auth_secret.strip()
         _assert_secret_matches(entry, secret)
         _assert_config_is_complete(entry, request.config)
@@ -328,7 +331,7 @@ async def update_connector(
             await db.execute(delete(ConnectorGrant).where(ConnectorGrant.connector_id == instance.id))
     else:
         entry = _entry_for(instance.connector_type)
-        _assert_supported(entry)
+        _assert_supported(entry, current_user)
         secret = request.auth_secret.strip()
         _assert_secret_matches(entry, secret, is_update=True)
         _assert_config_is_complete(entry, request.config)
@@ -392,7 +395,7 @@ async def test_connector(
     oauth = None
     snapshot = (instance.config, instance.auth_encrypted)
     if instance.connector_type != "custom_mcp":
-        _assert_supported(_entry_for(instance.connector_type))
+        _assert_supported(_entry_for(instance.connector_type), current_user)
     elif instance.auth_scope == "user":
         grant = await db.get(ConnectorGrant, (instance.id, current_user.id))
         if grant is None or not grant.credentials:

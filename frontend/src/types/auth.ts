@@ -5,6 +5,8 @@ export interface User {
   avatar_url: string | null
   is_superuser: boolean
   created_at: string
+  demo_expires_at?: string | null
+  demo_locked_ids?: string[] | null
 }
 
 export interface LoginRequest {

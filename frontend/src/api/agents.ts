@@ -1,5 +1,18 @@
 import apiClient from './client'
 
+export async function updateAgentPrompt(
+  workspaceId: string,
+  agentId: string,
+  systemPrompt: string,
+  sourcePromptId: string | null,
+): Promise<Agent> {
+  const response = await apiClient.patch<Agent>(`/api/workspaces/${workspaceId}/agents/${agentId}/prompt`, {
+    system_prompt: systemPrompt,
+    source_prompt_id: sourcePromptId,
+  })
+  return response.data
+}
+
 export interface AgentTemperature {
   supported: boolean
   minimum: number

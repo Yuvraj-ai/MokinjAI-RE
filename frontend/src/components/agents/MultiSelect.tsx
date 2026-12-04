@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Check, Search } from 'lucide-react'
 import type { AgentOption } from '../../api/agents'
-import { Checkbox } from '../ui/Controls'
 import { cn } from '../../lib/utils'
 
 interface MultiSelectProps {
@@ -50,6 +49,7 @@ export default function MultiSelect({
         <div className="flex items-center gap-2 border-b border-line px-3 py-2">
           <Search className="h-3.5 w-3.5 text-ink-subtle" />
           <input
+            data-demo-view
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={`Search ${label.toLowerCase()}…`}
@@ -65,6 +65,8 @@ export default function MultiSelect({
               <li key={option.id}>
                 <button
                   type="button"
+                  role="checkbox"
+                  aria-checked={selected}
                   disabled={blocked}
                   onClick={() => toggle(option.id)}
                   className={cn(
@@ -72,8 +74,11 @@ export default function MultiSelect({
                     blocked ? 'opacity-40' : selected ? 'bg-surface-muted' : 'hover:bg-surface-muted',
                   )}
                 >
-                  <span className="mt-0.5 shrink-0">
-                    <Checkbox checked={selected} onChange={() => toggle(option.id)} disabled={blocked} />
+                  <span aria-hidden className={cn(
+                    'mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border',
+                    selected ? 'border-primary bg-primary text-primary-fg' : 'border-line-strong bg-surface',
+                  )}>
+                    {selected && <Check className="h-3 w-3" strokeWidth={3} />}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13px] text-ink">

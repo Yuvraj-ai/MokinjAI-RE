@@ -1,3 +1,4 @@
+import { DemoReadOnly, showDemoLock, useDemo } from '../demo/DemoAccess'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Plus } from 'lucide-react'
 import Button from '../ui/Button'
@@ -88,6 +89,8 @@ interface ProviderFormProps {
 }
 
 export default function ProviderForm({ workspaceId, provider, onClose, onSaved, onSynced }: ProviderFormProps) {
+  const demo = useDemo()
+  const locked = !!provider && !!demo?.demo_locked_ids?.includes(provider.id)
   const editing = provider !== null
   const [name, setName] = useState(provider?.name ?? '')
   const [kind, setKind] = useState<LlmProvider>(provider?.provider ?? 'openai')
@@ -340,16 +343,17 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved, 
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={editing ? 'Edit connection' : 'Add connection'}
+        aria-label={locked ? 'Example connection' : editing ? 'Edit connection' : 'Add connection'}
         className="relative bg-surface border border-line rounded-2xl shadow-drawer w-full max-w-2xl max-h-[90vh] flex flex-col animate-scale-in"
       >
         <div className="px-6 pt-5 pb-1 shrink-0">
-          <h2 className="text-base font-semibold text-ink">{editing ? 'Edit connection' : 'Add connection'}</h2>
+          <h2 className="text-base font-semibold text-ink">{locked ? 'Example connection' : editing ? 'Edit connection' : 'Add connection'}</h2>
           <p className="mt-1 text-sm text-ink-muted">
             One provider key and base URL, with the models you want agents to use.
           </p>
         </div>
         <div data-testid="provider-form-body" className="min-h-0 flex-1 overflow-y-auto">
+        <DemoReadOnly locked={locked}>
         <fieldset disabled={phase === 'testing'} className="px-6 py-4 space-y-4 min-w-0 border-0 m-0">
           {errorBanner && (
             <div role="alert" className="rounded-lg border border-status-error/40 bg-status-error-soft px-3 py-2 text-sm text-status-error">
@@ -377,7 +381,7 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved, 
                 disabled={editing}
                 onChange={(e) => changeKind(e.target.value as LlmProvider)}
               >
-                {PROVIDERS.map((p) => (
+                {PROVIDERS.filter((p) => locked || !demo || p.value !== 'custom').map((p) => (
                   <option key={p.value} value={p.value}>
                     {p.label}
                   </option>
@@ -473,12 +477,13 @@ export default function ProviderForm({ workspaceId, provider, onClose, onSaved, 
             )}
           </div>
         </fieldset>
+        </DemoReadOnly>
         </div>
         <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-line shrink-0">
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={() => void submit()} loading={phase === 'testing'} disabled={phase === 'testing'}>
+          <Button onClick={() => locked ? showDemoLock() : void submit()} loading={phase === 'testing'} disabled={phase === 'testing'}>
             {test.label}
           </Button>
         </div>

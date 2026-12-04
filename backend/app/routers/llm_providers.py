@@ -651,6 +651,11 @@ async def list_providers(
     return ProviderListResponse(providers=[_to_response(r) for r in rows], total=total)
 
 
+def _restrict_demo_provider(user: User, request: ProviderTestRequest) -> None:
+    if user.demo_expires_at is not None and (request.base_url or request.provider == "custom"):
+        raise BadRequestException("Demo mode supports hosted providers with their default URLs.")
+
+
 @router.post("/test", response_model=ProviderTestResponse)
 async def test_new_provider(
     workspace_id: str,
@@ -659,6 +664,7 @@ async def test_new_provider(
     _member: WorkspaceMember = Depends(require_workspace_role("editor")),
     db: AsyncSession = Depends(get_db),
 ):
+    _restrict_demo_provider(current_user, request)
     logger.info(f"Testing LLM provider '{request.name}' for user {current_user.id}")
     return await _run_test(db, workspace_id, request, None)
 
@@ -672,6 +678,7 @@ async def test_existing_provider(
     _member: WorkspaceMember = Depends(require_workspace_role("editor")),
     db: AsyncSession = Depends(get_db),
 ):
+    _restrict_demo_provider(current_user, request)
     existing = await _load_connection(db, workspace_id, provider_id)
     logger.info(f"Retesting LLM provider {provider_id} for user {current_user.id}")
     return await _run_test(db, workspace_id, request, existing)

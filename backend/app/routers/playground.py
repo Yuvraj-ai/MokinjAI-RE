@@ -19,6 +19,8 @@ from sqlalchemy.orm import selectinload
 
 from app.database import get_db
 from app.logging import logger
+from app.middleware.demo import lock_demo_workspace
+from app.models.user import User
 from app.middleware.rbac import require_workspace_role
 from app.models.agent import Agent
 from app.models.chat import ChatMessage, ChatSession
@@ -378,6 +380,16 @@ async def create_session(
     db: AsyncSession = Depends(get_db),
 ):
     await _load_agent(db, workspace_id, request.agent_id)
+    user = await db.get(User, member.user_id)
+    if user is not None and user.demo_expires_at is not None:
+        await lock_demo_workspace(db, workspace_id)
+        old_sessions = await db.scalars(
+            select(ChatSession).where(ChatSession.workspace_id == workspace_id, ChatSession.agent_id == request.agent_id)
+            .order_by(ChatSession.created_at.desc(), ChatSession.id.desc()).offset(9)
+        )
+        for old in old_sessions:
+            await mark_session_files_deleted(db, old.id)
+            await db.delete(old)
     row = ChatSession(
         workspace_id=workspace_id,
         agent_id=request.agent_id,

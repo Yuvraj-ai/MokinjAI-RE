@@ -63,6 +63,9 @@ async def execution_websocket(websocket: WebSocket, execution_id: str):
             logger.warning(f"WebSocket auth failed for execution {execution_id}")
             await websocket.close(code=4001)
             return
+        if user.demo_expires_at is not None:
+            await websocket.close(code=4003)
+            return
         session_id = session.id
 
         # A live session proves identity, not the right to watch. The caller must

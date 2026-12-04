@@ -1,3 +1,4 @@
+import { showDemoLock, useDemo } from '../components/demo/DemoAccess'
 import { useCallback, useEffect, useState } from 'react'
 import { Cpu, Pencil, Plus, Trash2 } from 'lucide-react'
 import { listWorkspaces } from '../api/workspaces'
@@ -21,6 +22,7 @@ const PROVIDER_LABELS: Record<string, string> = {
 const MAX_CHIPS = 8
 
 export default function ModelsPage() {
+  const demo = useDemo()
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const [providers, setProviders] = useState<Provider[]>([])
   const [loading, setLoading] = useState(true)
@@ -66,7 +68,13 @@ export default function ModelsPage() {
             Provider connections and the models agents can run on.
           </p>
         </div>
-        <Button onClick={() => setForm({ provider: null })} disabled={!workspaceId}>
+        <Button onClick={() => {
+          if (demo && providers.length >= 4) {
+            toast.info('Demo limit reached', 'This workspace can hold four model connections.')
+            return
+          }
+          setForm({ provider: null })
+        }} disabled={!workspaceId}>
           <Plus className="w-4 h-4" aria-hidden /> Add connection
         </Button>
       </div>
@@ -101,10 +109,10 @@ export default function ModelsPage() {
                   {p.last_error && <p className="mt-1 text-xs text-status-error">{p.last_error}</p>}
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
-                  <Button variant="ghost" size="sm" aria-label={`Edit ${p.name}`} onClick={() => setForm({ provider: p })}>
-                    <Pencil className="w-3.5 h-3.5" aria-hidden /> Edit
+                  <Button variant="ghost" size="sm" aria-label={`${demo?.demo_locked_ids?.includes(p.id) ? 'View' : 'Edit'} ${p.name}`} onClick={() => setForm({ provider: p })}>
+                    <Pencil className="w-3.5 h-3.5" aria-hidden /> {demo?.demo_locked_ids?.includes(p.id) ? 'View' : 'Edit'}
                   </Button>
-                  <Button variant="destructive" size="sm" aria-label={`Delete ${p.name}`} loading={busyId === p.id} onClick={() => void remove(p)}>
+                  <Button variant="destructive" size="sm" aria-label={`Delete ${p.name}`} loading={busyId === p.id} onClick={() => demo?.demo_locked_ids?.includes(p.id) ? showDemoLock() : void remove(p)}>
                     <Trash2 className="w-3.5 h-3.5" aria-hidden /> Delete
                   </Button>
                 </div>

@@ -1,3 +1,4 @@
+import { showDemoLock, useDemo } from '../components/demo/DemoAccess'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Folder as FolderIcon,
@@ -62,6 +63,7 @@ const MAX_UPLOAD_BYTES = 95 * 1024 * 1024
 type View = 'all' | 'unfiled' | string
 
 export default function FilesPage() {
+  const demo = useDemo()
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const [folders, setFolders] = useState<Folder[]>([])
   const [files, setFiles] = useState<FileItem[]>([])
@@ -150,6 +152,7 @@ export default function FilesPage() {
   }, [workspaceId, view, query, currentParams])
 
   const addFolder = async () => {
+    if (demo) return void showDemoLock()
     if (!workspaceId || !newFolder.trim()) return
     setBusy(true)
     setError(null)
@@ -189,6 +192,7 @@ export default function FilesPage() {
   }
 
   const sendFiles = async (list: File[], folderId: string | null) => {
+    if (demo) return void showDemoLock()
     if (!workspaceId || !list.length) return
     setBusy(true)
     setError(null)
@@ -304,12 +308,14 @@ export default function FilesPage() {
   }
 
   const moveOne = (doc: FileItem) => {
+    if (demo) return void showDemoLock()
     setSelectedIds(new Set([doc.id]))
     setMoveTarget(doc.folder_id ?? '')
     setRenaming(null)
   }
 
   const moveSelected = async () => {
+    if (demo) return void showDemoLock()
     if (!workspaceId || selectedIds.size === 0) return
     setBusy(true)
     setError(null)
@@ -341,6 +347,7 @@ export default function FilesPage() {
   }
 
   const removeFile = async (doc: FileItem) => {
+    if (demo) return void showDemoLock()
     if (!workspaceId) return
     if (!window.confirm(`Delete “${doc.filename ?? doc.id}”? This cannot be undone.`)) return
     setError(null)
@@ -589,7 +596,7 @@ export default function FilesPage() {
               placeholder="New folder"
               className="w-full min-w-0 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-ink-subtle focus:outline-none focus:ring-2 focus:ring-ring"
             />
-            <Button disabled={busy || !newFolder.trim()} title="Create folder">
+            <Button disabled={busy || (!demo && !newFolder.trim())} title="Create folder" onClick={demo ? showDemoLock : undefined}>
               <Plus className="w-4 h-4" aria-hidden />
             </Button>
           </div>
@@ -608,13 +615,13 @@ export default function FilesPage() {
               }}
               className="hidden"
             />
-            <Button disabled={busy} onClick={() => fileInput.current?.click()}>
+            <Button disabled={busy} onClick={() => demo ? showDemoLock() : fileInput.current?.click()}>
               <Upload className="w-4 h-4" aria-hidden /> Upload
             </Button>
             <Button
               variant="secondary"
               disabled={busy || !workspaceId}
-              onClick={() => setOnedriveOpen(true)}
+              onClick={() => demo ? showDemoLock() : setOnedriveOpen(true)}
             >
               <Cloud className="w-4 h-4" aria-hidden /> Import from OneDrive
             </Button>
@@ -622,7 +629,7 @@ export default function FilesPage() {
               variant="secondary"
               disabled={busy || googleBusy || !workspaceId}
               loading={googleBusy}
-              onClick={() => void importGoogle()}
+              onClick={() => demo ? showDemoLock() : void importGoogle()}
             >
               <FileUp className="w-4 h-4" aria-hidden /> Import from Google Drive
             </Button>

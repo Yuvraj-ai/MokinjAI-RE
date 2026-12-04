@@ -1,3 +1,4 @@
+import { showDemoLock, useDemo } from '../../demo/DemoAccess'
 import { useState } from 'react'
 import { Pencil, Trash2 } from 'lucide-react'
 import { toast } from '../../../lib/toast'
@@ -19,10 +20,13 @@ function formatDate(dateStr: string): string {
 }
 
 export default function PromptCard({ prompt, workspaceId, onEdit, onDeleted }: PromptCardProps) {
+  const demo = useDemo()
+  const locked = demo?.demo_locked_ids?.includes(prompt.id)
   const [deleting, setDeleting] = useState(false)
 
   const handleDelete = async (e: React.MouseEvent) => {
     e.stopPropagation()
+    if (locked) return void showDemoLock()
     const confirmed = window.confirm(`Delete "${prompt.name}"? This cannot be undone.`)
     if (!confirmed) return
     setDeleting(true)
@@ -43,7 +47,7 @@ export default function PromptCard({ prompt, workspaceId, onEdit, onDeleted }: P
       <div className="flex items-start justify-between mb-2">
         <h3 className="text-sm font-semibold text-ink truncate pr-2">{prompt.name}</h3>
         <div className="flex items-center gap-0.5 shrink-0">
-          <button onClick={(e) => { e.stopPropagation(); onEdit(prompt) }} aria-label="Edit" className="p-1 rounded-md text-ink-subtle hover:text-ink hover:bg-surface-muted transition-colors">
+          <button onClick={(e) => { e.stopPropagation(); onEdit(prompt) }} aria-label={locked ? "View prompt" : "Edit"} className="p-1 rounded-md text-ink-subtle hover:text-ink hover:bg-surface-muted transition-colors">
             <Pencil className="w-3.5 h-3.5" />
           </button>
           <button onClick={handleDelete} aria-label="Delete" className="p-1 rounded-md text-ink-subtle hover:bg-status-error-soft hover:text-status-error transition-colors">

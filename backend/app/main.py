@@ -38,6 +38,7 @@ from app.utils.errors import AppException
 from app.websocket.execution_ws import execution_websocket
 from app.services.otp_store import otp_store
 from app.services.sessions import prune_expired_sessions
+from app.services.demo_workspace import reap_expired_demos
 from app.database import async_session
 from app.services.file_sweeper import file_sweep_loop
 
@@ -65,6 +66,11 @@ async def lifespan(app: FastAPI):
         while True:
             await asyncio.sleep(60)
             otp_store.cleanup_expired()
+            try:
+                async with async_session() as db:
+                    await reap_expired_demos(db)
+            except Exception:
+                logger.exception("Demo workspace cleanup failed")
 
             if seconds_until_prune <= 0:
                 try:

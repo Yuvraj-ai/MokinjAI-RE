@@ -23,6 +23,7 @@ apiClient.interceptors.request.use((config) => {
 // should refresh like any other request.
 const NO_REFRESH_PATHS = [
   '/api/auth/login',
+  '/api/auth/demo',
   '/api/auth/refresh',
   '/api/auth/logout',
   '/api/auth/logout-all',

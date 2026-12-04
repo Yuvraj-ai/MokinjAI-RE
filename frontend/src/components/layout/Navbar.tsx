@@ -86,7 +86,7 @@ export default function Navbar({ sidebarOpen, onToggleSidebar }: NavbarProps) {
               {initials}
             </div>
             <span className="text-sm text-ink-muted hidden sm:block max-w-[160px] truncate">
-              {user?.email ?? 'User'}
+              {user?.demo_expires_at ? 'Demo guest' : user?.email ?? 'User'}
             </span>
             {user?.is_superuser && (
               <span className="hidden sm:block">

@@ -1,6 +1,7 @@
 from pathlib import Path
 from typing import Literal
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings
 from functools import lru_cache
 
@@ -16,6 +17,10 @@ ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 class Settings(BaseSettings):
     # Database
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/agentbuilder"
+
+    # Public demo is opt-in. Use two separately budgeted provider credentials.
+    DEMO_ENABLED: bool = False
+    DEMO_MODELS: SecretStr = SecretStr("")
 
     # Redis
     REDIS_URL: str = "redis://localhost:6379"

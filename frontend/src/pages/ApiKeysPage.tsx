@@ -1,3 +1,4 @@
+import { showDemoLock, useDemo } from '../components/demo/DemoAccess'
 import { useCallback, useEffect, useState } from 'react'
 import { KeyRound, Plus, Settings2 } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -226,6 +227,7 @@ export function PlaintextModal({ created, onClose }: { created: ApiKeyCreated; o
 }
 
 export default function ApiKeysPage() {
+  const demo = useDemo()
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const [keys, setKeys] = useState<ApiKeyRow[]>([])
   const [loading, setLoading] = useState(true)
@@ -265,7 +267,7 @@ export default function ApiKeysPage() {
             <p className="mt-1 text-sm text-ink-muted">Create and manage your API keys.</p>
           </div>
           <button
-            onClick={() => setCreating(true)}
+            onClick={() => demo ? showDemoLock() : setCreating(true)}
             className="flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-[13px] font-medium text-primary-fg"
           >
             <Plus className="h-4 w-4" aria-hidden /> New key

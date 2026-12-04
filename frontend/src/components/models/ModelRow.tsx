@@ -143,6 +143,7 @@ export default function ModelRow({
           )}
           <button
             type="button"
+            data-demo-view
             onClick={onToggle}
             aria-expanded={expanded}
             aria-label={`${expanded ? 'Collapse' : 'Expand'} ${rowName}`}

@@ -1,13 +1,37 @@
-import { Navigate } from 'react-router-dom'
+import { useState } from 'react'
+import { Compass } from 'lucide-react'
+import apiClient, { axiosDetail } from '../api/client'
+import type { TokenResponse, User } from '../types/auth'
+import Button from '../components/ui/Button'
+import { useDemo } from '../components/demo/DemoAccess'
+import { Link, Navigate } from 'react-router-dom'
 import { useAuthStore } from '../store/authStore'
 import LoginForm from '../components/auth/LoginForm'
 import AdminOTPLogin from '../components/auth/AdminOTPLogin'
 
-export default function LoginPage() {
+export default function LoginPage({ demoEntry = false }: { demoEntry?: boolean }) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
 
-  if (isAuthenticated) {
-    return <Navigate to="/dashboard" replace />
+  const demo = useDemo()
+  const login = useAuthStore((s) => s.login)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function enterDemo() {
+    setBusy(true)
+    setError(null)
+    try {
+      const { data } = await apiClient.post<TokenResponse & { user: User }>('/api/auth/demo')
+      login(data.user, data.access_token, data.refresh_token)
+    } catch (caught) {
+      setError(axiosDetail(caught) ?? 'Could not open the demo. Please try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (isAuthenticated && (!demoEntry || demo)) {
+    return <Navigate to={demo ? '/agents' : '/dashboard'} replace />
   }
 
   return (
@@ -63,8 +87,35 @@ export default function LoginPage() {
           </div>
 
           <div className="bg-surface border border-line rounded-2xl px-8 py-9">
-            <LoginForm />
-            <AdminOTPLogin />
+            {demoEntry ? (
+              <div className="space-y-5">
+                <div className="inline-flex rounded-xl border border-line bg-surface-muted p-2.5">
+                  <Compass className="h-5 w-5 text-ink" aria-hidden />
+                </div>
+                <div>
+                  <h2 className="text-2xl font-semibold tracking-tight text-ink">Try Mokinjay</h2>
+                  <p className="mt-2 text-sm leading-relaxed text-ink-muted">
+                    Run two example agents, explore their settings, and test your own prompts
+                    in a private demo workspace. No account required.
+                  </p>
+                </div>
+                <p className="rounded-lg border border-line bg-surface-muted p-3 text-xs leading-relaxed text-ink-muted">
+                  The workspace and its saved credentials reset five hours after you enter.
+                  {isAuthenticated && ' Entering the demo switches this browser to the guest workspace.'}
+                </p>
+                {error && <p role="alert" className="text-sm text-status-error">{error}</p>}
+                <Button className="w-full" onClick={() => void enterDemo()} loading={busy}>Enter Demo Mode</Button>
+                <Link to="/login" className="block text-center text-xs text-ink-muted hover:text-ink">Back to sign in</Link>
+              </div>
+            ) : (
+              <>
+                <LoginForm />
+                <AdminOTPLogin />
+                <Link to="/demo" className="mt-5 block text-center text-sm font-medium text-ink-muted hover:text-ink">
+                  Enter Demo Mode
+                </Link>
+              </>
+            )}
           </div>
         </div>
       </div>

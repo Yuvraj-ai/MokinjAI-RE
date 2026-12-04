@@ -23,6 +23,11 @@ class AgentFiles(BaseModel):
     document_output: bool = False
 
 
+class AgentPromptUpdate(BaseModel):
+    system_prompt: str = Field(min_length=1, max_length=AGENT_PROMPT_MAX)
+    source_prompt_id: str | None = None
+
+
 class AgentWriteRequest(BaseModel):
     name: str = Field(min_length=1, max_length=AGENT_NAME_MAX)
     description: str | None = Field(default=None, max_length=AGENT_DESCRIPTION_MAX)

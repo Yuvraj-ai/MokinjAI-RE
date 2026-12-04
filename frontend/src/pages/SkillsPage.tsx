@@ -1,3 +1,4 @@
+import { DemoReadOnly, showDemoLock, useDemo } from '../components/demo/DemoAccess'
 import { useEffect, useState } from 'react'
 import { BookOpen, Plus, Trash2 } from 'lucide-react'
 import { listWorkspaces } from '../api/workspaces'
@@ -46,6 +47,7 @@ interface EditorState {
 const emptyMenu: ReferenceMenu = { skills: [], tools: [] }
 
 export default function SkillsPage() {
+  const demo = useDemo()
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const [skills, setSkills] = useState<Skill[]>([])
   const [menu, setMenu] = useState<ReferenceMenu>(emptyMenu)
@@ -69,6 +71,9 @@ export default function SkillsPage() {
   }, [])
 
   const openNew = () => {
+    if (demo && skills.filter((skill) => !demo.demo_locked_ids?.includes(skill.id)).length >= 10) {
+      return void toast.info('Demo limit reached', 'You can add up to 10 skills.')
+    }
     setEditor({
       id: null,
       originalName: '',
@@ -154,6 +159,7 @@ export default function SkillsPage() {
   }
 
   const remove = async (skill: Skill) => {
+    if (demo?.demo_locked_ids?.includes(skill.id)) return void showDemoLock()
     if (!workspaceId) return
     setError(null)
     setBanner(null)
@@ -240,6 +246,7 @@ export default function SkillsPage() {
         {!editor ? (
           <p className="text-sm text-ink-subtle">Select a skill, or create a new one.</p>
         ) : (
+          <DemoReadOnly locked={!!editor.id && !!demo?.demo_locked_ids?.includes(editor.id)}>
           <div className="mx-auto max-w-3xl space-y-5">
             <label className="block">
               <span className={labelClass}>Name</span>
@@ -300,6 +307,7 @@ export default function SkillsPage() {
               </span>
             </div>
           </div>
+          </DemoReadOnly>
         )}
       </section>
     </div>

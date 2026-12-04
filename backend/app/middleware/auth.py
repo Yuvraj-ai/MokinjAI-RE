@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 
-from fastapi import Depends
+from fastapi import Depends, Request
+from app.middleware.demo import enforce_demo
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -68,10 +69,13 @@ async def resolve_session_and_user(token: str, db: AsyncSession) -> tuple[Sessio
 
 
 async def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(security),
     db: AsyncSession = Depends(get_db),
 ) -> User:
     _, user = await resolve_session_and_user(credentials.credentials, db)
+    if user.demo_expires_at is not None:
+        await enforce_demo(request, db, user)
     logger.debug(f"Authenticated user: {user.id} ({user.email})")
     return user
 

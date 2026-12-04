@@ -158,7 +158,7 @@ async def add_member(
     logger.info(f"Adding user {request.user_id} as {request.role} to workspace {workspace_id}")
     result = await db.execute(select(User).where(User.id == request.user_id))
     user = result.scalar_one_or_none()
-    if user is None:
+    if user is None or user.demo_expires_at is not None:
         logger.warning(f"User {request.user_id} not found")
         raise NotFoundException("User")
 

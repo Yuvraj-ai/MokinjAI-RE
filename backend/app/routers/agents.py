@@ -44,6 +44,7 @@ from app.schemas.agent import (
     AgentOptionsResponse,
     AgentResponse,
     AgentWriteRequest,
+    AgentPromptUpdate,
     ResolvedDependencies,
     ResolvedSkill,
     ResolvedTool,
@@ -68,7 +69,8 @@ from app.services.structured_output import (
     compile_schema,
 )
 from app.services.tool_schema import extract_schema, extraction_error
-from app.utils.errors import ConflictException, NotFoundException
+from app.models.prompt import PromptTemplate
+from app.utils.errors import BadRequestException, ConflictException, NotFoundException
 
 router = APIRouter()
 
@@ -810,6 +812,28 @@ async def update_agent(
     await db.refresh(agent)
     await bump_usage(db, workspace_id, "llm_profile", validated.profile.id)
     await db.commit()
+    return await _to_response(db, agent)
+
+
+@router.patch("/{agent_id}/prompt", response_model=AgentResponse)
+async def update_agent_prompt(
+    workspace_id: str,
+    agent_id: str,
+    request: AgentPromptUpdate,
+    _member: WorkspaceMember = Depends(require_workspace_role("editor")),
+    db: AsyncSession = Depends(get_db),
+):
+    agent = await _load_agent(db, workspace_id, agent_id)
+    if not request.system_prompt.strip():
+        raise BadRequestException("A system prompt is required.")
+    if request.source_prompt_id:
+        source = await db.get(PromptTemplate, request.source_prompt_id)
+        if source is None or source.workspace_id != workspace_id:
+            raise NotFoundException("Prompt")
+    agent.system_prompt = request.system_prompt
+    agent.source_prompt_id = request.source_prompt_id
+    await db.commit()
+    await db.refresh(agent)
     return await _to_response(db, agent)
 
 

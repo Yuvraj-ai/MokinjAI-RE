@@ -49,6 +49,7 @@ async def create_session(
     user_agent: str | None = None,
     ip_address: str | None = None,
     max_sessions: int = DEFAULT_MAX_SESSIONS,
+    expires_at: datetime | None = None,
 ) -> Session:
     """Record a new session, evicting the oldest if the cap is reached."""
     # Serialise concurrent logins for this user. Without it two logins can both
@@ -82,7 +83,7 @@ async def create_session(
     session = Session(
         user_id=user_id,
         token_hash=hash_token(refresh_token),
-        expires_at=now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+        expires_at=expires_at or now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
         user_agent=user_agent,
         ip_address=ip_address,
     )

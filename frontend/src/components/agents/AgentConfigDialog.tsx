@@ -1,3 +1,4 @@
+import { DemoReadOnly, showDemoLock, useDemo } from '../demo/DemoAccess'
 import { useEffect, useState } from 'react'
 import { AlertTriangle, Trash2 } from 'lucide-react'
 import {
@@ -8,6 +9,7 @@ import {
   deleteAgent,
   fieldErrors,
   updateAgent,
+  updateAgentPrompt,
   type Agent,
   type AgentCapabilities,
   type AgentInput,
@@ -131,6 +133,7 @@ export default function AgentConfigDialog({
   onSaved,
   onDeleted,
 }: AgentConfigDialogProps) {
+  const demo = useDemo()
   const [form, setForm] = useState<AgentInput>(() =>
     agent
       ? toInput(agent)
@@ -265,11 +268,11 @@ export default function AgentConfigDialog({
 
   const save = async () => {
     const nextErrors: Record<string, string> = {}
-    if (!form.name.trim()) nextErrors.name = 'A name is required.'
-    if (!form.llm_profile_id) nextErrors.llm_profile_id = 'Choose a model.'
+    if (!demo && !form.name.trim()) nextErrors.name = 'A name is required.'
+    if (!demo && !form.llm_profile_id) nextErrors.llm_profile_id = 'Choose a model.'
     if (!form.system_prompt.trim()) nextErrors.system_prompt = 'A system prompt is required.'
     if (
-      form.web_search?.enabled &&
+      !demo && form.web_search?.enabled &&
       form.web_search.method !== 'native' &&
       !hasKey(form.web_search.method)
     ) {
@@ -292,7 +295,9 @@ export default function AgentConfigDialog({
     try {
       const created = !agent
       const saved = agent
-        ? await updateAgent(workspaceId, agent.id, payload)
+        ? demo
+          ? await updateAgentPrompt(workspaceId, agent.id, form.system_prompt, form.source_prompt_id)
+          : await updateAgent(workspaceId, agent.id, payload)
         : await createAgent(workspaceId, payload)
       setIssues(saved.issues)
       setForm(toInput(saved))
@@ -348,7 +353,7 @@ export default function AgentConfigDialog({
             {agent && (
               <button
                 type="button"
-                onClick={remove}
+                onClick={demo ? showDemoLock : remove}
                 title="Delete agent"
                 aria-label="Delete agent"
                 className="rounded-md p-2 text-ink-subtle transition-colors hover:bg-status-error-soft hover:text-status-error"
@@ -363,6 +368,7 @@ export default function AgentConfigDialog({
         </header>
 
         <div className="flex flex-1 flex-col gap-6 overflow-y-auto p-5 lg:flex-row">
+          <DemoReadOnly locked={!!demo}>
           <section className="w-full space-y-4 lg:w-[340px] lg:shrink-0">
             <h3 className="text-[13px] font-semibold text-ink">Parameters</h3>
 
@@ -451,6 +457,7 @@ export default function AgentConfigDialog({
             <div>
               <button
                 type="button"
+                  data-demo-view
                 onClick={() => setShowAdvanced((current) => !current)}
                 className="text-[13px] font-medium text-ink-muted transition-colors hover:text-ink"
               >
@@ -505,6 +512,7 @@ export default function AgentConfigDialog({
               )}
             </div>
           </section>
+          </DemoReadOnly>
 
           <section className="flex-1 space-y-6">
             <h3 className="text-[13px] font-semibold text-ink">Configuration</h3>
@@ -551,6 +559,7 @@ export default function AgentConfigDialog({
               )}
             </div>
 
+            <DemoReadOnly locked={!!demo}>
             <div className="rounded-lg border border-line p-3.5">
               <label className="mb-2 flex items-center gap-2 text-sm text-ink">
                 <input
@@ -681,6 +690,14 @@ export default function AgentConfigDialog({
                 open={pickerOpen}
                 onClose={() => setPickerOpen(false)}
               />
+              {demo && agent?.documents.length ? (
+                <details className="mt-2 text-xs text-ink-muted">
+                  <summary className="cursor-pointer">Attached files</summary>
+                  <ul className="mt-1 list-disc space-y-1 pl-4">
+                    {agent.documents.map((file) => <li key={file.id}>{file.filename ?? 'Untitled file'}</li>)}
+                  </ul>
+                </details>
+              ) : null}
               <div className="mt-3 border-t border-line pt-3">
                 <AgentFileSwitches
                   value={form.files}
@@ -717,6 +734,7 @@ export default function AgentConfigDialog({
               error={fieldError('subagent_ids')}
             />
 
+            </DemoReadOnly>
             {issues.length > 0 && (
               <div className="rounded-lg border border-status-warning/30 bg-status-warning-soft p-3.5">
                 <p className="mb-1.5 flex items-center gap-2 text-[13px] font-semibold text-status-warning">
@@ -743,7 +761,7 @@ export default function AgentConfigDialog({
             Cancel
           </Button>
           <Button size="sm" disabled={saving || filesLoading} onClick={() => void save()}>
-            {saving ? 'Saving…' : agent ? 'Save changes' : 'Create agent'}
+            {saving ? 'Saving…' : demo ? 'Save system prompt' : agent ? 'Save changes' : 'Create agent'}
           </Button>
         </footer>
       </div>

@@ -1,3 +1,4 @@
+import { showDemoLock, useDemo } from '../components/demo/DemoAccess'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Bot, Plus } from 'lucide-react'
 import { listWorkspaces } from '../api/workspaces'
@@ -25,6 +26,7 @@ interface Draft {
 }
 
 export default function AgentsPage() {
+  const demo = useDemo()
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const [agents, setAgents] = useState<AgentListItem[]>([])
   const [loading, setLoading] = useState(true)
@@ -149,7 +151,7 @@ export default function AgentsPage() {
               Configure autonomous AI agents with specialized prompts, skills, and tools.
             </p>
           </div>
-          <Button disabled={busy} onClick={() => void openNew()}>
+          <Button disabled={busy} onClick={() => demo ? showDemoLock() : void openNew()}>
             <Plus className="w-4 h-4" aria-hidden /> New Agent
           </Button>
         </div>

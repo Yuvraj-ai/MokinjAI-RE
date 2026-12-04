@@ -1,3 +1,4 @@
+import { DemoReadOnly, useDemo } from '../components/demo/DemoAccess'
 import { useCallback, useEffect, useState } from 'react'
 import { ArrowLeft, BarChart3, ListChecks } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
@@ -86,6 +87,7 @@ function SpendChart({ daily }: { daily: { date: string; cost: number }[] }) {
 }
 
 export default function ApiKeysDetailPage() {
+  const demo = useDemo()
   const { keyId } = useParams()
   const navigate = useNavigate()
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
@@ -152,6 +154,7 @@ export default function ApiKeysDetailPage() {
   }
 
   return (
+    <DemoReadOnly locked={!!demo}>
     <div className="h-full overflow-y-auto p-8">
       <div className="mx-auto max-w-4xl">
         <Link to="/keys" className="flex items-center gap-1 text-[12px] text-ink-subtle hover:text-ink">
@@ -458,5 +461,6 @@ export default function ApiKeysDetailPage() {
         </div>
       )}
     </div>
+    </DemoReadOnly>
   )
 }

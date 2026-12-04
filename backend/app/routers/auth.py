@@ -6,7 +6,7 @@ from sqlalchemy import select
 from app.database import get_db
 from app.logging import logger
 from app.models.user import User
-from app.schemas.auth import LoginRequest, TokenResponse, RefreshRequest
+from app.schemas.auth import DemoSessionResponse, LoginRequest, TokenResponse, RefreshRequest
 from app.schemas.otp import OTPSendResponse, OTPValidateRequest, OTPValidateResponse
 from app.schemas.user import UserResponse
 from app.utils.security import verify_password, create_access_token
@@ -15,6 +15,7 @@ from app.config import get_settings
 from app.middleware.auth import get_current_user, get_current_session
 from app.models.session import Session
 from app.services.otp_store import otp_store
+from app.services.demo_workspace import provision_demo
 from app.services.sessions import (
     create_session,
     get_live_session,
@@ -43,11 +44,19 @@ async def _issue_tokens(db: AsyncSession, user: User, request: Request) -> Token
         refresh_token=refresh_token,
         user_agent=request.headers.get("user-agent"),
         ip_address=request.client.host if request.client else None,
+        expires_at=user.demo_expires_at,
     )
     access_token = create_access_token(
         {"sub": user.id, "email": user.email, "sid": session.id}
     )
     return TokenResponse(access_token=access_token, refresh_token=refresh_token)
+
+
+@router.post("/demo", response_model=DemoSessionResponse)
+async def enter_demo(request: Request, db: AsyncSession = Depends(get_db)):
+    user = await provision_demo(db, request.client.host if request.client else None)
+    tokens = await _issue_tokens(db, user, request)
+    return DemoSessionResponse(**tokens.model_dump(), user=UserResponse.model_validate(user))
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -56,7 +65,7 @@ async def login(request_body: LoginRequest, request: Request, db: AsyncSession =
     result = await db.execute(select(User).where(User.email == request_body.email))
     user = result.scalar_one_or_none()
 
-    if user is None or not verify_password(request_body.password, user.hashed_password):
+    if user is None or user.demo_expires_at is not None or not verify_password(request_body.password, user.hashed_password):
         logger.warning(f"Login failed — invalid credentials for: {request_body.email}")
         raise UnauthorizedException("Invalid email or password")
 
@@ -90,7 +99,7 @@ async def refresh_token(request_body: RefreshRequest, db: AsyncSession = Depends
     # least-recently-used to oldest-created.
     now = datetime.now(timezone.utc)
     session.last_used_at = now
-    session.expires_at = now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+    session.expires_at = user.demo_expires_at or now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
     await db.commit()
 
     token_data = {"sub": user.id, "email": user.email, "sid": session.id}
