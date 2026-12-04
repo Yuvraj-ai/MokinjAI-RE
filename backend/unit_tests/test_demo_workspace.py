@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import json
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 from cryptography.fernet import Fernet
 import pytest
@@ -15,6 +15,7 @@ from app.models.user import User
 from app.models.workspace import Workspace
 from app.services import demo_workspace
 from app.services.demo_workspace import reap_expired_demos
+from app.services.model_catalog import CatalogEntry
 
 
 async def test_public_demo_is_disabled_by_default(client, monkeypatch):
@@ -54,9 +55,18 @@ async def test_demo_isolation_limits_and_cleanup(client, db_session, monkeypatch
     monkeypatch.setattr(settings, "DEMO_ENABLED", True)
     monkeypatch.setattr(settings, "SANDBOX_BACKEND", "docker")
     monkeypatch.setattr(settings, "DEMO_MODELS", SecretStr(json.dumps([
-        {"name": "Demo OpenAI", "provider": "openai", "model_id": "gpt-4o-mini", "api_key": "test-model-a"},
-        {"name": "Demo Gemini", "provider": "gemini", "model_id": "gemini-2.5-flash", "api_key": "test-model-b"},
+        {"name": "Demo Gemma", "provider": "openrouter", "model_id": "google/gemma-4-31b-it:free", "api_key": "test-model-a"},
+        {"name": "Demo Particle", "provider": "openrouter", "model_id": "particle-ai/particle-1:free", "api_key": "test-model-b"},
     ])))
+    metadata = {
+        "google/gemma-4-31b-it:free": (262_144, 32_768),
+        "particle-ai/particle-1:free": (1_048_576, 943_718),
+    }
+    catalog = {
+        model_id: CatalogEntry(None, window, output, 0, 0, None, True, image_input=True, reasoning=True)
+        for model_id, (window, output) in metadata.items()
+    }
+    monkeypatch.setattr(demo_workspace, "load_openrouter", AsyncMock(return_value=catalog))
     monkeypatch.setattr(settings, "LLM_ENCRYPTION_KEY", Fernet.generate_key().decode())
     from app.services.storage.filesystem import FilesystemStorage
     from app.routers import files
@@ -90,7 +100,15 @@ async def test_demo_isolation_limits_and_cleanup(client, db_session, monkeypatch
     assert len(agents) == 2
     agent_id = agents[0]["id"]
     for agent in agents:
-        assert (await get(f"/agents/{agent['id']}"))["status"] == "ready"
+        detail = await get(f"/agents/{agent['id']}")
+        assert detail["status"] == "ready"
+        assert "openui" in detail["capabilities"]["output_formats"]
+        assert detail["params"]["max_tokens"] == 4096
+    model_rows = [row for provider in (await get("/llm-providers"))["providers"] for row in provider["models"]]
+    assert {row["model_id"]: (row["context_window"], row["max_output_tokens"]) for row in model_rows} == metadata
+    for row in model_rows:
+        assert row["input_modalities"] == ["text", "image"]
+        assert row["sources"]["limits"] == "openrouter"
     assert (await client.delete(f"{base}/agents/{agent_id}", headers=headers)).status_code == 403
     edited = await client.patch(f"{base}/agents/{agent_id}/prompt", headers=headers, json={"system_prompt": "New demo prompt"})
     assert edited.status_code == 200, edited.text

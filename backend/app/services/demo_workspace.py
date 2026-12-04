@@ -32,7 +32,9 @@ from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceMember
 from app.schemas.llm_profile import ProviderName
 from app.schemas.structured_output import OutputField
-from app.services.agent_capabilities import capabilities_for
+from app.services.agent_capabilities import DEFAULT_MAX_OUTPUT_TOKENS, capabilities_for
+from app.services.model_catalog import CatalogEntry, langchain_card, load_openrouter
+from app.services.reasoning_levels import OPENROUTER_LEVELS
 from app.services.sessions import hash_secret, new_refresh_token
 from app.services.storage import build_storage_key, get_storage
 
@@ -52,6 +54,7 @@ class DemoModel(BaseModel):
     api_key: str = Field(min_length=1)
     base_url: str | None = None
     context_window: int = Field(default=128_000, ge=8192)
+    max_output_tokens: int | None = Field(default=None, gt=0)
     input_modalities: list[Literal["text", "image"]] = Field(default_factory=lambda: ["text"])
     input_price_per_million: float = Field(default=0, ge=0)
     output_price_per_million: float = Field(default=0, ge=0)
@@ -92,11 +95,51 @@ def _field(name: str, description: str, kind="string", **options) -> dict:
     return OutputField(name=name, description=description, type=kind, **options).to_storage()
 
 
-async def _seed(db: AsyncSession, workspace: Workspace, user: User, models: list[DemoModel]) -> list[tuple[str, bytes, str]]:
+async def _seed(
+    db: AsyncSession, workspace: Workspace, user: User, models: list[DemoModel],
+    catalog: dict[str, CatalogEntry],
+) -> list[tuple[str, bytes, str]]:
     workspace_id = workspace.id
     profiles = []
     connections = []
     for model in models:
+        entry = catalog.get(model.model_id) if model.provider == "openrouter" else None
+        source = "openrouter" if entry else "langchain"
+        entry = entry or langchain_card(model.provider, model.model_id)
+        explicit = model.model_fields_set
+        window = model.context_window
+        output = model.max_output_tokens
+        inputs = model.input_modalities
+        input_price = model.input_price_per_million
+        output_price = model.output_price_per_million
+        cache_price = 0.0
+        levels = None
+        sources: dict[str, str | bool] = {}
+        if "context_window" not in explicit and not (entry and entry.context_window):
+            sources["default_window"] = True
+        if entry:
+            if "context_window" not in explicit and entry.context_window:
+                window = entry.context_window
+                sources["limits"] = source
+            if "max_output_tokens" not in explicit and entry.max_output_tokens:
+                output = entry.max_output_tokens
+                sources.setdefault("limits", source)
+            if "input_modalities" not in explicit and entry.image_input is not None:
+                inputs = ["text", "image"] if entry.image_input else ["text"]
+                sources["inputs"] = source
+            if source == "openrouter":
+                if (
+                    not {"input_price_per_million", "output_price_per_million"} & explicit
+                    and any(price is not None for price in (entry.input_price, entry.output_price, entry.cache_read_price))
+                ):
+                    input_price = entry.input_price or 0.0
+                    output_price = entry.output_price or 0.0
+                    cache_price = entry.cache_read_price or 0.0
+                    sources["prices"] = source
+                if entry.reasoning:
+                    levels = [dict(level) for level in OPENROUTER_LEVELS]
+                    sources["reasoning"] = source
+
         connection = LlmProviderConnection(
             workspace_id=workspace_id, name=model.name, provider=model.provider,
             base_url=model.base_url, encrypted_api_key=encrypt_api_key(model.api_key), status="verified",
@@ -105,11 +148,12 @@ async def _seed(db: AsyncSession, workspace: Workspace, user: User, models: list
         connections.append(connection)
         profiles.append(LlmProfile(
             workspace_id=workspace_id, name=model.model_id, provider=model.provider,
-            model_id=model.model_id, connection=connection, context_window=model.context_window,
-            compaction_at_tokens=model.context_window * 3 // 4, max_output_tokens=4096,
-            input_price_per_million=model.input_price_per_million,
-            output_price_per_million=model.output_price_per_million, cache_price_per_million=0,
-            input_modalities=model.input_modalities,
+            model_id=model.model_id, connection=connection, context_window=window,
+            compaction_at_tokens=window * 3 // 4,
+            max_output_tokens=min(output, window) if output else None,
+            input_price_per_million=input_price,
+            output_price_per_million=output_price, cache_price_per_million=cache_price,
+            input_modalities=inputs, reasoning_levels=levels, metadata_sources=sources or None,
             status="verified",
         ))
     db.add_all(profiles)
@@ -177,7 +221,9 @@ async def _seed(db: AsyncSession, workspace: Workspace, user: User, models: list
 
     agents = []
     for index, (prompt, output, profile) in enumerate(zip(prompts, outputs, profiles, strict=True)):
-        capabilities = capabilities_for(profile.provider, profile.model_id)
+        capabilities = capabilities_for(
+            profile.provider, profile.model_id, max_output_tokens_override=profile.max_output_tokens,
+        )
         agents.append(Agent(
             workspace_id=workspace_id, name=prompt.name, description=prompt.description,
             source_prompt_id=prompt.id, system_prompt=prompt.content, llm_profile_id=profile.id,
@@ -185,7 +231,8 @@ async def _seed(db: AsyncSession, workspace: Workspace, user: User, models: list
             web_search={"enabled": True, "method": "native"} if index == 0 and capabilities.native_web_search else None,
             files={"document_upload": True, "document_output": True,
                    "media_upload": [value for value in profile.input_modalities if value == "image"]},
-            params={"max_tokens": 4096, "streaming": True}, created_by=user.id,
+            params={"max_tokens": min(DEFAULT_MAX_OUTPUT_TOKENS, capabilities.max_output_tokens),
+                    "streaming": True}, created_by=user.id,
         ))
     db.add_all(agents)
     await db.flush()
@@ -230,6 +277,7 @@ async def _seed(db: AsyncSession, workspace: Workspace, user: User, models: list
 
 async def provision_demo(db: AsyncSession, ip_address: str | None) -> User:
     models = demo_models()
+    catalog = await load_openrouter() if any(model.provider == "openrouter" for model in models) else {}
     now = datetime.now(timezone.utc)
     # Serialize admission across workers so anonymous callers can't reserve the same capacity.
     await db.execute(text("select pg_advisory_xact_lock(hashtext('mokinjay.demo.admission'))"))
@@ -251,7 +299,7 @@ async def provision_demo(db: AsyncSession, ip_address: str | None) -> User:
     db.add(workspace)
     await db.flush()
     db.add(WorkspaceMember(workspace_id=workspace.id, user_id=user.id, role="editor"))
-    uploads = await _seed(db, workspace, user, models)
+    uploads = await _seed(db, workspace, user, models, catalog)
 
     storage = get_storage()
     results = await asyncio.gather(

@@ -234,9 +234,13 @@ Use a deployment that runs the Alembic migration before starting the API.
 
 **Model credentials.** In both setups, set `DEMO_MODELS` to a JSON array with exactly
 two objects. Each needs `name`, `provider`, `model_id`, and `api_key`. Optional fields
-include `base_url`, `context_window`, `input_modalities`, `input_price_per_million`,
-and `output_price_per_million`. Use tested models that support tool calls and dedicated,
-budgeted provider credentials. Keep the JSON in the API environment.
+include `base_url`, `context_window`, `max_output_tokens`, `input_modalities`,
+`input_price_per_million`, and `output_price_per_million`. New demo workspaces read
+OpenRouter model metadata from the cached catalog. Explicit values in the API
+environment take precedence. The Models page shows each model's limits, and the
+starter agents request at most 4,096 output tokens per reply. Use tested models
+that support tool calls and dedicated, budgeted provider credentials. Keep the
+JSON in the API environment.
 
 If logs show `users.demo_expires_at does not exist`, check the database target and
 apply the demo migration to that database. If entry returns HTTP 503, check the
