@@ -216,7 +216,7 @@ workspace and saved credentials and queues stored files for deletion.
 | Prompts and structured outputs | Two protected examples in each library, with a limit of 10 entries per library. |
 | Skills and tools | Protected examples plus up to 10 additions in each library. |
 | Files | Two PDFs, two Word documents, and two Excel workbooks. Library uploads, cloud imports, and saving chat files to the library require signing in. |
-| Models | Two read-only starter connections and four connections total. Additional connections use a supported hosted provider's default URL. |
+| Models | Two or three read-only starter connections and four connections total. Guest-added connections use a supported hosted provider's default URL. |
 | Connectors and data sources | Up to 10 connector instances and 10 saved database records. Guests can test public MCP servers and add their own credentials. Host-local MCP connectors and live database schema checks require signing in. |
 | API keys | A disabled example with viewable access and budget settings. Key creation and changes require signing in. |
 
@@ -241,6 +241,11 @@ environment take precedence. The Models page shows each model's limits, and the
 starter agents request at most 4,096 output tokens per reply. Use tested models
 that support tool calls and dedicated, budgeted provider credentials. Keep the
 JSON in the API environment.
+
+Set `DEMO_EXTRA_MODEL` to one optional model object with the same fields to add a
+third read-only connection under **Models**. For a custom gateway, include
+`base_url` and the gateway's own key. The first two entries in `DEMO_MODELS`
+still supply the two starter agents.
 
 If logs show `users.demo_expires_at does not exist`, check the database target and
 apply the demo migration to that database. If entry returns HTTP 503, check the

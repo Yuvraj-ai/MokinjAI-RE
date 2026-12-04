@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     # Public demo is opt-in. Use two separately budgeted provider credentials.
     DEMO_ENABLED: bool = False
     DEMO_MODELS: SecretStr = SecretStr("")
+    DEMO_EXTRA_MODEL: SecretStr = SecretStr("")
 
     # Redis
     REDIS_URL: str = "redis://localhost:6379"

@@ -95,6 +95,21 @@ def _field(name: str, description: str, kind="string", **options) -> dict:
     return OutputField(name=name, description=description, type=kind, **options).to_storage()
 
 
+def extra_demo_model() -> DemoModel | None:
+    raw = get_settings().DEMO_EXTRA_MODEL.get_secret_value()
+    if not raw.strip():
+        return None
+    try:
+        model = DemoModel.model_validate_json(raw)
+    except ValidationError:
+        logger.warning("DEMO_EXTRA_MODEL must contain one valid model object")
+        return None
+    if model.provider == "custom" and not model.base_url:
+        logger.warning("DEMO_EXTRA_MODEL requires a base URL for a custom provider")
+        return None
+    return model
+
+
 async def _seed(
     db: AsyncSession, workspace: Workspace, user: User, models: list[DemoModel],
     catalog: dict[str, CatalogEntry],
@@ -220,7 +235,7 @@ async def _seed(
     await db.flush()
 
     agents = []
-    for index, (prompt, output, profile) in enumerate(zip(prompts, outputs, profiles, strict=True)):
+    for index, (prompt, output, profile) in enumerate(zip(prompts, outputs, profiles[:len(prompts)], strict=True)):
         capabilities = capabilities_for(
             profile.provider, profile.model_id, max_output_tokens_override=profile.max_output_tokens,
         )
@@ -277,6 +292,9 @@ async def _seed(
 
 async def provision_demo(db: AsyncSession, ip_address: str | None) -> User:
     models = demo_models()
+    extra = extra_demo_model()
+    if extra is not None:
+        models.append(extra)
     catalog = await load_openrouter() if any(model.provider == "openrouter" for model in models) else {}
     now = datetime.now(timezone.utc)
     # Serialize admission across workers so anonymous callers can't reserve the same capacity.

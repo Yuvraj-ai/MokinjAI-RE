@@ -50,7 +50,8 @@ async def test_demo_configuration_errors_are_logged_without_values(client, monke
     assert "secret-value" not in str(warning.call_args_list)
 
 
-async def test_demo_isolation_limits_and_cleanup(client, db_session, monkeypatch, tmp_path):
+@pytest.mark.parametrize("extra", [False, True])
+async def test_demo_isolation_limits_and_cleanup(client, db_session, monkeypatch, tmp_path, extra):
     settings = get_settings()
     monkeypatch.setattr(settings, "DEMO_ENABLED", True)
     monkeypatch.setattr(settings, "SANDBOX_BACKEND", "docker")
@@ -58,6 +59,15 @@ async def test_demo_isolation_limits_and_cleanup(client, db_session, monkeypatch
         {"name": "Demo Gemma", "provider": "openrouter", "model_id": "google/gemma-4-31b-it:free", "api_key": "test-model-a"},
         {"name": "Demo Particle", "provider": "openrouter", "model_id": "particle-ai/particle-1:free", "api_key": "test-model-b"},
     ])))
+    custom_model = {
+        "name": "Nemotron 3 Ultra",
+        "provider": "custom",
+        "model_id": "am/nemotron-3-ultra-550b-a55b",
+        "base_url": "https://anymodel.org/v1/",
+        "api_key": "test-extra-model",
+        "context_window": 1_000_000,
+    }
+    monkeypatch.setattr(settings, "DEMO_EXTRA_MODEL", SecretStr(json.dumps(custom_model) if extra else ""))
     metadata = {
         "google/gemma-4-31b-it:free": (262_144, 32_768),
         "particle-ai/particle-1:free": (1_048_576, 943_718),
@@ -104,11 +114,19 @@ async def test_demo_isolation_limits_and_cleanup(client, db_session, monkeypatch
         assert detail["status"] == "ready"
         assert "openui" in detail["capabilities"]["output_formats"]
         assert detail["params"]["max_tokens"] == 4096
-    model_rows = [row for provider in (await get("/llm-providers"))["providers"] for row in provider["models"]]
+    providers = (await get("/llm-providers"))["providers"]
+    assert len(providers) == (3 if extra else 2)
+    model_rows = [row for provider in providers if provider["provider"] == "openrouter" for row in provider["models"]]
     assert {row["model_id"]: (row["context_window"], row["max_output_tokens"]) for row in model_rows} == metadata
     for row in model_rows:
         assert row["input_modalities"] == ["text", "image"]
         assert row["sources"]["limits"] == "openrouter"
+    if extra:
+        custom = next(provider for provider in providers if provider["provider"] == "custom")
+        assert custom["base_url"] == custom_model["base_url"]
+        assert custom["models"][0]["model_id"] == custom_model["model_id"]
+        assert custom["models"][0]["context_window"] == 1_000_000
+        assert (await client.delete(f"{base}/llm-providers/{custom['id']}", headers=headers)).status_code == 403
     assert (await client.delete(f"{base}/agents/{agent_id}", headers=headers)).status_code == 403
     edited = await client.patch(f"{base}/agents/{agent_id}/prompt", headers=headers, json={"system_prompt": "New demo prompt"})
     assert edited.status_code == 200, edited.text

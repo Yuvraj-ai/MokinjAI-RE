@@ -63,7 +63,7 @@ const pages: Record<string, [string, string, string, string]> = {
   models: [
     'Inspect model connections',
     'A provider connection groups its credentials and the models it makes available to agents.',
-    'Open either example to inspect its models. You can also add a connection using your own credentials and a supported hosted provider.',
+    'Open a starter connection to inspect its models. You can also add a connection using your own credentials and a supported hosted provider.',
     'The examples are read-only. The demo allows four connections in total.',
   ],
   tools: [
