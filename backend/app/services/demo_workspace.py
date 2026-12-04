@@ -9,12 +9,13 @@ import uuid
 from decimal import Decimal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.crypto import encrypt_api_key
+from app.logging import logger
 from app.models.agent import Agent, AgentDocument, AgentSkill, AgentSubagent, AgentTool
 from app.models.api_key import ApiKey, ApiKeyAgent
 from app.models.chat_file import ChatFile
@@ -56,15 +57,34 @@ class DemoModel(BaseModel):
     output_price_per_million: float = Field(default=0, ge=0)
 
 
+_demo_model_list = TypeAdapter(list[DemoModel])
+
+
 def demo_models() -> list[DemoModel]:
     settings = get_settings()
-    if settings.DEMO_ENABLED and settings.SANDBOX_BACKEND in {"docker", "instabox"}:
+    raw = settings.DEMO_MODELS.get_secret_value()
+    if not settings.DEMO_ENABLED:
+        reason = "DEMO_ENABLED is false"
+    elif settings.SANDBOX_BACKEND not in {"docker", "instabox"}:
+        reason = "SANDBOX_BACKEND must be docker or instabox"
+    elif not raw.strip():
+        reason = "DEMO_MODELS is empty"
+    else:
         try:
-            raw = json.loads(settings.DEMO_MODELS.get_secret_value())
-            if isinstance(raw, list) and len(raw) == 2:
-                return [DemoModel.model_validate(item) for item in raw]
-        except (ValueError, ValidationError):
-            pass
+            models = json.loads(raw)
+        except ValueError:
+            reason = "DEMO_MODELS is not valid JSON"
+        else:
+            if not isinstance(models, list) or len(models) != 2:
+                reason = "DEMO_MODELS must be a JSON array with exactly two entries"
+            else:
+                try:
+                    return _demo_model_list.validate_python(models)
+                except ValidationError as error:
+                    index, *path = error.errors(include_input=False)[0]["loc"]
+                    field = ".".join(map(str, path)) or "model object"
+                    reason = f"DEMO_MODELS entry {index + 1} has an invalid {field}"
+    logger.warning("Demo entry blocked: %s", reason)
     raise HTTPException(503, "The public demo is currently unavailable.")
 
 

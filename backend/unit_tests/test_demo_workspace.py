@@ -1,7 +1,9 @@
 from datetime import datetime, timedelta, timezone
 import json
+from unittest.mock import Mock
 
 from cryptography.fernet import Fernet
+import pytest
 from pydantic import SecretStr
 from sqlalchemy import func, select, update
 
@@ -11,12 +13,40 @@ from app.models.session import Session
 from app.models.storage_purge import StoragePurge
 from app.models.user import User
 from app.models.workspace import Workspace
+from app.services import demo_workspace
 from app.services.demo_workspace import reap_expired_demos
 
 
 async def test_public_demo_is_disabled_by_default(client, monkeypatch):
     monkeypatch.setattr(get_settings(), "DEMO_ENABLED", False)
     assert (await client.post("/api/auth/demo")).status_code == 503
+
+
+@pytest.mark.parametrize(
+    ("sandbox", "value", "reason"),
+    [
+        ("auto", "", "SANDBOX_BACKEND must be docker or instabox"),
+        ("docker", "", "DEMO_MODELS is empty"),
+        ("docker", '["secret-value",', "DEMO_MODELS is not valid JSON"),
+        ("docker", '"[]"', "DEMO_MODELS must be a JSON array with exactly two entries"),
+        ("docker", '[{"name":"x","provider":"secret-value","model_id":"x","api_key":"secret-value"},{}]',
+         "DEMO_MODELS entry 1 has an invalid provider"),
+    ],
+)
+async def test_demo_configuration_errors_are_logged_without_values(client, monkeypatch, sandbox, value, reason):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "DEMO_ENABLED", True)
+    monkeypatch.setattr(settings, "SANDBOX_BACKEND", sandbox)
+    monkeypatch.setattr(settings, "DEMO_MODELS", SecretStr(value))
+    warning = Mock()
+    monkeypatch.setattr(demo_workspace.logger, "warning", warning)
+
+    response = await client.post("/api/auth/demo")
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "The public demo is currently unavailable."}
+    warning.assert_any_call("Demo entry blocked: %s", reason)
+    assert "secret-value" not in str(warning.call_args_list)
 
 
 async def test_demo_isolation_limits_and_cleanup(client, db_session, monkeypatch, tmp_path):
@@ -29,7 +59,6 @@ async def test_demo_isolation_limits_and_cleanup(client, db_session, monkeypatch
     ])))
     monkeypatch.setattr(settings, "LLM_ENCRYPTION_KEY", Fernet.generate_key().decode())
     from app.services.storage.filesystem import FilesystemStorage
-    from app.services import demo_workspace
     from app.routers import files
     storage = FilesystemStorage(tmp_path)
     monkeypatch.setattr(demo_workspace, "get_storage", lambda: storage)
