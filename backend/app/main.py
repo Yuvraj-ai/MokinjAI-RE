@@ -94,10 +94,12 @@ async def lifespan(app: FastAPI):
     logger.info("Application shutdown")
 
 
+# Use the application's request logs when a host supplies an incompatible OTel logger.
 app = FastAPI(
     title="AI Agent Builder API",
     version="0.1.0",
     lifespan=lifespan,
+    telemetry={"logs": False},
 )
 
 app.add_middleware(
@@ -223,6 +225,7 @@ public_app = FastAPI(
     version="1.0.0",
     docs_url="/docs",
     openapi_url="/openapi.json",
+    telemetry={"logs": False},
 )
 
 

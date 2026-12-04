@@ -42,3 +42,19 @@ async def test_health_db_reports_a_broken_database(client, monkeypatch):
     assert response.status_code == 503
     assert response.json() == {"status": "degraded", "database": "unavailable"}
     assert "connection refused" not in response.text
+
+
+@pytest.mark.parametrize("path", ["/health", "/v1/health"])
+async def test_health_with_incompatible_otel_logger(client, monkeypatch, path):
+    from opentelemetry import _logs
+
+    def legacy_get_logger(name, *, schema_url=None):
+        raise AssertionError("FastAPI's native logging should be disabled")
+
+    monkeypatch.setattr(_logs, "get_logger_provider", lambda: object())
+    monkeypatch.setattr(_logs, "get_logger", legacy_get_logger)
+
+    response = await client.get(path)
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
