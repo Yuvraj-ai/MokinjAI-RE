@@ -324,6 +324,14 @@ class TestReasoningValues:
         build_chat_model(self._profile("custom", [{"level": "off", "api_value": None}]), {"reasoning": "off"})
         assert "reasoning_effort" not in captured and "reasoning" not in captured
 
+    def test_anymodel_nemotron_off_disables_thinking_in_the_request(self, monkeypatch, encryption_key):
+        captured = self._capture(monkeypatch)
+        profile = self._profile("custom", [{"level": "off", "api_value": None}])
+        profile.model_id = "am/nemotron-3-ultra-550b-a55b"
+        build_chat_model(profile, {"reasoning": "off"})
+        assert captured["extra_body"] == {"chat_template_kwargs": {"enable_thinking": False}}
+        assert "reasoning_effort" not in captured
+
     def test_hosted_row_without_stored_levels_sends_the_level_name(self, monkeypatch, encryption_key):
         captured = self._capture(monkeypatch)
         build_chat_model(self._profile("openai", None), {"reasoning": "medium"})

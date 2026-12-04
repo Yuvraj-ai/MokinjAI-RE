@@ -107,13 +107,21 @@ async def test_demo_isolation_limits_and_cleanup(client, db_session, monkeypatch
         return response.json()
 
     agents = (await get("/agents"))["agents"]
-    assert len(agents) == 2
+    assert len(agents) == (3 if extra else 2)
     agent_id = agents[0]["id"]
+    quick_answers = None
     for agent in agents:
         detail = await get(f"/agents/{agent['id']}")
         assert detail["status"] == "ready"
         assert "openui" in detail["capabilities"]["output_formats"]
-        assert detail["params"]["max_tokens"] == 4096
+        if agent["name"] == "Quick Answers":
+            quick_answers = detail
+            assert detail["params"] == {"streaming": True, "max_tokens": 1024, "reasoning": "off"}
+            assert detail["structured_output_id"] is None
+            assert detail["files"] is None
+            assert detail["tool_ids"] == []
+        else:
+            assert detail["params"]["max_tokens"] == 4096
     providers = (await get("/llm-providers"))["providers"]
     assert len(providers) == (3 if extra else 2)
     model_rows = [row for provider in providers if provider["provider"] == "openrouter" for row in provider["models"]]
@@ -126,7 +134,10 @@ async def test_demo_isolation_limits_and_cleanup(client, db_session, monkeypatch
         assert custom["base_url"] == custom_model["base_url"]
         assert custom["models"][0]["model_id"] == custom_model["model_id"]
         assert custom["models"][0]["context_window"] == 1_000_000
+        assert quick_answers["llm_profile_id"] == custom["models"][0]["id"]
         assert (await client.delete(f"{base}/llm-providers/{custom['id']}", headers=headers)).status_code == 403
+    else:
+        assert quick_answers is None
     assert (await client.delete(f"{base}/agents/{agent_id}", headers=headers)).status_code == 403
     edited = await client.patch(f"{base}/agents/{agent_id}/prompt", headers=headers, json={"system_prompt": "New demo prompt"})
     assert edited.status_code == 200, edited.text
@@ -185,7 +196,7 @@ async def test_demo_isolation_limits_and_cleanup(client, db_session, monkeypatch
     # The refresh token cannot renew a demo, and cleanup removes its credentials and files.
     refresh = await client.post("/api/auth/refresh", json={"refresh_token": tokens["refresh_token"]})
     assert refresh.status_code == 200
-    assert (await get("/agents"))["total"] == 2
+    assert (await get("/agents"))["total"] == (3 if extra else 2)
     expiry = datetime.now(timezone.utc) - timedelta(seconds=1)
     await db_session.execute(update(User).where(User.id == user["id"]).values(demo_expires_at=expiry))
     await db_session.execute(update(Session).where(Session.user_id == user["id"]).values(expires_at=expiry))

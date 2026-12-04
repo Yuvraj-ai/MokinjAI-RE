@@ -95,7 +95,7 @@ export default function LoginPage({ demoEntry = false }: { demoEntry?: boolean }
                 <div>
                   <h2 className="text-2xl font-semibold tracking-tight text-ink">Try Mokinjay</h2>
                   <p className="mt-2 text-sm leading-relaxed text-ink-muted">
-                    Run two example agents, explore their settings, and test your own prompts
+                    Run example agents, explore their settings, and test your own prompts
                     in a private demo workspace. No account required.
                   </p>
                 </div>

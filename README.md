@@ -211,7 +211,7 @@ workspace and saved credentials and queues stored files for deletion.
 
 | Area | Guest access |
 |---|---|
-| Agents | Inspect **Research Brief** and its subagent **Document Analyst**. Only their system prompts are editable. |
+| Agents | Inspect **Research Brief** and its subagent **Document Analyst**. When an extra model is configured, **Quick Answers** handles everyday questions. Only system prompts are editable. |
 | Playground | Keep the 10 newest sessions per agent. Each guest gets 20 model requests, including OpenUI repairs, and 12 attachments. |
 | Prompts and structured outputs | Two protected examples in each library, with a limit of 10 entries per library. |
 | Skills and tools | Protected examples plus up to 10 additions in each library. |
@@ -243,9 +243,10 @@ that support tool calls and dedicated, budgeted provider credentials. Keep the
 JSON in the API environment.
 
 Set `DEMO_EXTRA_MODEL` to one optional model object with the same fields to add a
-third read-only connection under **Models**. For a custom gateway, include
-`base_url` and the gateway's own key. The first two entries in `DEMO_MODELS`
-still supply the two starter agents.
+third read-only connection and the **Quick Answers** agent. Quick Answers defaults
+to Markdown, uses no tools or structured output, and requests at most 1,024 output
+tokens per reply. For a custom gateway, include `base_url` and the gateway's own key.
+The first two entries in `DEMO_MODELS` supply Research Brief and Document Analyst.
 
 If logs show `users.demo_expires_at does not exist`, check the database target and
 apply the demo migration to that database. If entry returns HTTP 503, check the

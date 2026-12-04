@@ -34,7 +34,7 @@ from app.schemas.llm_profile import ProviderName
 from app.schemas.structured_output import OutputField
 from app.services.agent_capabilities import DEFAULT_MAX_OUTPUT_TOKENS, capabilities_for
 from app.services.model_catalog import CatalogEntry, langchain_card, load_openrouter
-from app.services.reasoning_levels import OPENROUTER_LEVELS
+from app.services.reasoning_levels import ANYMODEL_NEMOTRON_ID, OPENROUTER_LEVELS
 from app.services.sessions import hash_secret, new_refresh_token
 from app.services.storage import build_storage_key, get_storage
 
@@ -250,6 +250,21 @@ async def _seed(
                     "streaming": True}, created_by=user.id,
         ))
     db.add_all(agents)
+    if len(profiles) > len(agents):
+        chat_profile = profiles[-1]
+        params = {"streaming": True, "max_tokens": min(1024, chat_profile.max_output_tokens or 1024)}
+        if chat_profile.provider == "custom" and chat_profile.model_id == ANYMODEL_NEMOTRON_ID:
+            chat_profile.reasoning_levels = [{"level": "off", "api_value": None}]
+            params["reasoning"] = "off"
+        db.add(Agent(
+            workspace_id=workspace_id, name="Quick Answers",
+            description="Short, direct answers to everyday questions.",
+            system_prompt=(
+                "Answer the user's question directly and concisely. Lead with the answer. "
+                "Add a brief explanation only when it helps. If you are unsure, say so."
+            ),
+            llm_profile_id=chat_profile.id, params=params, created_by=user.id,
+        ))
     await db.flush()
     lead, analyst = agents
     db.add_all([

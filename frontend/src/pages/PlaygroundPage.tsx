@@ -11,6 +11,7 @@ import {
 import { availableFormats, DEFAULT_OUTPUT_FORMAT, preferredFormat, reconcileFormat } from '../lib/outputFormat'
 import { listWorkspaces } from '../api/workspaces'
 import { Spinner } from '../components/ui/Feedback'
+import { useDemo } from '../components/demo/DemoAccess'
 import {
   createSession,
   deleteSession,
@@ -24,7 +25,10 @@ import AgentPane from '../components/playground/AgentPane'
 import SessionPane from '../components/playground/SessionPane'
 import ThreadPane from '../components/playground/ThreadPane'
 
+const QUICK_ANSWERS = 'Quick Answers'
+
 export default function PlaygroundPage() {
+  const isDemo = Boolean(useDemo())
   const [searchParams, setSearchParams] = useSearchParams()
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const [role, setRole] = useState<string>('viewer')
@@ -61,7 +65,8 @@ export default function PlaygroundPage() {
         setAgents(rows)
         setLoading(false)
         if (rows.length > 0 && !searchParams.get('agent')) {
-          setSearchParams({ agent: rows[0].id }, { replace: true })
+          const quickAnswers = isDemo ? rows.find((agent) => agent.name === QUICK_ANSWERS) : undefined
+          setSearchParams({ agent: (quickAnswers ?? rows[0]).id }, { replace: true })
         }
       })
       .catch(() => {
@@ -69,7 +74,7 @@ export default function PlaygroundPage() {
         setLoading(false)
       })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspaceId])
+  }, [workspaceId, isDemo])
 
   const refreshSessions = useCallback(
     (targetAgent: string) => {
@@ -97,7 +102,8 @@ export default function PlaygroundPage() {
         if (cancelled) return
         setCapabilities(agent.capabilities)
         setAgentFiles(agent.files ?? null)
-        setOutputFormat(preferredFormat(availableFormats(agent.capabilities)))
+        const quickAnswers = isDemo && agent.name === QUICK_ANSWERS
+        setOutputFormat(quickAnswers ? DEFAULT_OUTPUT_FORMAT : preferredFormat(availableFormats(agent.capabilities)))
       })
       .catch(() => {
         if (!cancelled) {
@@ -110,7 +116,7 @@ export default function PlaygroundPage() {
       setCapabilities(null)
       setAgentFiles(null)
     }
-  }, [workspaceId, agentId])
+  }, [workspaceId, agentId, isDemo])
 
   // A model without OpenUI falls back to Markdown.
   useEffect(() => {

@@ -9,7 +9,7 @@ const pages: Record<string, [string, string, string, string]> = {
   agents: [
     'Explore the example agents',
     'An agent combines a model, instructions, and the tools it needs to do a job.',
-    'Open Research Brief to see how it delegates to Document Analyst. Change either agent’s system prompt, then try the same question in the Playground to see what changes.',
+    'Try Quick Answers for a short reply when it’s available, or open Research Brief to see how it delegates to Document Analyst. Edit an agent’s prompt to see how its replies change.',
     'The agents’ models, tools, files, and other settings are available to view. Creating or deleting agents requires signing in.',
   ],
   playground: [

@@ -100,6 +100,7 @@ from app.services.output_formats import (
     openui_prompt,
     require_supported,
 )
+from app.services.reasoning_levels import ANYMODEL_NEMOTRON_ID
 from app.services.sandbox import InMemoryToolSource, SandboxConfig, SandboxSession
 from app.services.sandbox.backends import MAX_FILE_BYTES
 from app.services.sandbox.docker_backend import office_image_ready
@@ -276,7 +277,10 @@ def build_chat_model(profile: LlmProfile, params: dict[str, Any], *, streaming: 
     if "stop" in params and params["stop"]:
         kwargs[_STOP_KEY[provider]] = params["stop"]
     if "reasoning" in params:
-        kwargs.update(reasoning_kwargs(provider, _reasoning_api_value(profile, params["reasoning"])))
+        if provider == "custom" and profile.model_id == ANYMODEL_NEMOTRON_ID and params["reasoning"] == "off":
+            kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
+        else:
+            kwargs.update(reasoning_kwargs(provider, _reasoning_api_value(profile, params["reasoning"])))
 
     return init_chat_model(f"{target}:{profile.model_id}", **kwargs)
 

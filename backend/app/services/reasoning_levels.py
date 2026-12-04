@@ -20,6 +20,8 @@ LANGCHAIN_LEVELS: tuple[str, ...] = ("low", "medium", "high")
 
 # OpenRouter's reasoning effort values (sent as reasoning={"effort": value}); "none" turns
 # reasoning off. Filled for catalogue models whose supported_parameters include reasoning.
+ANYMODEL_NEMOTRON_ID = "am/nemotron-3-ultra-550b-a55b"
+
 OPENROUTER_LEVELS: list[dict[str, str | None]] = [
     {"level": "off", "api_value": "none"},
     {"level": "minimal", "api_value": "minimal"},
