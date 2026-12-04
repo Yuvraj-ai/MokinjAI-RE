@@ -33,7 +33,8 @@ backend/
     file_guides/ (instruction packs: xlsx, docx, pptx, pdf, common; loader renders {{office}} sections)
     llm_backfill (turns legacy LLM profiles into provider connections + models)
     structured_output (pure compiler, no DB)   skill (compiler)   tool_schema (AST extraction)
-    connector_catalog / connector_runtime      web_search         model_profiles / llm_probe
+    connector_catalog / connector_runtime / custom_mcp / custom_mcp_oauth      web_search      model_profiles / llm_probe
+    demo_workspace / demo_samples/             guest workspace provisioning, sample documents and expiry cleanup
     model_catalog (OpenRouter daily fetch, ID matching, merge of sources)   provider_models / model_discovery (provider model lists, chat-model filter)   model_inputs (Text/Image input modalities)
     api_keys (incl. agent access) / public_limits   sessions / otp_store / telegram / seed
     activity (dashboard + logs aggregations over executions)
@@ -73,7 +74,8 @@ frontend/src/
   lib/               activityFilters (URL-held filter state), chartColors, format, agentAccess, outputFormat,
                      repairLink (Activity Logs link to a repaired reply's session), googlePicker, constants, utils,
                      filePreview (preview and library type lists mirrored from the server, pinned by test_preview_type_parity.py)
-  components/playground/  ThreadPane (live stream, queued line, auto-repair eligibility, file chips and thumbnails, message-box attachments with paste and drop), ComposerAttachments (strip of pending files; hook `hooks/useComposerAttachments`, rules in `lib/chatUploads`), ActivityCard (tool cards with attempts,
+  components/demo/  first-visit page guides and read-only feedback
+  components/playground/  ThreadPane (live stream, expandable activity after answer confirmation, queued line, auto-repair eligibility, file chips and thumbnails, message-box attachments with paste and drop), ComposerAttachments (strip of pending files; hook `hooks/useComposerAttachments`, rules in `lib/chatUploads`), ActivityCard (tool cards with attempts,
                      unavailable card, files-not-delivered card), AttachmentChips, FilePreviewDialog and preview/ (image, PDF, text, table viewers), AgentResponseRenderer (Markdown | lazy OpenUI, Raw/Rendered), MarkdownRenderer,
                      OutputFormatSelector, RenderBoundary, openui/ (library, inspect: lead-in, malformed lines, orphans,
                      merge and prepareOpenUI; useOpenUIRepair hook; renderer; prompt drift test)
@@ -86,7 +88,7 @@ docker/              Dockerfile.backend, Dockerfile.frontend, Dockerfile.sandbox
                      office-packages.lock (exact installed package set)
 scripts/             generate_fernet_key.py, generate_jwt_secret.py
 run_mokinjay.sh      one-command local start (Redis, backend, Celery worker, frontend)
-render.yaml          Render blueprint for a future deployment (this repository is not deployed)
+render.yaml          deployment blueprint for the Render API and static frontend
 neon.ts, hello.ts    Neon infrastructure config (Postgres, `assets` bucket, starter `hello` function); root package.json holds its tooling
 .kiro/                steering/ (these files), specs/ (Kiro-format requirements, design and tasks for shipped features), hooks/ (schema-parity check on model or migration save)
 docs/                LOCAL-ONLY, gitignored (plans, specs, ADRs, manuals). Never push.
@@ -97,9 +99,13 @@ memory.md            local-only agent memory file (gitignored)
 
 `/login`, `/dashboard`, `/logs`, `/agents`, `/playground`, `/keys`, `/keys/:keyId`, `/workflows` and `/workflows/:id/edit` (both deprecated and non-functional), `/prompts`, `/structured-outputs`, `/files`, `/data-sources`, `/skills`, `/models`, `/tools`, `/connectors`. Root and a successful login go to `/dashboard`. `/executions` redirects to `/logs`; `/llms` redirects to `/models`.
 
+
+`/demo` provides passwordless guest entry and opens `/agents`. Custom MCP OAuth returns to `/connectors/mcp-callback`.
+
 ## API shape
 
 - Internal REST under `/api/...`, workspace-scoped: `/api/workspaces/{workspace_id}/<resource>`.
+- Demo sessions are issued by `POST /api/auth/demo`. Guest permissions and quotas are enforced in `middleware/demo.py`.
 - Activity: `/activity/summary`, `/activity/logs`, `/activity/logs/{id}`, `/activity/sessions`, all taking the same filters (`from`, `to`, `tz`, `api_key_id`, `agent_id`, `source`, `model`).
 - Playground OpenUI repair: `POST /playground/messages/{message_id}/openui-repair` with `{issues}`; returns the stored `openui_repair` object; 409 details `repair_in_progress`, `repair_attempts_exhausted`, `not_repairable`.
 - Public API served under `/v1` (separate sub-app; Bearer `mk_...` key).

@@ -1,6 +1,6 @@
 # Mokinjay — Kiro Pro+ one-shot work
 
-The project owner attributes all Mokinjay implementation work described here to one one-shot build using the Kiro Pro+ subscription.
+The project owner attributes Mokinjay's initial implementation to a one-shot build using the Kiro Pro+ subscription.
 
 ## Platform and workspace foundations
 
@@ -48,4 +48,10 @@ External apps use a workspace API key with `POST /v1/chat`, `GET /v1/agent`, and
 
 The Activity dashboard is the workspace home. It shows request volume, success rate, usage, latency, and estimated spend by agent, API key, or model. Token breakdowns and cache figures use provider-reported data where available. Activity Logs record runs and provide filters, run details, session links, and model snapshots. OpenUI repair has its own log category and contributes usage and cost. The code also includes a legacy workflow engine that validated directed acyclic graphs, ran nodes in dependency order, and recorded execution traces.
 
-The repository includes a Render deployment configuration, PostgreSQL migration setup, S3-compatible storage integration, and a remote sandbox deployment runbook. Those assets document the deployment topology. This checkout's application has no live deployment recorded in the steering docs. The Workflows canvas and engine remain in the source, and the UI marks the canvas deprecated with creation and execution disabled. The agent builder, Playground, and public API are the active product surfaces.
+The repository includes a Render deployment configuration, PostgreSQL migration setup, S3-compatible storage integration, and a remote sandbox deployment runbook. Those assets document the deployment topology. The Workflows canvas and engine remain in the source, and the UI marks the canvas deprecated with creation and execution disabled. The agent builder, Playground, and public API are the active product surfaces.
+
+## Updates in the current repository
+
+- **Custom MCP connectors** extend the predefined catalog with public HTTPS Streamable HTTP servers. LangChain MCP adapters discover and call tools. Workspaces can use an API key, and individuals can sign in with OAuth. Users can opt in to these tools in their Playground chats.
+- **Playground activity summary** groups reasoning and tool activity once the runtime confirms the final answer. Visitors can expand the row to inspect individual steps.
+- **Public demo** gives guests temporary workspaces with first-visit guides, two starter agents, six sample files, and protected examples. The backend enforces guest permissions, limits, and five-hour expiry. The [README](README.md#public-demo) documents setup and activation.

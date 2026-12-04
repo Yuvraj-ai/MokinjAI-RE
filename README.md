@@ -16,7 +16,7 @@ Mokinjay is an **AI agent platform as a service**. Users build customized AI age
   - **Structured outputs**: field lists with `@Reference` composition, compiled to JSON Schema on read.
   - **Tools**: built-in tools run in the backend. User-defined Python tools run in an isolated sandbox.
   - **Skills**: Markdown packs with progressive disclosure. `@Skill` composes skills and `/Tool` attaches tools.
-  - **Connectors**: a predefined MCP catalog (Slack, GitHub, Notion, PostgreSQL, …). Users enable connectors; they do not write them.
+  - **Connectors** include a predefined catalog and custom public HTTPS MCP servers. Workspace editors can attach tested connectors to agents or opt in to custom connectors for their own Playground chats.
   - **Files**: a workspace file library (folders and loose files, 95 MiB uploads, OneDrive and Google Drive import). Sandboxed Python reads the files.
   - **Data sources**: read-only external databases. PostgreSQL, MySQL and MongoDB are queryable. ChromaDB connections can be created but not queried yet.
 - **Agents** combine an LLM profile and its parameters, an optional structured output, optional web search (Exa, Tavily or provider-native), tools, skills, connectors, files, data sources and subagents.
@@ -25,7 +25,8 @@ Mokinjay is an **AI agent platform as a service**. Users build customized AI age
   - Other tool errors go back to the model.
   - A component that fails to load is skipped and named to the model.
   - When sandboxes are busy, runs wait in a short per-workspace queue instead of failing.
-- **Playground**: a chat for testing agents. It streams tool activity, and replies render as Markdown or OpenUI.
+- **Playground** streams replies and tool activity, with Markdown and OpenUI rendering. Once the runtime confirms the final answer, reasoning and activity fold into an expandable **Thought for…** summary.
+- **Demo mode** gives visitors a private, five-hour workspace with guided pages and preconfigured agents.
 - **Public API**: workspace-scoped `mk_...` keys with per-key agent access, rate limits and credit limits.
 - **Activity dashboard and logs**: requests, tokens, spend, latency, cache hits and every run, filterable by key, agent, source and model.
 - **Workspaces and RBAC**: owner, admin, editor and viewer roles. Admin login also works with a Telegram OTP.
@@ -188,30 +189,69 @@ When every sandbox in the workspace is busy, a `/v1/chat` request waits for up t
 
 6. **Watch usage** on the dashboard and in **Activity Logs**.
 
+### Custom MCP connectors
+
+In **Connectors → Custom**, choose **Add Custom MCP** and enter the public HTTPS
+Streamable HTTP endpoint. Choose no authentication, an API key, or personal OAuth.
+Review the trust prompt, then test the connection. Enable **Use in my chats** for your
+Playground sessions, or attach an enabled connector in the agent editor.
+
+For OAuth, use automatic registration when the server supports it. If you register
+a client yourself, use the redirect URL shown in the dialog
+(`<frontend origin>/connectors/mcp-callback`). Advanced settings let you override
+OAuth discovery endpoints. The server enforces S256 PKCE. API keys and OAuth secrets
+are encrypted at rest, and OAuth grants belong to the user who signed in.
+
 ### Public demo
 
-Open `/demo` on the frontend and choose **Enter Demo Mode**. Each guest gets a private
-workspace with two starter agents, sample documents and a disabled example API key.
-The workspace and any saved credentials expire five hours after entry.
+Open `/demo` or choose **Enter Demo Mode** from the login page. Entry needs no
+account. Each guest gets a private workspace with a guide on first visiting each
+page. Workspace access expires after five hours. Background cleanup removes the
+workspace and saved credentials and queues stored files for deletion.
 
-To enable it on Render, add these variables to the **API** service and deploy both services.
+| Area | Guest access |
+|---|---|
+| Agents | Inspect **Research Brief** and its subagent **Document Analyst**. Only their system prompts are editable. |
+| Playground | Keep the 10 newest sessions per agent. Each guest gets 20 model requests, including OpenUI repairs, and 12 attachments. |
+| Prompts and structured outputs | Two protected examples in each library, with a limit of 10 entries per library. |
+| Skills and tools | Protected examples plus up to 10 additions in each library. |
+| Files | Two PDFs, two Word documents, and two Excel workbooks. Library uploads, cloud imports, and saving chat files to the library require signing in. |
+| Models | Two read-only starter connections and four connections total. Additional connections use a supported hosted provider's default URL. |
+| Connectors and data sources | Up to 10 connector instances and 10 saved database records. Guests can test public MCP servers and add their own credentials. Host-local MCP connectors and live database schema checks require signing in. |
+| API keys | A disabled example with viewable access and budget settings. Key creation and changes require signing in. |
 
-- `DEMO_ENABLED=true`
-- `DEMO_MODELS` as a JSON array with exactly two connections. Each entry needs
-  `name`, `provider`, `model_id`, and `api_key`. Optional fields include
-  `context_window`, `input_modalities`, `input_price_per_million`, and
-  `output_price_per_million`. Store this value in Render's environment settings.
-- Use dedicated provider credentials with spend limits and models that support tool calls.
-  An explicit `SANDBOX_BACKEND=instabox` or `docker` is required for the demo's file tools.
+**Local setup.** Point `DATABASE_URL` at a local PostgreSQL database. From `backend/`,
+run `./venv/bin/alembic upgrade head` before starting the API. Set
+`DEMO_ENABLED=true` and `SANDBOX_BACKEND=docker` in the ignored root `.env`.
+Build the sandbox images for document tools and restart the backend after editing its
+environment. For an isolated preview, use a separate local database and override
+`BACKEND_URL` when launching the frontend.
+
+**Render setup.** On the API service, set `DEMO_ENABLED=true`, configure
+`DEMO_MODELS`, and use `SANDBOX_BACKEND=instabox` with the
+[InstaBox daemon configured](backend/deploy/README-sandbox-daemon.md).
+Use a deployment that runs the Alembic migration before starting the API.
+
+**Model credentials.** In both setups, set `DEMO_MODELS` to a JSON array with exactly
+two objects. Each needs `name`, `provider`, `model_id`, and `api_key`. Optional fields
+include `base_url`, `context_window`, `input_modalities`, `input_price_per_million`,
+and `output_price_per_million`. Use tested models that support tool calls and dedicated,
+budgeted provider credentials. Keep the JSON in the API environment.
+
+If logs show `users.demo_expires_at does not exist`, check the database target and
+apply the demo migration to that database. If entry returns HTTP 503, check the
+demo flag, both model entries, and the explicit sandbox backend. The API also
+returns 503 when it cannot prepare the sample files.
 
 ## API Endpoints
 
-Internal routes are workspace-scoped and use session JWTs. `W` below stands for `/api/workspaces/{workspace_id}`.
+Workspace routes use session JWTs. Authentication endpoints also handle guest entry. `W` below stands for `/api/workspaces/{workspace_id}`.
 
 ### Auth, workspaces, users
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `POST` | `/api/auth/login`, `/api/auth/refresh` | Log in, refresh tokens |
+| `POST` | `/api/auth/demo` | Open a five-hour guest workspace when enabled |
 | `POST` | `/api/auth/logout`, `/api/auth/logout-all` | Revoke this session or all sessions (HTTP and WebSocket) |
 | `GET` | `/api/auth/me` | Current user |
 | `POST` | `/api/auth/admin/otp/send`, `/validate` | Telegram admin OTP |
@@ -234,6 +274,7 @@ Internal routes are workspace-scoped and use session JWTs. `W` below stands for 
 | `GET` | `W/skills/reference-menu` | `@`/`/` reference menu |
 | `GET`, `GET/POST`, `GET/PUT/DELETE` | `W/connectors/catalog`, `W/connectors`, `W/connectors/{id}` | Connector catalog and instances |
 | `POST` | `W/connectors/{id}/test` | Probe an MCP connector |
+| `POST`, `DELETE` | `W/connectors/{id}/oauth/start`, `W/connectors/oauth/callback`, `W/connectors/{id}/oauth` | Start, complete, and disconnect personal MCP OAuth |
 | `GET/POST`, `PATCH/DELETE` | `W/files/folders`, `W/files/folders/{id}` | Folders |
 | `GET/POST/PATCH` | `W/files/documents` | List, upload (multipart), move files |
 | `DELETE`, `GET` | `W/files/documents/{id}`, `.../download` | Delete (refused while attached); download |
@@ -248,6 +289,7 @@ Internal routes are workspace-scoped and use session JWTs. `W` below stands for 
 |--------|----------|-------------|
 | `GET/POST`, `GET/PUT/DELETE` | `W/agents`, `W/agents/{id}` | Agents |
 | `GET` | `W/agents/options` | Pickable resources for the agent editor |
+| `PATCH` | `W/agents/{id}/prompt` | Update only the agent's system prompt and its source |
 | `GET/POST`, `GET/PATCH/DELETE` | `W/playground/sessions`, `W/playground/sessions/{id}` | Playground sessions |
 | `POST` | `W/playground/sessions/{id}/chat` | Send a message (SSE stream of text and activity) |
 | `GET/POST`, `GET/PATCH/DELETE` | `W/api-keys`, `W/api-keys/{id}` | API keys and their agent access |

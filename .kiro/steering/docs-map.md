@@ -23,7 +23,7 @@ description: Map of the local-only docs/ tree (plans, specs, ADRs, manuals, runb
 
 ## Tracked deployment files
 
-`render.yaml`, `backend/deploy/`, and `docker/` are tracked. `render.yaml` and `backend/deploy/` are templates for a future deployment (Render, a remote sandbox daemon); this repository is not deployed.
+`render.yaml` defines the Render services. [The InstaBox daemon runbook](../../backend/deploy/README-sandbox-daemon.md) covers the remote sandbox, and `docker/` contains the image builds. See [public demo setup](../../README.md#public-demo) for the local and Render activation steps.
 
 ## Guidance
 

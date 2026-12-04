@@ -50,14 +50,24 @@ working directory. Do not copy the API's `.env`; the daemon needs nothing else.
 
 ## 2. Build the sandbox image here
 
-No registry and no push — the image travels with the repo:
+Build the images on the InstaBox machine. Run the following commands from `/data/mokinjay`:
 
 ```bash
 cd /data/mokinjay
 sudo docker build -f docker/Dockerfile.sandbox -t mokinjay-sandbox:1 .
 ```
 
-If this is skipped, every first run fails with `image_missing`.
+For document output and the demo's Office tools, build the Office image after the
+base image. Confirm `docker/office/build.sh` exists under `/data/mokinjay` before
+running the command. If the script is missing, sync the current `docker/` tree
+from the same checkout as the backend.
+
+```bash
+sudo bash docker/office/build.sh 1
+sudo docker image inspect mokinjay-sandbox:1 mokinjay-sandbox-office:1 >/dev/null
+```
+
+A run that selects an image missing from the daemon host fails with `image_missing`.
 
 The service user must reach the socket (`docker version` is the probe):
 
@@ -120,6 +130,10 @@ bearer token and our own `X-Mokinjay-Signature: t=<unix>,v1=<hmac>` header.
 Generate the shared secret once and use the **same** value on both sides if you ever
 run a client manually. Rotating the InstaBox token and rotating this secret are
 separate operations; rotating one does not break the other.
+
+Set the public demo's flag and model credentials on the Render **API** service.
+The daemon only needs its sandbox configuration. See the [demo setup](../../README.md#public-demo)
+for the migration and environment variables.
 
 ## 6. Behaviour a reader will look for elsewhere
 

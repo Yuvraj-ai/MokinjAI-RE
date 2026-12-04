@@ -14,6 +14,17 @@ Files on a Playground message (uploads and files an agent generated) show as chi
 
 Flow: build agent -> expose endpoint -> external app calls it with an API key.
 
+Reasoning and tool activity remain visible until the runtime confirms the final answer. The Playground then folds the process into an expandable **Thought for…** summary.
+
+## Public demo
+
+Guests enter through `/demo` and receive an isolated workspace with a five-hour
+lifetime, page guides, and preconfigured examples. The starter agents are
+Research Brief and Document Analyst. Guests can edit an agent's system prompt,
+try its Playground, add selected workspace resources, and test their own public
+MCP connections. The API enforces all guest access and quotas. See
+[public demo setup and limits](../../README.md#public-demo).
+
 ## Resource library (per workspace)
 
 | Resource | Notes |

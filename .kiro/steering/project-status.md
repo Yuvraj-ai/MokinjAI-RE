@@ -14,7 +14,25 @@ description: Current feature status, known gaps, and what is shipped vs deferred
 
 ## Shipped
 
-Sessions, PostgreSQL-only, structured outputs, LLM profiles, prompt token counts, repo hygiene guards, workspaces, legacy workflows and engine (deprecated, see below), executions, auth/RBAC, tools, skills, seed script, connectors, workspace file library, data sources (Postgres, MySQL, MongoDB find-only), Docker sandbox, agents, Playground, API keys with public `/v1`, remote sandbox host (InstaBox daemon), S3-compatible object storage, Render deployment config (a template; this repository is not deployed), and cloud file import (OneDrive OAuth per user, Google Picker) through one `import_document()` path.
+Sessions, PostgreSQL-only, structured outputs, LLM profiles, prompt token counts, repo hygiene guards, workspaces, legacy workflows and engine (deprecated, see below), executions, auth/RBAC, tools, skills, seed script, connectors, workspace file library, data sources (Postgres, MySQL, MongoDB find-only), Docker sandbox, agents, Playground, API keys with public `/v1`, remote sandbox host (InstaBox daemon), S3-compatible object storage, Render deployment config, and cloud file import (OneDrive OAuth per user, Google Picker) through one `import_document()` path.
+
+## Public demo
+
+`/demo` provisions a private five-hour workspace with guest entry, page guides, two
+starter agents, six sample files, protected examples, and server-enforced resource
+limits. Demo credentials and workspaces are cleaned up by the API. The local and
+Render activation steps, model settings, and session limits are in the
+[README](../../README.md#public-demo). Apply the migration with the demo user columns
+before restarting an API that runs this version.
+
+## Custom MCP
+
+The Connectors page supports public HTTPS Streamable HTTP servers alongside the
+catalog. LangChain MCP adapters expose tools from tested connections. Authentication
+can use no credential, a workspace API key, or personal OAuth with S256 PKCE. For
+Playground runs, the runtime uses the actor's workspace connector opt-ins and
+personal grants when loading tools, including for subagents. Sandbox allocation
+depends on the run's resource needs.
 
 ## Workflows (deprecated, non-functional)
 
@@ -64,9 +82,13 @@ Chat uploads and the generated-file store (server side): `chat_files` and `stora
 
 Office image (file handling area d): shipped. LibreOffice image with a pinned package lock, confined launcher, `office_render`, `office_recalculate` and `office_convert`, `exec_as` on Docker, subprocess, Instabox and the daemon, image selection and memory sizing for Document output agents. Owner actions: build the image on each sandbox host (`bash docker/office/build.sh 1`) and update the daemon before enabling Document output; confirm the production kernel (6.12 or newer for Landlock ABI 6) and LSM, then set `SANDBOX_OFFICE_CONFINEMENT=required` on the daemon host; decide the LibreOffice rebuild cadence; set `kernel.io_uring_disabled=2` only after checking other users of it.
 
-## Next piece (agreed, not started)
+## Playground process summary
 
-- **Playground timeline.** Replace the single thinking card above the reply with one ordered timeline: short status lines from the model between steps, each tool call as a labelled step, thinking in place as a collapsed headline, a clean final answer, and a summary header that folds the process ("Created 2 files and 33 more steps"). It starts with its own design discussion. Already decided: headlines come from prompting the agent for a one-line status before each step, raw thinking collapsed beneath, fallback "Thinking" plus the first sentence of the reasoning; build only from the existing Playground UI (ActivityCard, ThinkingCard, TextShimmer, current tokens and sizes). Today a message stores one `reasoning` string and the Playground discards text written before a tool call (`emit_content_reset=True`). Research and open questions are in the local decision log `docs/superpowers/specs/*agent-timeline-decisions.md`.
+The browser shows reasoning and activity while the model is working. The runtime
+emits `answer_confirmed` when the graph completes with final text. The browser
+then folds those steps into an expandable **Thought for…** row, using the time to
+the first text of the final answer when available. Reopened sessions also fold the
+process when a final answer was saved. Generated-file links stay visible.
 
 ## Known gaps (open)
 
@@ -89,14 +111,13 @@ Office image (file handling area d): shipped. LibreOffice image with a pinned pa
 - Office image: no Basic engine or macros by design; headless LibreOffice does not refresh external links; recalculate and convert rewrite the file through LibreOffice and can drop shapes or slicers (named in the result); the 20 MiB input cap leaves the 128 MB `/app/office` tmpfs tight for the largest workbooks; the pinned LibreOffice had open CVEs in the Debian tracker at build time; the image is about 1.25 GB.
 - File store: DOCX and PPTX have no preview (415); chat files expire after 30 days; a deleted or expired file keeps a tombstone row; files of a deleted workspace are purged by the sweeper and anything it misses relies on the B2 lifecycle rules. The B2 lifecycle shape and version deletes are verified against a fake client only, not a live bucket. Folder delete in the library still hides without removing old versions.
 
-## Nothing is waiting on the user
-
-No pending decisions. Ask before changing the public API direction.
-
 ## Deployment and database
 
-This repository has no deployment. Pushing it deploys nothing.
+`render.yaml` defines the Render API and static frontend. The deployment topology
+uses PostgreSQL on Neon, Backblaze B2 through the S3-compatible storage interface,
+and an InstaBox Docker daemon over HMAC-signed HTTPS. Use a distinct local PostgreSQL
+database for local demo work. Check the target before running Alembic.
 
-Database and storage: a Neon project (`mokinjay-sg`, region AWS Singapore `aws-ap-southeast-1`, branch `main`; `neon.ts`: Postgres, an `assets` Object Storage bucket, a starter `hello` function). The repo-root `.env` points at it, and it is at the latest migration.
-
-`render.yaml` and `backend/deploy/` are templates for a future deployment of this repository (Render static site and API, an S3-compatible bucket, a remote sandbox daemon reached by `InstaboxBackend` over HMAC-signed HTTP). They describe no live setup. No secrets belong in the repo.
+The demo is opt-in per API environment and requires two configured model connections.
+See the [InstaBox runbook](../../backend/deploy/README-sandbox-daemon.md) and
+[public demo setup](../../README.md#public-demo).
