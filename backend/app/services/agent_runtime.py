@@ -1406,7 +1406,6 @@ async def stream_turn(
                 persist_output=persist_output,
                 staged_sizes=[row.size for row in stage_rows],
                 **({"office": True} if use_office else {}),
-                **({"actor_id": actor_id} if actor_id else {}),
             )
             unavailable: list[str] = [
                 f"File {name} (not found in storage)" for name in missing_files
@@ -1468,7 +1467,6 @@ async def stream_turn(
                                 file_switches,
                                 write=persist_output,
                                 **({"office": True} if use_office else {}),
-                **({"actor_id": actor_id} if actor_id else {}),
                             )
                             if file_switches is not None
                             and (

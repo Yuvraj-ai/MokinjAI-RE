@@ -855,6 +855,33 @@ class TestChatEndpoint:
             playground_router.stream_turn = original
 
     @pytest.mark.asyncio
+    async def test_signed_in_turn_builds_tools_and_file_prompt(
+        self, client, auth_headers, test_user, test_workspace, db_session,
+        session_factory, monkeypatch, encryption_key,
+    ):
+        from app.services import agent_runtime
+
+        agent, chat_session, _ = await _setup(db_session, test_workspace)
+        agent.files = {"document_upload": True}
+        await db_session.commit()
+        _install(monkeypatch, session_factory, FakeGraphV2())
+
+        build_tools = agent_runtime.build_tools
+
+        async def check_actor(*args, **kwargs):
+            assert kwargs["actor_id"] == test_user.id
+            return await build_tools(*args, **kwargs)
+
+        monkeypatch.setattr(agent_runtime, "build_tools", check_actor)
+        url = f"/api/workspaces/{test_workspace.id}/playground/sessions/{chat_session.id}/chat"
+        response = await client.post(url, json={"content": "hello"}, headers=auth_headers)
+
+        assert response.status_code == 200
+        assert "event: error" not in response.text, response.text
+        assert "event: token" in response.text
+        assert '"status": "completed"' in response.text
+
+    @pytest.mark.asyncio
     async def test_chat_endpoint_scopes_session(
         self, client, auth_headers, test_workspace, test_user, db_session
     ):
