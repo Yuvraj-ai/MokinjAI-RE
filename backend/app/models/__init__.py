@@ -13,7 +13,7 @@ from app.models.session import Session
 from app.models.tool import Tool
 from app.models.skill import Skill
 from app.models.external_database import ExternalDatabaseConnection
-from app.models.connector import ConnectorInstance
+from app.models.connector import ConnectorGrant, ConnectorInstance
 from app.models.chat import ChatMessage, ChatSession
 from app.models.chat_file import ChatFile
 from app.models.storage_purge import StoragePurge
@@ -50,6 +50,7 @@ __all__ = [
     "Skill",
     "ExternalDatabaseConnection",
     "ConnectorInstance",
+    "ConnectorGrant",
     "ChatSession",
     "ChatMessage",
     "ChatFile",

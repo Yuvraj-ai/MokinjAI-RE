@@ -48,6 +48,7 @@ export function Checkbox({
 }) {
   return (
     <button
+      type="button"
       role="checkbox"
       aria-checked={checked}
       aria-label={label}

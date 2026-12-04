@@ -21,6 +21,7 @@ from app.services.agent_resilience import short_message
 from app.services.agent_resilience import ToolTimeoutError
 from app.services.agent_tools import TOOL_TIMEOUT_S
 from app.services.connector_catalog import CatalogEntry, get_entry
+from app.services.custom_mcp import custom_connection
 
 CONNECTOR_LOAD_TIMEOUT_S = 15
 
@@ -80,7 +81,7 @@ def server_config(
     )
 
 
-def connection_for(instance: ConnectorInstance) -> dict[str, Any]:
+def connection_for(instance: ConnectorInstance, *, oauth=None) -> dict[str, Any]:
     """The connection dict for a stored instance, decrypting its secret.
 
     A `connector_type` the catalog no longer has raises rather than being skipped: the
@@ -88,7 +89,7 @@ def connection_for(instance: ConnectorInstance) -> dict[str, Any]:
     resolve, and a loud failure is better than a silently missing tool.
     """
     entry = get_entry(instance.connector_type)
-    if entry is None:
+    if entry is None and instance.connector_type != "custom_mcp":
         raise ConnectorProbeError(
             f"{instance.connector_type!r} is no longer in the connector catalog; "
             "restore the catalog entry or delete this connector"
@@ -103,6 +104,11 @@ def connection_for(instance: ConnectorInstance) -> dict[str, Any]:
         raise ConnectorProbeError(
             "Stored credentials could not be decrypted (encryption key mismatch or corrupted secret)"
         ) from exc
+    if instance.connector_type == "custom_mcp":
+        try:
+            return custom_connection(instance.config, secret, auth=oauth)
+        except ValueError as exc:
+            raise ConnectorProbeError("Check the custom connector settings or sign in again.") from exc
     return server_config(entry, secret, dict(instance.config or {}))
 
 
@@ -121,34 +127,47 @@ def _short(exc: BaseException) -> str:
     return text if len(text) <= _TRUNCATED_LENGTH else text[:_TRUNCATED_LENGTH] + "…"
 
 
-async def _list_tool_names(connection: dict[str, Any], *, server_name: str) -> list[str]:
+async def _list_tool_names(
+    connection: dict[str, Any], *, server_name: str, timeout: float = _PROBE_TIMEOUT_SECONDS,
+) -> list[str]:
     client = MultiServerMCPClient({server_name: connection})
     try:
         tools = await asyncio.wait_for(
-            client.get_tools(server_name=server_name), timeout=_PROBE_TIMEOUT_SECONDS
+            client.get_tools(server_name=server_name), timeout=timeout
         )
     except TimeoutError as exc:
         raise ConnectorProbeError(
-            f"the server did not answer within {_PROBE_TIMEOUT_SECONDS:.0f}s"
+            f"the server did not answer within {timeout:.0f}s"
         ) from exc
     except Exception as exc:
         # Every transport failure reads the same to a user: the server did not answer,
         # and here is what it said. The connection dict is deliberately not logged.
-        raise ConnectorProbeError(_short(exc)) from exc
+        detail = (
+            "Could not connect to the MCP server. Check the URL, authentication and Streamable HTTP support."
+            if connection.get("httpx_client_factory") else _short(exc)
+        )
+        raise ConnectorProbeError(detail) from exc
     return sorted(tool.name for tool in tools)
 
 
-async def probe_connector_tools(instance: ConnectorInstance) -> list[str]:
+async def probe_connector_tools(
+    instance: ConnectorInstance, *, oauth=None, timeout: float = _PROBE_TIMEOUT_SECONDS,
+) -> list[str]:
     """Ask one connector which tools it exposes. The test action calls this.
 
     Imported into `app.routers.connectors` so tests can replace it there, exactly as
     `test_llm_profiles.py` replaces `probe_llm`.
     """
-    return await _list_tool_names(connection_for(instance), server_name=instance.id)
+    connection = connection_for(instance, oauth=oauth)
+    if timeout == _PROBE_TIMEOUT_SECONDS:
+        return await _list_tool_names(connection, server_name=instance.id)
+    return await _list_tool_names(connection, server_name=instance.id, timeout=timeout)
 
 
 async def load_connector_tools(
     instances: Sequence[ConnectorInstance],
+    *,
+    oauth_by_id: dict | None = None,
 ) -> tuple[list[BaseTool], list[str]]:
     """Every tool the given connectors expose, as LangChain tools.
 
@@ -164,11 +183,24 @@ async def load_connector_tools(
     """
     if not instances:
         return [], []
-    client = MultiServerMCPClient(connections_for(instances))
-
-    loaded: list[tuple[str, BaseTool]] = []
+    available = [instance for instance in instances if instance.connector_type != "custom_mcp"]
+    configs = connections_for(available)
     failed: list[str] = []
     for instance in instances:
+        if instance.connector_type != "custom_mcp":
+            continue
+        try:
+            if instance.status != "enabled":
+                raise ConnectorProbeError("Test the custom connector before use.")
+            configs[instance.id] = connection_for(instance, oauth=(oauth_by_id or {}).get(instance.id))
+        except ConnectorProbeError:
+            failed.append(instance.name)
+        else:
+            available.append(instance)
+    client = MultiServerMCPClient(configs)
+
+    loaded: list[tuple[str, BaseTool]] = []
+    for instance in available:
         try:
             found = await asyncio.wait_for(
                 client.get_tools(server_name=instance.id), timeout=CONNECTOR_LOAD_TIMEOUT_S
@@ -176,7 +208,9 @@ async def load_connector_tools(
         except Exception as exc:
             logger.warning(
                 f"Connector {instance.name!r} skipped for this run: "
-                f"{type(exc).__name__}: {short_message(exc)}"
+                f"{type(exc).__name__}" + (
+                    "" if instance.connector_type == "custom_mcp" else f": {short_message(exc)}"
+                )
             )
             failed.append(instance.name)
             continue

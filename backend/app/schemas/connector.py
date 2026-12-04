@@ -21,14 +21,13 @@ class CatalogResponse(BaseModel):
 
 
 class ConnectorCreate(BaseModel):
-    # `extra="forbid"` so an undeclared key is refused by name rather than ignored.
-    # There is deliberately no `auth_scope`: Model B is not built, and a field with
-    # one legal value is a field somebody will eventually set wrongly.
+    # Authentication scope is derived from the connector settings on the server.
     model_config = ConfigDict(extra="forbid")
 
     connector_type: str = Field(min_length=1, max_length=64)
     name: str = Field(min_length=1, max_length=255)
     auth_secret: str = ""
+    trust_server: bool = False
     config: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -39,6 +38,7 @@ class ConnectorUpdate(BaseModel):
 
     name: str = Field(min_length=1, max_length=255)
     auth_secret: str = ""
+    trust_server: bool = False
     config: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -57,6 +57,7 @@ class ConnectorResponse(BaseModel):
     status: str
     has_auth: bool
     config: dict[str, Any]
+    oauth_connected: bool = False
     tools: list[str]
     last_error: str | None
     last_tested_at: datetime | None
@@ -67,3 +68,9 @@ class ConnectorResponse(BaseModel):
 class ConnectorListResponse(BaseModel):
     connectors: list[ConnectorResponse]
     total: int
+
+
+class MCPCallback(BaseModel):
+    state: str = Field(min_length=1, max_length=64)
+    code: str = Field("", max_length=4096)
+    error: bool = False

@@ -22,6 +22,7 @@ langchain-deepseek==1.2.0
 langchain-exa==1.1.0
 langchain-google-genai==4.4.1
 langchain-mcp-adapters==0.3.2
+mcp==1.30.0
 langchain-openrouter==0.3.0
 langchain-openai==1.7.1
 langchain-tavily==0.2.18

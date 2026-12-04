@@ -23,7 +23,7 @@ Flow: build agent -> expose endpoint -> external app calls it with an API key.
 | Structured outputs | Field lists, `@Ref` composition, JSON Schema compiled on read. |
 | Tools | Built-in (`@tool`, no sandbox) and user-defined Python (sandboxed). |
 | Skills | Markdown packs, `@Skill` and `/Tool` references, progressive disclosure. |
-| Connectors | Predefined MCP catalog (Slack, GitHub, Notion, PostgreSQL...). Users enable, never author. |
+| Connectors | Predefined MCP library and custom remote Streamable HTTP servers. Workspace editors can test and attach custom connectors or opt in to using them in their Playground chats. Custom OAuth uses a separate sign-in per person. |
 | Files | Workspace file library (folders + loose files, 95 MiB uploads). Read by sandboxed Python. Library files are permanent. Files attached in a chat and files an agent generates are stored per session and expire after 30 days; a user can delete one earlier or Save it to the library, which copies it and keeps it permanently. |
 | Data sources | External DB connections. Postgres, MySQL and MongoDB are queryable (read-only). ChromaDB is creatable but not queryable. |
 
@@ -51,4 +51,4 @@ Multi-user workspaces with owner/admin/editor/viewer roles. Admin login also sup
 
 ## Deferred (do not build unprompted)
 
-Per-end-user identity (connector "Model B"), publishable/browser keys, webhooks/SDKs, per-agent public docs pages, workspace analytics, a dedicated structured-output invoke endpoint, vector retrieval for files.
+Personal OAuth for public API callers, publishable/browser keys, webhooks/SDKs, per-agent public docs pages, workspace analytics, a dedicated structured-output invoke endpoint, vector retrieval for files.

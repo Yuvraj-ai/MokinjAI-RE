@@ -90,6 +90,9 @@ from app.services.media_history import (
     normalise_content,
 )
 from app.services.connector_runtime import load_connector_tools
+from app.models.connector import ConnectorGrant, ConnectorInstance
+from app.services.custom_mcp import CustomMCPConfig
+from app.services.custom_mcp_oauth import ConnectorOAuth, GrantStorage
 from app.services.output_formats import (
     DEFAULT_OUTPUT_FORMAT,
     OPENUI,
@@ -310,6 +313,7 @@ async def build_tools(
     unavailable: list[str] | None = None,
     file_switches: FileSwitches | None = None,
     office: bool = False,
+    actor_id: str | None = None,
 ) -> list[BaseTool | dict[str, Any]]:
     """The run's tools. A component that fails to build is skipped and logged, and
     named in `unavailable` so the model can be told; it never fails the turn."""
@@ -371,7 +375,40 @@ async def build_tools(
     if validated.selected_skills:
         tools.append(read_skill_tool(validated.resolved_skills))
 
-    connector_tools, failed_connectors = await load_connector_tools(validated.connectors)
+    connectors = list(validated.connectors)
+    oauth_by_id = {}
+    if actor_id:
+        if depth == 0:
+            defaults = (await db.scalars(select(ConnectorInstance).where(
+                ConnectorInstance.workspace_id == workspace_id,
+                ConnectorInstance.connector_type == "custom_mcp",
+                ConnectorInstance.status == "enabled",
+                ConnectorInstance.config["chat_user_ids"].contains([actor_id]),
+            ))).all()
+            attached_ids = {row.id for row in connectors}
+            connectors.extend(row for row in defaults if row.id not in attached_ids)
+        oauth_rows = {row.id: row for row in connectors if row.auth_scope == "user"}
+        if oauth_rows:
+            grants = (await db.scalars(select(ConnectorGrant).where(
+                ConnectorGrant.user_id == actor_id,
+                ConnectorGrant.connector_id.in_(oauth_rows),
+                ConnectorGrant.credentials.is_not(None),
+            ))).all()
+            for grant in grants:
+                row = oauth_rows[grant.connector_id]
+                try:
+                    settings = CustomMCPConfig.model_validate(
+                        {key: value for key, value in row.config.items() if key != "chat_user_ids"}
+                    )
+                    oauth_by_id[row.id] = ConnectorOAuth(
+                        settings, GrantStorage(row.id, actor_id, grant.credentials),
+                    )
+                except Exception:
+                    logger.warning(f"Could not load personal MCP credentials for {row.id}")
+    connector_tools, failed_connectors = (
+        await load_connector_tools(connectors, oauth_by_id=oauth_by_id)
+        if oauth_by_id else await load_connector_tools(connectors)
+    )
     tools.extend(connector_tools)
     unavailable.extend(f"Connector {name} (unreachable)" for name in failed_connectors)
 
@@ -382,7 +419,7 @@ async def build_tools(
                     agent_id=child.id,
                     name=child.name,
                     description=child.description,
-                    run=_subagent_runner(workspace_id, child.id, depth + 1),
+                    run=_subagent_runner(workspace_id, child.id, depth + 1, actor_id),
                 )
             )
 
@@ -821,7 +858,7 @@ def _open_session(
     return _make_session(config, validated, data_dir), reserved_mb
 
 
-def _subagent_runner(workspace_id: str, child_id: str, depth: int):
+def _subagent_runner(workspace_id: str, child_id: str, depth: int, actor_id: str | None = None):
     async def run(task: str) -> str:
         session: SandboxSession | None = None
         staging: Path | None = None
@@ -850,6 +887,7 @@ def _subagent_runner(workspace_id: str, child_id: str, depth: int):
                     depth=depth,
                     filenames=filenames,
                     unavailable=unavailable,
+                    **({"actor_id": actor_id} if actor_id else {}),
                 )
                 graph = build_graph(
                     validated, child, tools, streaming=False, unavailable=unavailable
@@ -1142,6 +1180,7 @@ async def stream_turn(
     session_created_by_turn: bool = False,
     file_features: bool = False,
     attachment_ids: Sequence[str] = (),
+    actor_id: str | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Run one playground turn (spec §6-7): persist both messages, stream the
     v2 protocol, and keep the assistant row's activity log identical to what
@@ -1367,6 +1406,7 @@ async def stream_turn(
                 persist_output=persist_output,
                 staged_sizes=[row.size for row in stage_rows],
                 **({"office": True} if use_office else {}),
+                **({"actor_id": actor_id} if actor_id else {}),
             )
             unavailable: list[str] = [
                 f"File {name} (not found in storage)" for name in missing_files
@@ -1411,6 +1451,7 @@ async def stream_turn(
                 unavailable=unavailable,
                 file_switches=file_switches,
                 **({"office": True} if use_office else {}),
+                **({"actor_id": actor_id} if actor_id else {}),
             )
             graph = build_graph(
                 validated,
@@ -1427,6 +1468,7 @@ async def stream_turn(
                                 file_switches,
                                 write=persist_output,
                                 **({"office": True} if use_office else {}),
+                **({"actor_id": actor_id} if actor_id else {}),
                             )
                             if file_switches is not None
                             and (

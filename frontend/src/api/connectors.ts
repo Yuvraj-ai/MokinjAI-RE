@@ -26,7 +26,8 @@ export interface Connector {
   auth_scope: string
   status: ConnectorStatus
   has_auth: boolean
-  config: Record<string, string>
+  config: Record<string, string | boolean>
+  oauth_connected: boolean
   tools: string[]
   last_error: string | null
   last_tested_at: string | null
@@ -40,7 +41,8 @@ export interface ConnectorInput {
   connector_type: string
   name: string
   auth_secret: string
-  config: Record<string, string>
+  config: Record<string, string | boolean>
+  trust_server?: boolean
 }
 
 export async function listCatalog(workspaceId: string): Promise<CatalogEntry[]> {
@@ -93,4 +95,45 @@ export async function testConnector(workspaceId: string, connectorId: string): P
 
 export async function deleteConnector(workspaceId: string, connectorId: string): Promise<void> {
   await apiClient.delete(`/api/workspaces/${workspaceId}/connectors/${connectorId}`)
+}
+
+
+export async function* signInConnector(
+  workspaceId: string, connectorId: string, signal: AbortSignal,
+): AsyncGenerator<{ url?: string; connector?: Connector; error?: string }> {
+  const response = await apiClient.post<ReadableStream<Uint8Array>>(
+    `/api/workspaces/${workspaceId}/connectors/${connectorId}/oauth/start`,
+    undefined,
+    { adapter: 'fetch', responseType: 'stream', signal },
+  )
+  const reader = response.data.getReader()
+  const decoder = new TextDecoder()
+  let pending = ''
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) return
+      pending += decoder.decode(value, { stream: true })
+      const lines = pending.split('\n')
+      pending = lines.pop() ?? ''
+      for (const line of lines) {
+        if (line) yield JSON.parse(line)
+      }
+    }
+  } finally {
+    await reader.cancel()
+  }
+}
+
+export async function finishConnectorSignIn(
+  workspaceId: string, callback: { state: string; code: string; error: boolean },
+) {
+  await apiClient.post(`/api/workspaces/${workspaceId}/connectors/oauth/callback`, callback)
+}
+
+export async function disconnectConnectorSignIn(workspaceId: string, connectorId: string) {
+  const response = await apiClient.delete<{ revoked: boolean }>(
+    `/api/workspaces/${workspaceId}/connectors/${connectorId}/oauth`,
+  )
+  return response.data
 }

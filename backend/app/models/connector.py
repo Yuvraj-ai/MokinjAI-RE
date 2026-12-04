@@ -10,19 +10,11 @@ from app.database import Base
 
 
 class ConnectorInstance(Base):
-    """One catalog connector, enabled in one workspace.
+    """A workspace connector from the predefined catalog or a custom MCP server.
 
-    `auth_encrypted` holds the Fernet ciphertext of the credential and is NULL
-    exactly when the catalog entry's `auth_type` is "none" — an entry that takes no
-    secret has none to store, and a zero-length blob would make every reader
-    special-case it. `config` holds the non-secret values the entry declares.
-    `tool_names` is the last successful probe's answer, persisted because finding it
-    out costs a network call.
-
-    `transport` is not a column: it is the catalog entry's property, and a stored
-    copy would be a second source of truth that goes stale the first time an entry
-    is corrected. `auth_scope` is ADR-020's migration point to Model B and is always
-    "workspace" in this change.
+    `auth_encrypted` holds a workspace credential or registered OAuth client secret.
+    Personal access and refresh tokens live in ConnectorGrant. Shared tool names
+    are stored after a successful test. Personal discovery results live with the grant.
     """
 
     __tablename__ = "connector_instances"
@@ -46,3 +38,20 @@ class ConnectorInstance(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     workspace = relationship("Workspace", back_populates="connector_instances")
+
+
+class ConnectorGrant(Base):
+    """SDK credentials and the sign-in callback, keyed to the actual workspace user."""
+
+    __tablename__ = "connector_grants"
+
+    connector_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("connector_instances.id", ondelete="CASCADE"), primary_key=True,
+    )
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True,
+    )
+    credentials: Mapped[bytes | None] = mapped_column(LargeBinary)
+    flow_id: Mapped[str | None] = mapped_column(String(64))
+    callback: Mapped[bytes | None] = mapped_column(LargeBinary)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

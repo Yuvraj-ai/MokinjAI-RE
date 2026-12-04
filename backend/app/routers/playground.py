@@ -175,6 +175,7 @@ async def chat_in_session(
                 emit_content_reset=True,
                 file_features=True,
                 attachment_ids=attachment_ids,
+                actor_id=_member.user_id,
             )
         ),
         media_type="text/event-stream",

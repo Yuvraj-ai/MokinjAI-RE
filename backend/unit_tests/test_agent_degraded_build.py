@@ -25,7 +25,7 @@ def warnings_log(caplog):
 
 
 def _instance(name, ident):
-    return SimpleNamespace(id=ident, name=name)
+    return SimpleNamespace(id=ident, name=name, connector_type="github")
 
 
 def _validated(**overrides):

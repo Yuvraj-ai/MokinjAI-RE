@@ -12,6 +12,7 @@ import DataSourcesPage from './pages/DataSourcesPage'
 import SkillsPage from './pages/SkillsPage'
 import ToolsPage from './pages/ToolsPage'
 import ConnectorsPage from './pages/ConnectorsPage'
+import MCPOAuthCallback from './components/connectors/MCPOAuthCallback'
 import AgentsPage from './pages/AgentsPage'
 import PlaygroundPage from './pages/PlaygroundPage'
 import ApiKeysPage from './pages/ApiKeysPage'
@@ -44,6 +45,7 @@ export default function App() {
         <Route path="/llms" element={<Navigate to="/models" replace />} />
         <Route path="/tools" element={<ToolsPage />} />
         <Route path="/connectors" element={<ConnectorsPage />} />
+        <Route path="/connectors/mcp-callback" element={<MCPOAuthCallback />} />
       </Route>
     </Routes>
   )
