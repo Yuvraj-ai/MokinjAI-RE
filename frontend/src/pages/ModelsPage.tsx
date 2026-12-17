@@ -1,4 +1,4 @@
-import { showDemoLock, useDemo } from '../components/demo/DemoAccess'
+import { showDemoLock, useDemo, useRecordedDemo } from '../components/demo/DemoAccess'
 import { useCallback, useEffect, useState } from 'react'
 import { Cpu, Pencil, Plus, Trash2 } from 'lucide-react'
 import { listWorkspaces } from '../api/workspaces'
@@ -23,6 +23,7 @@ const MAX_CHIPS = 8
 
 export default function ModelsPage() {
   const demo = useDemo()
+  const recorded = useRecordedDemo()
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const [providers, setProviders] = useState<Provider[]>([])
   const [loading, setLoading] = useState(true)
@@ -69,6 +70,7 @@ export default function ModelsPage() {
           </p>
         </div>
         <Button onClick={() => {
+          if (recorded) return void showDemoLock()
           if (demo && providers.length >= 4) {
             toast.info('Demo limit reached', 'This workspace can hold four model connections.')
             return
@@ -98,8 +100,8 @@ export default function ModelsPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-sm font-semibold text-ink truncate">{p.name}</h2>
                     <Badge variant="outline">{PROVIDER_LABELS[p.provider] ?? p.provider}</Badge>
-                    <Badge tone={p.status === 'verified' ? 'success' : 'warning'} size="sm" dot>
-                      {p.status === 'verified' ? 'Verified' : 'Connection not confirmed'}
+                    <Badge tone={p.status === 'verified' ? 'success' : p.status === 'recorded' ? 'neutral' : 'warning'} size="sm" dot>
+                      {p.status === 'verified' ? 'Verified' : p.status === 'recorded' ? 'Recorded example' : 'Connection not confirmed'}
                     </Badge>
                   </div>
                   <p className="mt-1 text-xs text-ink-muted">
@@ -109,10 +111,10 @@ export default function ModelsPage() {
                   {p.last_error && <p className="mt-1 text-xs text-status-error">{p.last_error}</p>}
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
-                  <Button variant="ghost" size="sm" aria-label={`${demo?.demo_locked_ids?.includes(p.id) ? 'View' : 'Edit'} ${p.name}`} onClick={() => setForm({ provider: p })}>
-                    <Pencil className="w-3.5 h-3.5" aria-hidden /> {demo?.demo_locked_ids?.includes(p.id) ? 'View' : 'Edit'}
+                  <Button variant="ghost" size="sm" aria-label={`${recorded || demo?.demo_locked_ids?.includes(p.id) ? 'View' : 'Edit'} ${p.name}`} onClick={() => setForm({ provider: p })}>
+                    <Pencil className="w-3.5 h-3.5" aria-hidden /> {recorded || demo?.demo_locked_ids?.includes(p.id) ? 'View' : 'Edit'}
                   </Button>
-                  <Button variant="destructive" size="sm" aria-label={`Delete ${p.name}`} loading={busyId === p.id} onClick={() => demo?.demo_locked_ids?.includes(p.id) ? showDemoLock() : void remove(p)}>
+                  <Button variant="destructive" size="sm" aria-label={`Delete ${p.name}`} loading={busyId === p.id} onClick={() => recorded || demo?.demo_locked_ids?.includes(p.id) ? showDemoLock() : void remove(p)}>
                     <Trash2 className="w-3.5 h-3.5" aria-hidden /> Delete
                   </Button>
                 </div>
@@ -127,8 +129,8 @@ export default function ModelsPage() {
                     )}
                   >
                     {m.name}
-                    <span className={m.status === 'verified' ? 'text-status-success' : m.status === 'retired' ? 'text-ink-subtle' : 'text-status-error'}>
-                      {m.status === 'verified' ? 'available' : m.status === 'retired' ? 'retired' : 'failed'}
+                    <span className={m.status === 'verified' ? 'text-status-success' : m.status === 'retired' || m.status === 'recorded' ? 'text-ink-subtle' : 'text-status-error'}>
+                      {m.status === 'verified' ? 'available' : m.status === 'retired' ? 'retired' : m.status === 'recorded' ? 'display only' : 'failed'}
                     </span>
                   </span>
                 ))}

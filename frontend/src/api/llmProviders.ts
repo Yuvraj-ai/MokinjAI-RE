@@ -1,7 +1,7 @@
 import apiClient from './client'
 import type { LlmProvider } from './llmProfiles'
 
-export type ProviderStatus = 'verified' | 'unconfirmed'
+export type ProviderStatus = 'verified' | 'unconfirmed' | 'recorded'
 
 export type SourceName = 'openrouter' | 'google' | 'anthropic' | 'openai' | 'langchain'
 export interface ModelSources {
@@ -32,7 +32,7 @@ export interface ProviderModel {
   input_price_per_million: number
   output_price_per_million: number
   cache_price_per_million: number
-  status: 'verified' | 'failed' | 'retired'
+  status: 'verified' | 'failed' | 'retired' | 'recorded'
   last_error: string | null
   usable: boolean
   sources: ModelSources

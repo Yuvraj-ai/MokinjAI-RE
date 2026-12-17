@@ -10,6 +10,7 @@ class UserResponse(BaseModel):
     created_at: datetime
     demo_expires_at: datetime | None = None
     demo_locked_ids: list[str] | None = None
+    demo_live: bool = False
 
     model_config = {"from_attributes": True}
 

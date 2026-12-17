@@ -19,7 +19,7 @@ from sqlalchemy.orm import selectinload
 
 from app.database import get_db
 from app.logging import logger
-from app.middleware.demo import lock_demo_workspace
+from app.middleware.demo import lock_demo_workspace, reserve_demo_run
 from app.models.user import User
 from app.middleware.rbac import require_workspace_role
 from app.models.agent import Agent
@@ -63,6 +63,7 @@ from app.utils.errors import BadRequestException, NotFoundException
 router = APIRouter()
 
 _SESSION_LIST_CAP = 200
+_DEMO_SESSIONS_PER_AGENT = 10
 
 # Idle SSE streams emit a comment ping at this cadence. The ping is load
 # bearing twice over: uvicorn only notices a gone client when a write fails,
@@ -120,6 +121,7 @@ async def chat_in_session(
     workspace_id: str,
     session_id: str,
     request: PlaygroundChatRequest,
+    current_user: User = Depends(get_current_user),
     _member: WorkspaceMember = Depends(require_workspace_role("editor")),
     db: AsyncSession = Depends(get_db),
 ):
@@ -151,6 +153,9 @@ async def chat_in_session(
             profile=profile,
             ids=attachment_ids,
         )
+    # Reserve a live-demo run only after all request validation succeeds; the
+    # reservation commits together with the execution row below.
+    await reserve_demo_run(db, current_user)
     input_data = {"content": request.content, "output_format": request.output_format}
     if attachment_ids:
         input_data["attachment_ids"] = attachment_ids
@@ -239,12 +244,15 @@ async def repair_openui_reply(
     workspace_id: str,
     message_id: str,
     request: OpenUIRepairRequest,
+    current_user: User = Depends(get_current_user),
     _member: WorkspaceMember = Depends(require_workspace_role("editor")),
     db: AsyncSession = Depends(get_db),
 ):
     """One model call that asks the agent's own model to fix a malformed OpenUI
     reply. The raw statements are stored on the message; its content is not."""
-    return await repair_openui_message(db, workspace_id, message_id, request.issues)
+    return await repair_openui_message(
+        db, workspace_id, message_id, request.issues, user=current_user
+    )
 
 
 def _to_response(row: ChatSession) -> ChatSessionResponse:
@@ -385,7 +393,8 @@ async def create_session(
         await lock_demo_workspace(db, workspace_id)
         old_sessions = await db.scalars(
             select(ChatSession).where(ChatSession.workspace_id == workspace_id, ChatSession.agent_id == request.agent_id)
-            .order_by(ChatSession.created_at.desc(), ChatSession.id.desc()).offset(9)
+            .order_by(ChatSession.created_at.desc(), ChatSession.id.desc())
+            .offset(_DEMO_SESSIONS_PER_AGENT - 1)
         )
         for old in old_sessions:
             await mark_session_files_deleted(db, old.id)

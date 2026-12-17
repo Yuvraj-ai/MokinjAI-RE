@@ -37,7 +37,8 @@ const STATUS_TONE: Record<string, BadgeTone> = {
 const SOURCE_LABEL: Record<string, string> = { api: 'API', playground: 'Playground', workflow: 'Workflow' }
 
 /** A repair of a Playground reply is its own row, labelled Repair. */
-function sourceLabel(row: Pick<LogRow, 'source' | 'trigger_type'>): string {
+function sourceLabel(row: Pick<LogRow, 'source' | 'trigger_type' | 'recorded'>): string {
+  if (row.recorded) return 'Recorded example'
   return row.trigger_type === 'openui_repair' ? 'Repair' : SOURCE_LABEL[row.source]
 }
 

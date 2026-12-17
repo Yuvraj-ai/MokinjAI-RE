@@ -6,6 +6,12 @@ export function useDemo() {
   return useAuthStore((state) => state.user?.demo_expires_at ? state.user : null)
 }
 
+/** The default public demo is a read-only recorded walkthrough. */
+export function useRecordedDemo() {
+  const demo = useDemo()
+  return demo && !demo.demo_live ? demo : null
+}
+
 export function showDemoLock() {
   toast.info('Demo mode', 'This setting is available to signed-in users.')
 }

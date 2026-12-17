@@ -8,6 +8,7 @@ inclusion: always
 
 - **TDD for backend changes.** Write the failing test first, see it fail, write minimal code, see it pass, then refactor. Tests live in `backend/unit_tests/`. Never claim completion without running the suite.
 - **Always use `backend/venv`.** Pin exact versions in `backend/requirements.txt` when adding or upgrading libraries.
+- **Public demo is recorded and read-only.** The default `/demo` path (`DEMO_MODELS` unset) seeds display-only model metadata and sanitized completed sessions/executions, never stores a provider key or calls a provider, and only allows approved read operations in the demo guard. Guest writes, live chat, Quick Answers, repair, provider test/sync, connector OAuth and database checks fail closed. `DEMO_MODELS` re-enables the legacy live path for internal testing only — do not use it for public access without dedicated budgeted credentials and a spending ceiling.
 - **No deletions during simplification.** Mark unused code for later removal instead of deleting it.
 - **Use LangChain/LangGraph** where an official implementation exists. Do not hand-roll.
 - **Do not invent product direction.** If a decision is unclear (especially public API exposure), ask the user.

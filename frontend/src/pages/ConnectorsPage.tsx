@@ -1,4 +1,4 @@
-import { showDemoLock, useDemo } from '../components/demo/DemoAccess'
+import { showDemoLock, useDemo, useRecordedDemo } from '../components/demo/DemoAccess'
 import { useEffect, useState } from 'react'
 import { Plug, Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { listWorkspaces } from '../api/workspaces'
@@ -48,6 +48,7 @@ const FIELD_LABELS: Record<string, string> = {
 
 export default function ConnectorsPage() {
   const demo = useDemo()
+  const recorded = useRecordedDemo()
   const [tab, setTab] = useState('library')
   const [query, setQuery] = useState('')
   const [custom, setCustom] = useState<Connector | null | undefined>(undefined)
@@ -84,6 +85,7 @@ export default function ConnectorsPage() {
   const entry = catalog.find((item) => item.id === entryId) ?? null
 
   const openNew = () => {
+    if (recorded) return void showDemoLock()
     setEditingId(null)
     setName('')
     setSecret('')
@@ -119,6 +121,7 @@ export default function ConnectorsPage() {
   }
 
   const handleSave = async () => {
+    if (recorded) return void showDemoLock()
     if (demo && entry?.transport === "stdio") return void showDemoLock()
     if (!workspaceId || !entry) return
     setSaving(true)
@@ -150,6 +153,7 @@ export default function ConnectorsPage() {
   }
 
   const handleTest = async (connector: Connector) => {
+    if (recorded) return void showDemoLock()
     if (!workspaceId) return
     setBusyId(connector.id)
     try {
@@ -177,6 +181,7 @@ export default function ConnectorsPage() {
   }
 
   const handleDelete = async (connector: Connector) => {
+    if (recorded) return void showDemoLock()
     if (!workspaceId) return
     try {
       await deleteConnector(workspaceId, connector.id)
@@ -195,6 +200,7 @@ export default function ConnectorsPage() {
   }
 
   const handleDisconnect = async (connector: Connector) => {
+    if (recorded) return void showDemoLock()
     if (!workspaceId) return
     setBusyId(connector.id)
     try {
@@ -251,7 +257,7 @@ export default function ConnectorsPage() {
         ) : <h2 className="self-center text-sm font-semibold text-ink">Workspace connectors</h2>}
         {(!customTab || tabConnectors.length > 0) && (
           <Button disabled={!customTab && usable.length === 0}
-            onClick={customTab ? () => setCustom(null) : openNew}>
+            onClick={customTab ? () => recorded ? showDemoLock() : setCustom(null) : openNew}>
             <Plus className="w-4 h-4" aria-hidden /> {customTab ? 'Add custom MCP' : 'Add connector'}
           </Button>
         )}
@@ -354,7 +360,7 @@ export default function ConnectorsPage() {
           />
           {customTab && !tabConnectors.length && (
             <div className="flex justify-center pb-10">
-              <Button onClick={() => setCustom(null)}>
+              <Button onClick={() => recorded ? showDemoLock() : setCustom(null)}>
                 <Plus className="size-4" aria-hidden /> Add custom MCP
               </Button>
             </div>
@@ -377,7 +383,7 @@ export default function ConnectorsPage() {
                 <div className="flex flex-wrap items-center justify-end gap-2">
                   {connector.auth_type === 'oauth' && (
                     <Button size="sm" variant="ghost" disabled={busyId === connector.id}
-                      onClick={() => connector.oauth_connected ? void handleDisconnect(connector) : setCustom(connector)}>
+                      onClick={() => recorded ? showDemoLock() : connector.oauth_connected ? void handleDisconnect(connector) : setCustom(connector)}>
                       {connector.oauth_connected ? 'Disconnect account' : 'Sign in'}
                     </Button>
                   )}

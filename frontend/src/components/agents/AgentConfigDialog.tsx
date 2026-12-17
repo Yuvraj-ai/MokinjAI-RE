@@ -1,4 +1,4 @@
-import { DemoReadOnly, showDemoLock, useDemo } from '../demo/DemoAccess'
+import { DemoReadOnly, showDemoLock, useDemo, useRecordedDemo } from '../demo/DemoAccess'
 import { useEffect, useState } from 'react'
 import { AlertTriangle, Trash2 } from 'lucide-react'
 import {
@@ -134,6 +134,7 @@ export default function AgentConfigDialog({
   onDeleted,
 }: AgentConfigDialogProps) {
   const demo = useDemo()
+  const recorded = useRecordedDemo()
   const [form, setForm] = useState<AgentInput>(() =>
     agent
       ? toInput(agent)
@@ -517,6 +518,7 @@ export default function AgentConfigDialog({
           <section className="flex-1 space-y-6">
             <h3 className="text-[13px] font-semibold text-ink">Configuration</h3>
 
+            <DemoReadOnly locked={!!recorded}>
             <div>
               <div className="mb-1.5 flex items-center justify-between">
                 <span className={labelClass + ' mb-0'}>System prompt</span>
@@ -558,6 +560,7 @@ export default function AgentConfigDialog({
                 <span className={errorClass}>{fieldError('system_prompt')}</span>
               )}
             </div>
+            </DemoReadOnly>
 
             <DemoReadOnly locked={!!demo}>
             <div className="rounded-lg border border-line p-3.5">
@@ -760,9 +763,11 @@ export default function AgentConfigDialog({
           <Button variant="ghost" size="sm" onClick={onClose}>
             Cancel
           </Button>
-          <Button size="sm" disabled={saving || filesLoading} onClick={() => void save()}>
-            {saving ? 'Saving…' : demo ? 'Save system prompt' : agent ? 'Save changes' : 'Create agent'}
-          </Button>
+          {!recorded && (
+            <Button size="sm" disabled={saving || filesLoading} onClick={() => void save()}>
+              {saving ? 'Saving…' : demo ? 'Save system prompt' : agent ? 'Save changes' : 'Create agent'}
+            </Button>
+          )}
         </footer>
       </div>
     </div>

@@ -1,4 +1,4 @@
-import { showDemoLock, useDemo } from '../components/demo/DemoAccess'
+import { showDemoLock, useDemo, useRecordedDemo } from '../components/demo/DemoAccess'
 import { useEffect, useState } from 'react'
 import { Database, Plus, Trash2 } from 'lucide-react'
 import { IosSharpSpinner } from '../components/ui/Spinner'
@@ -49,6 +49,7 @@ function CheckBadge({ state }: { state: CheckState | undefined }) {
 
 export default function DataSourcesPage() {
   const demo = useDemo()
+  const recorded = useRecordedDemo()
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const [connections, setConnections] = useState<ExternalDatabase[]>([])
   const [loading, setLoading] = useState(true)
@@ -73,6 +74,7 @@ export default function DataSourcesPage() {
   }, [])
 
   const addConnection = async () => {
+    if (recorded) return void showDemoLock()
     if (!workspaceId || !connection.name.trim() || !connection.uri.trim()) return
     setBusy(true)
     setError(null)
@@ -120,6 +122,7 @@ export default function DataSourcesPage() {
   }
 
   const removeConnection = async (connectionId: string) => {
+    if (recorded) return void showDemoLock()
     if (!workspaceId) return
     setError(null)
     const name = connections.find((row) => row.id === connectionId)?.name

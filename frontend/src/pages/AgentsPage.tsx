@@ -112,6 +112,7 @@ export default function AgentsPage() {
   const closeDraft = () => setDraft(null)
 
   const remove = async (item: AgentListItem) => {
+    if (demo) return void showDemoLock()
     if (!workspaceId) return
     if (!window.confirm(`Delete "${item.name}"? This cannot be undone.`)) return
     setError(null)

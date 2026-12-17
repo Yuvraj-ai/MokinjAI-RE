@@ -1,6 +1,6 @@
 import Modal from '../../ui/Modal'
 import { toast } from '../../../lib/toast'
-import { showDemoLock, useDemo } from '../../demo/DemoAccess'
+import { showDemoLock, useDemo, useRecordedDemo } from '../../demo/DemoAccess'
 import { useState, useEffect, useCallback } from 'react'
 import { Plus, FileText } from 'lucide-react'
 import { listPrompts, type PromptTemplate } from '../../../api/prompts'
@@ -16,6 +16,7 @@ interface PromptLibraryProps {
 
 export default function PromptLibrary({ workspaceId, fullPage }: PromptLibraryProps) {
   const demo = useDemo()
+  const recorded = useRecordedDemo()
   const [prompts, setPrompts] = useState<PromptTemplate[]>([])
   const [loading, setLoading] = useState(true)
   const [editing, setEditing] = useState<PromptTemplate | null>(null)
@@ -70,6 +71,7 @@ export default function PromptLibrary({ workspaceId, fullPage }: PromptLibraryPr
             </p>
           </div>
           <Button onClick={() => {
+            if (recorded) return void showDemoLock()
             if (demo && prompts.length >= 10) return void toast.info('Demo limit reached', 'This workspace can hold 10 prompts.')
             setEditing(null)
             setShowEditor(true)
@@ -98,7 +100,7 @@ export default function PromptLibrary({ workspaceId, fullPage }: PromptLibraryPr
           </div>
         )}
 
-        {showEditor && editing && demo?.demo_locked_ids?.includes(editing.id) ? (
+        {showEditor && editing && (recorded || demo?.demo_locked_ids?.includes(editing.id)) ? (
           <Modal open onClose={() => setShowEditor(false)} title={editing.name} description={editing.description ?? undefined}
             footer={<><Button variant="ghost" onClick={showDemoLock}>Edit</Button><Button onClick={() => setShowEditor(false)}>Close</Button></>}
           >
@@ -117,7 +119,7 @@ export default function PromptLibrary({ workspaceId, fullPage }: PromptLibraryPr
     <div className="flex flex-col h-full">
       <div className="flex items-center justify-between px-4 py-3 border-b border-line">
         <h2 className="text-sm font-semibold text-ink">System Prompts</h2>
-        <Button size="sm" variant="secondary" onClick={() => { setEditing(null); setShowEditor(true) }}>
+        <Button size="sm" variant="secondary" onClick={() => { if (recorded) return void showDemoLock(); setEditing(null); setShowEditor(true) }}>
           <Plus className="w-3.5 h-3.5" aria-hidden /> New Prompt
         </Button>
       </div>

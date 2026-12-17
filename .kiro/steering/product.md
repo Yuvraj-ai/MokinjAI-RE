@@ -18,11 +18,17 @@ Reasoning and tool activity remain visible until the runtime confirms the final 
 
 ## Public demo
 
-Guests enter through `/demo` and receive an isolated workspace with a five-hour
-lifetime, page guides, and preconfigured examples. The starter agents are
-Research Brief and Document Analyst. Guests can edit an agent's system prompt,
-try its Playground, add selected workspace resources, and test their own public
-MCP connections. The API enforces all guest access and quotas. See
+Guests enter through `/demo` and receive an isolated read-only workspace with a
+five-hour lifetime, page guides, and preconfigured examples. The default public
+walkthrough is recorded: it seeds display-only model metadata and two sanitized
+completed Playground runs (Compare April and May sales, Summarize the operations
+notes) with supporting files, delegation/tool steps and execution links. It needs
+no provider credentials and never calls a provider. Guests can browse agents,
+settings, runs and the six sample files; every write, live chat, Quick Answers,
+OpenUI repair, provider test/sync, connector test/OAuth and database check is
+denied by the API. Live inference requires signing in with the user's own model
+connection. The legacy live demo path is available only when `DEMO_MODELS` is
+explicitly configured for internal testing. See
 [public demo setup and limits](../../README.md#public-demo).
 
 ## Resource library (per workspace)

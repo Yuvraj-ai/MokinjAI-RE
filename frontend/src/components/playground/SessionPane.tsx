@@ -69,7 +69,7 @@ export default function SessionPane({
       <div className="flex-1 overflow-y-auto pb-3">
         {sessions.length === 0 && (
           <p className="px-3 text-[12px] text-ink-subtle">
-            New session to start chatting.
+            {readOnly ? 'No recorded sessions.' : 'New session to start chatting.'}
           </p>
         )}
         {sessions.map((session) => (

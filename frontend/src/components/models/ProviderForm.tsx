@@ -1,4 +1,4 @@
-import { DemoReadOnly, showDemoLock, useDemo } from '../demo/DemoAccess'
+import { DemoReadOnly, showDemoLock, useDemo, useRecordedDemo } from '../demo/DemoAccess'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Plus } from 'lucide-react'
 import Button from '../ui/Button'
@@ -90,7 +90,8 @@ interface ProviderFormProps {
 
 export default function ProviderForm({ workspaceId, provider, onClose, onSaved, onSynced }: ProviderFormProps) {
   const demo = useDemo()
-  const locked = !!provider && !!demo?.demo_locked_ids?.includes(provider.id)
+  const recorded = useRecordedDemo()
+  const locked = !!recorded || (!!provider && !!demo?.demo_locked_ids?.includes(provider.id))
   const editing = provider !== null
   const [name, setName] = useState(provider?.name ?? '')
   const [kind, setKind] = useState<LlmProvider>(provider?.provider ?? 'openai')

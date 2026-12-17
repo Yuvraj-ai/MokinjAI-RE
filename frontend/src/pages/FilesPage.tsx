@@ -172,6 +172,7 @@ export default function FilesPage() {
   }
 
   const saveRename = async () => {
+    if (demo) return void showDemoLock()
     if (!workspaceId || !renaming) return setRenaming(null)
     const name = renaming.value.trim()
     const target = renaming.id
@@ -373,6 +374,7 @@ export default function FilesPage() {
   }
 
   const removeEmptyFolder = async (folder: Folder) => {
+    if (demo) return void showDemoLock()
     if (!workspaceId) return
     if (!window.confirm(`Delete empty folder “${folder.name}”?`)) return
     setError(null)
@@ -400,6 +402,7 @@ export default function FilesPage() {
   }
 
   const moveFolderFilesToRoot = async () => {
+    if (demo) return void showDemoLock()
     if (!workspaceId || !folderDialog) return
     setBusy(true)
     setError(null)
@@ -433,6 +436,7 @@ export default function FilesPage() {
   }
 
   const removeFolderForced = async () => {
+    if (demo) return void showDemoLock()
     if (!workspaceId || !folderDialog || typedName !== folderDialog.name) return
     setBusy(true)
     setError(null)

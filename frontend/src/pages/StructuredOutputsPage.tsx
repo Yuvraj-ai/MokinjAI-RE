@@ -1,4 +1,4 @@
-import { DemoReadOnly, showDemoLock, useDemo } from '../components/demo/DemoAccess'
+import { DemoReadOnly, showDemoLock, useDemo, useRecordedDemo } from '../components/demo/DemoAccess'
 import { useEffect, useState } from 'react'
 import { Braces, Plus, Trash2 } from 'lucide-react'
 import { IosSharpSpinner } from '../components/ui/Spinner'
@@ -42,6 +42,7 @@ interface EditorState {
 
 export default function StructuredOutputsPage() {
   const demo = useDemo()
+  const recorded = useRecordedDemo()
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const [outputs, setOutputs] = useState<StructuredOutput[]>([])
   const [loading, setLoading] = useState(true)
@@ -65,6 +66,7 @@ export default function StructuredOutputsPage() {
   }, [])
 
   const openNew = () => {
+    if (recorded) return void showDemoLock()
     if (demo && outputs.length >= 10) return void toast.info('Demo limit reached', 'This workspace can hold 10 schemas.')
     setEditor({
       id: null,
@@ -146,7 +148,7 @@ export default function StructuredOutputsPage() {
   }
 
   const handleDelete = async (output: StructuredOutput) => {
-    if (demo?.demo_locked_ids?.includes(output.id)) return void showDemoLock()
+    if (recorded || demo?.demo_locked_ids?.includes(output.id)) return void showDemoLock()
     if (!workspaceId) return
     setBanner(null)
     setError(null)
@@ -197,7 +199,7 @@ export default function StructuredOutputsPage() {
       )}
 
       {editor && (
-        <DemoReadOnly locked={!!editor.id && !!demo?.demo_locked_ids?.includes(editor.id)}>
+        <DemoReadOnly locked={!!recorded || (!!editor.id && !!demo?.demo_locked_ids?.includes(editor.id))}>
         <div className="mb-8 rounded-xl border border-line bg-surface p-5">
           <div className="flex items-end justify-between gap-4 mb-4">
             <div className="min-w-0">

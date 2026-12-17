@@ -566,6 +566,7 @@ def _log_row(row: Any) -> dict[str, Any]:
         "ttft_ms": row.ttft_ms,
         "error": row.error_message,
         "repair": _repair_ref(row),
+        "recorded": bool(isinstance(row.input_data, dict) and row.input_data.get("recorded")),
     }
 
 

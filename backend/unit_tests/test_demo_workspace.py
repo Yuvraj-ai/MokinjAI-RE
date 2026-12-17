@@ -27,7 +27,6 @@ async def test_public_demo_is_disabled_by_default(client, monkeypatch):
     ("sandbox", "value", "reason"),
     [
         ("auto", "", "SANDBOX_BACKEND must be docker or instabox"),
-        ("docker", "", "DEMO_MODELS is empty"),
         ("docker", '["secret-value",', "DEMO_MODELS is not valid JSON"),
         ("docker", '"[]"', "DEMO_MODELS must be a JSON array with exactly two entries"),
         ("docker", '[{"name":"x","provider":"secret-value","model_id":"x","api_key":"secret-value"},{}]',

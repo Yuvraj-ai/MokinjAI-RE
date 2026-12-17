@@ -38,6 +38,7 @@ interface ThreadPaneProps {
   session: PlaygroundSession | null
   messages: PlaygroundMessage[]
   readOnly: boolean
+  readOnlyMessage?: string
   /** What the next message asks the model to generate. */
   outputFormat: OutputFormat
   availableFormats: OutputFormat[]
@@ -271,6 +272,7 @@ export default function ThreadPane({
   session,
   messages,
   readOnly,
+  readOnlyMessage,
   outputFormat,
   availableFormats,
   capabilities,
@@ -672,7 +674,7 @@ export default function ThreadPane({
             }}
             placeholder={
               readOnly
-                ? 'Viewers can read but not chat.'
+                ? (readOnlyMessage ?? 'Viewers can read but not chat.')
                 : session
                   ? `Message ${session.title}…`
                   : 'Select a session to chat…'

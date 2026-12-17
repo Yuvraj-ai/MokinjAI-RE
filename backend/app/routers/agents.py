@@ -408,7 +408,7 @@ def _build_response(agent: Agent, context: _ReadContext) -> AgentResponse:
     issues: list[str] = []
     if profile is None:
         issues.append("Select an available model.")
-    elif profile.status != "verified":
+    elif profile.status not in {"verified", "recorded"}:
         issues.append(f"The selected model is {profile.status}.")
 
     resolved_skills = None
@@ -583,7 +583,7 @@ async def agent_options(
             await db.execute(
                 _ordered(LlmProfile, "llm_profile").options(selectinload(LlmProfile.connection)).where(
                     LlmProfile.workspace_id == workspace_id,
-                    LlmProfile.status == "verified",
+                    LlmProfile.status.in_(("verified", "recorded")),
                 )
             )
         )

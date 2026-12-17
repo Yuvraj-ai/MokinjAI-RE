@@ -20,10 +20,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.logging import logger
+from app.middleware.demo import reserve_demo_run
 from app.models.agent import Agent
 from app.models.chat import ChatMessage, ChatSession
 from app.models.execution import Execution
 from app.models.llm_profile import LlmProfile
+from app.models.user import User
 from app.services.agent_runtime import _add_usage, _cost, build_chat_model, new_usage
 from app.services.output_formats import openui_prompt
 from app.utils.errors import BadRequestException, ConflictException, NotFoundException
@@ -78,7 +80,7 @@ def _is_stale(started_at: datetime | None) -> bool:
 
 
 async def _start_attempt(
-    db: AsyncSession, workspace_id: str, message_id: str
+    db: AsyncSession, workspace_id: str, message_id: str, user: User | None = None
 ) -> dict[str, Any]:
     """Validate, then record a running attempt. Commits before returning, so no
     transaction stays open across the model call."""
@@ -134,6 +136,11 @@ async def _start_attempt(
     if attempts >= MAX_REPAIR_ATTEMPTS:
         raise ConflictException("repair_attempts_exhausted")
 
+    # A live-demo repair reserves a run after every eligibility check; the
+    # reservation commits in the attempt transaction below.
+    if user is not None:
+        await reserve_demo_run(db, user)
+
     if stale_execution is not None and stale_execution.status == "running":
         stale_execution.status = "failed"
         stale_execution.error_message = "Repair did not finish in time"
@@ -172,9 +179,14 @@ async def _start_attempt(
 
 
 async def repair_openui_message(
-    db: AsyncSession, workspace_id: str, message_id: str, issues: list[str]
+    db: AsyncSession,
+    workspace_id: str,
+    message_id: str,
+    issues: list[str],
+    *,
+    user: User | None = None,
 ) -> dict[str, Any]:
-    started = await _start_attempt(db, workspace_id, message_id)
+    started = await _start_attempt(db, workspace_id, message_id, user=user)
     profile: LlmProfile = started["profile"]
     execution_id: str = started["execution_id"]
     usage = new_usage()

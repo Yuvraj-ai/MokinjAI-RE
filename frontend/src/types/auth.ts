@@ -7,6 +7,8 @@ export interface User {
   created_at: string
   demo_expires_at?: string | null
   demo_locked_ids?: string[] | null
+  /** True only for the legacy live demo (DEMO_MODELS configured). */
+  demo_live?: boolean
 }
 
 export interface LoginRequest {

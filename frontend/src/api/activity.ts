@@ -106,6 +106,8 @@ export interface LogRow {
   error: string | null
   /** The reply a repair run fixed; null for every other row. */
   repair: { message_id: string; session_id: string } | null
+  /** Seeded example run from the recorded public demo. */
+  recorded?: boolean
 }
 
 export interface LogDetail extends LogRow {

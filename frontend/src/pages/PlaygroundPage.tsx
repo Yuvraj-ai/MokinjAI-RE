@@ -11,7 +11,7 @@ import {
 import { availableFormats, DEFAULT_OUTPUT_FORMAT, preferredFormat, reconcileFormat } from '../lib/outputFormat'
 import { listWorkspaces } from '../api/workspaces'
 import { Spinner } from '../components/ui/Feedback'
-import { useDemo } from '../components/demo/DemoAccess'
+import { showDemoLock, useDemo, useRecordedDemo } from '../components/demo/DemoAccess'
 import {
   createSession,
   deleteSession,
@@ -28,12 +28,15 @@ import ThreadPane from '../components/playground/ThreadPane'
 const QUICK_ANSWERS = 'Quick Answers'
 
 export default function PlaygroundPage() {
-  const isDemo = Boolean(useDemo())
+  const demo = useDemo()
+  const recorded = Boolean(useRecordedDemo())
+  const isDemo = Boolean(demo && demo.demo_live)
   const [searchParams, setSearchParams] = useSearchParams()
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const [role, setRole] = useState<string>('viewer')
   const [agents, setAgents] = useState<AgentListItem[]>([])
   const [sessions, setSessions] = useState<PlaygroundSession[]>([])
+  const [sampleSessions, setSampleSessions] = useState<PlaygroundSession[]>([])
   const [messages, setMessages] = useState<PlaygroundMessage[]>([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -56,7 +59,7 @@ export default function PlaygroundPage() {
       .catch(() => setError('Could not load workspaces.'))
   }, [])
 
-  const readOnly = role === 'viewer'
+  const readOnly = role === 'viewer' || recorded
 
   useEffect(() => {
     if (!workspaceId) return
@@ -90,6 +93,22 @@ export default function PlaygroundPage() {
     if (workspaceId && agentId) refreshSessions(agentId)
   }, [workspaceId, agentId, refreshSessions])
 
+  useEffect(() => {
+    if (!workspaceId || !recorded) return
+    listSessions(workspaceId)
+      .then((rows) => setSampleSessions(rows))
+      .catch(() => {})
+  }, [workspaceId, recorded])
+
+  // In the recorded demo, open the first recorded example for the selected agent.
+  useEffect(() => {
+    if (!recorded || !workspaceId || !agentId || sampleSessions.length === 0) return
+    const forAgent = sampleSessions.filter((sample) => sample.agent_id === agentId)
+    if (forAgent.length > 0 && !forAgent.some((sample) => sample.id === sessionId)) {
+      setSearchParams({ agent: agentId, session: forAgent[0].id }, { replace: true })
+    }
+  }, [recorded, workspaceId, agentId, sessionId, sampleSessions, setSearchParams])
+
   // Eligibility follows the agent's current model. Re-read on every agent
   // switch; while loading (or on failure) only Markdown is offered. Each
   // agent starts on OpenUI when its model supports it; the toggle still
@@ -103,7 +122,7 @@ export default function PlaygroundPage() {
         setCapabilities(agent.capabilities)
         setAgentFiles(agent.files ?? null)
         const quickAnswers = isDemo && agent.name === QUICK_ANSWERS
-        setOutputFormat(quickAnswers ? DEFAULT_OUTPUT_FORMAT : preferredFormat(availableFormats(agent.capabilities)))
+        setOutputFormat(quickAnswers || recorded ? DEFAULT_OUTPUT_FORMAT : preferredFormat(availableFormats(agent.capabilities)))
       })
       .catch(() => {
         if (!cancelled) {
@@ -116,7 +135,7 @@ export default function PlaygroundPage() {
       setCapabilities(null)
       setAgentFiles(null)
     }
-  }, [workspaceId, agentId, isDemo])
+  }, [workspaceId, agentId, isDemo, recorded])
 
   // A model without OpenUI falls back to Markdown.
   useEffect(() => {
@@ -162,6 +181,7 @@ export default function PlaygroundPage() {
   }, [workspaceId, agentId, sessionId, refreshSessions])
 
   const handleCreate = async () => {
+    if (recorded) return showDemoLock()
     if (!workspaceId || !agentId) return
     setBusy(true)
     setError(null)
@@ -177,6 +197,7 @@ export default function PlaygroundPage() {
   }
 
   const handleRename = async (id: string, title: string) => {
+    if (recorded) return showDemoLock()
     if (!workspaceId) return
     try {
       const updated = await renameSession(workspaceId, id, title)
@@ -189,6 +210,7 @@ export default function PlaygroundPage() {
   }
 
   const handleDelete = async (id: string) => {
+    if (recorded) return showDemoLock()
     if (!workspaceId) return
     try {
       await deleteSession(workspaceId, id)
@@ -231,11 +253,29 @@ export default function PlaygroundPage() {
             {error}
           </p>
         )}
+        {recorded && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-muted px-4 py-2 text-xs text-ink-muted">
+            <span className="font-medium text-ink">Recorded examples</span>
+            <span>Read-only · live chat requires signing in.</span>
+            {sampleSessions.map((sample) => (
+              <button
+                key={sample.id}
+                onClick={() => setSearchParams({ agent: sample.agent_id, session: sample.id })}
+                className={`rounded-md border border-line px-2 py-1 transition-colors ${
+                  sample.id === sessionId ? 'bg-surface text-ink' : 'hover:bg-surface hover:text-ink'
+                }`}
+              >
+                {sample.title}
+              </button>
+            ))}
+          </div>
+        )}
         <ThreadPane
           workspaceId={workspaceId}
           session={activeSession}
           messages={messages}
           readOnly={readOnly}
+          readOnlyMessage={recorded ? 'Recorded examples are read-only. Sign in to chat live.' : undefined}
           outputFormat={effectiveFormat}
           availableFormats={formats}
           capabilities={capabilities}

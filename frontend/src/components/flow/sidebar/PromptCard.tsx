@@ -1,4 +1,4 @@
-import { showDemoLock, useDemo } from '../../demo/DemoAccess'
+import { showDemoLock, useDemo, useRecordedDemo } from '../../demo/DemoAccess'
 import { useState } from 'react'
 import { Pencil, Trash2 } from 'lucide-react'
 import { toast } from '../../../lib/toast'
@@ -21,7 +21,8 @@ function formatDate(dateStr: string): string {
 
 export default function PromptCard({ prompt, workspaceId, onEdit, onDeleted }: PromptCardProps) {
   const demo = useDemo()
-  const locked = demo?.demo_locked_ids?.includes(prompt.id)
+  const recorded = useRecordedDemo()
+  const locked = Boolean(recorded) || demo?.demo_locked_ids?.includes(prompt.id)
   const [deleting, setDeleting] = useState(false)
 
   const handleDelete = async (e: React.MouseEvent) => {

@@ -15,7 +15,7 @@ from app.config import get_settings
 from app.middleware.auth import get_current_user, get_current_session
 from app.models.session import Session
 from app.services.otp_store import otp_store
-from app.services.demo_workspace import provision_demo
+from app.services.demo_workspace import live_demo_enabled, provision_demo
 from app.services.sessions import (
     create_session,
     get_live_session,
@@ -52,11 +52,26 @@ async def _issue_tokens(db: AsyncSession, user: User, request: Request) -> Token
     return TokenResponse(access_token=access_token, refresh_token=refresh_token)
 
 
+def _user_response(user: User) -> UserResponse:
+    response = UserResponse.model_validate(user)
+    response.demo_live = bool(user.demo_expires_at and live_demo_enabled())
+    return response
+
+
 @router.post("/demo", response_model=DemoSessionResponse)
 async def enter_demo(request: Request, db: AsyncSession = Depends(get_db)):
-    user = await provision_demo(db, request.client.host if request.client else None)
-    tokens = await _issue_tokens(db, user, request)
-    return DemoSessionResponse(**tokens.model_dump(), user=UserResponse.model_validate(user))
+    refresh_token = new_refresh_token()
+    user, session = await provision_demo(
+        db,
+        request.client.host if request.client else None,
+        refresh_token=refresh_token,
+        user_agent=request.headers.get("user-agent"),
+    )
+    access_token = create_access_token(
+        {"sub": user.id, "email": user.email, "sid": session.id}
+    )
+    tokens = TokenResponse(access_token=access_token, refresh_token=refresh_token)
+    return DemoSessionResponse(**tokens.model_dump(), user=_user_response(user))
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -135,7 +150,7 @@ async def logout_all(
 @router.get("/me", response_model=UserResponse)
 async def get_me(current_user: User = Depends(get_current_user)):
     logger.debug(f"User profile requested: {current_user.id}")
-    return current_user
+    return _user_response(current_user)
 
 
 @router.post("/admin/otp/send", response_model=OTPSendResponse)

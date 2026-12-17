@@ -20,7 +20,7 @@ export interface ModelDraft {
   output_price_per_million: string
   cache_price_per_million: string
   /** Saved status, shown until a test replaces it. */
-  savedStatus?: 'verified' | 'failed' | 'retired' | null
+  savedStatus?: 'verified' | 'failed' | 'retired' | 'recorded' | null
   savedError?: string | null
   /** Where the limits, prices and inputs came from (hosted providers). */
   sources?: ModelSources
@@ -63,10 +63,11 @@ interface ModelRowProps {
 }
 
 function chipState(model: ModelDraft, result?: RowResult) {
-  if (result) return { ok: result.ok, error: result.error, untested: result.untested === true, retired: false }
-  if (model.savedStatus === 'retired') return { ok: false, error: null, untested: false, retired: true }
+  if (result) return { ok: result.ok, error: result.error, untested: result.untested === true, retired: false, recorded: false }
+  if (model.savedStatus === 'retired') return { ok: false, error: null, untested: false, retired: true, recorded: false }
+  if (model.savedStatus === 'recorded') return { ok: false, error: null, untested: false, retired: false, recorded: true }
   if (model.savedStatus)
-    return { ok: model.savedStatus === 'verified', error: model.savedError ?? null, untested: false, retired: false }
+    return { ok: model.savedStatus === 'verified', error: model.savedError ?? null, untested: false, retired: false, recorded: false }
   return null
 }
 
@@ -138,7 +139,7 @@ export default function ModelRow({
                     : 'bg-status-error-soft text-status-error'
               )}
             >
-              {state.retired ? 'Retired' : state.untested ? 'Not tested' : state.ok ? 'Available' : 'Failed'}
+              {state.recorded ? 'Display only' : state.retired ? 'Retired' : state.untested ? 'Not tested' : state.ok ? 'Available' : 'Failed'}
             </span>
           )}
           <button

@@ -18,7 +18,8 @@ class Settings(BaseSettings):
     # Database
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/agentbuilder"
 
-    # Public demo is opt-in. Use two separately budgeted provider credentials.
+    # Public demo is opt-in and recorded/read-only by default. Setting DEMO_MODELS
+    # re-enables the legacy live path for internal testing with dedicated credentials.
     DEMO_ENABLED: bool = False
     DEMO_MODELS: SecretStr = SecretStr("")
     DEMO_EXTRA_MODEL: SecretStr = SecretStr("")

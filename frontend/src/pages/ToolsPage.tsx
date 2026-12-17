@@ -1,5 +1,5 @@
 import Modal from '../components/ui/Modal'
-import { showDemoLock, useDemo } from '../components/demo/DemoAccess'
+import { showDemoLock, useDemo, useRecordedDemo } from '../components/demo/DemoAccess'
 import { useEffect, useState } from 'react'
 import { Plus, Trash2, Wrench } from 'lucide-react'
 import { listWorkspaces } from '../api/workspaces'
@@ -21,6 +21,7 @@ import { toast } from '../lib/toast'
 
 export default function ToolsPage() {
   const demo = useDemo()
+  const recorded = useRecordedDemo()
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const [tools, setTools] = useState<Tool[]>([])
   const [builtins, setBuiltins] = useState<BuiltinTool[]>([])
@@ -44,7 +45,7 @@ export default function ToolsPage() {
   }, [])
 
   const handleDelete = async (tool: Tool) => {
-    if (demo?.demo_locked_ids?.includes(tool.id)) return void showDemoLock()
+    if (recorded || demo?.demo_locked_ids?.includes(tool.id)) return void showDemoLock()
     if (!workspaceId) return
     setBanner(null)
     try {
@@ -82,6 +83,7 @@ export default function ToolsPage() {
         </div>
         <Button
           onClick={() => {
+            if (recorded) return void showDemoLock()
             if (demo && tools.filter((tool) => !demo.demo_locked_ids?.includes(tool.id)).length >= 10) {
               toast.info('Demo limit reached', 'You can add up to 10 tools.')
               return
@@ -100,7 +102,7 @@ export default function ToolsPage() {
         </div>
       )}
 
-      {editing && demo?.demo_locked_ids?.includes(editing.id) ? (
+      {editing && (recorded || demo?.demo_locked_ids?.includes(editing.id)) ? (
         <Modal open onClose={() => setEditing(null)} title={editing.name} description={editing.description}
           footer={<><Button variant="ghost" onClick={showDemoLock}>Edit</Button><Button onClick={() => setEditing(null)}>Close</Button></>}
         >

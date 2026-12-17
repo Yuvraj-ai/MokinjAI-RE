@@ -95,12 +95,13 @@ export default function LoginPage({ demoEntry = false }: { demoEntry?: boolean }
                 <div>
                   <h2 className="text-2xl font-semibold tracking-tight text-ink">Try Mokinjay</h2>
                   <p className="mt-2 text-sm leading-relaxed text-ink-muted">
-                    Run example agents, explore their settings, and test your own prompts
-                    in a private demo workspace. No account required.
+                    Explore the example agents, inspect their settings, and open recorded
+                    Playground runs in a private demo workspace. No account required.
                   </p>
                 </div>
                 <p className="rounded-lg border border-line bg-surface-muted p-3 text-xs leading-relaxed text-ink-muted">
-                  The workspace and its saved credentials reset five hours after you enter.
+                  The read-only workspace and its recorded examples reset five hours after you enter.
+                  Live chat requires signing in.
                   {isAuthenticated && ' Entering the demo switches this browser to the guest workspace.'}
                 </p>
                 {error && <p role="alert" className="text-sm text-status-error">{error}</p>}

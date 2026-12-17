@@ -18,12 +18,16 @@ Sessions, PostgreSQL-only, structured outputs, LLM profiles, prompt token counts
 
 ## Public demo
 
-`/demo` provisions a private five-hour workspace with guest entry, page guides, two
-starter agents, six sample files, protected examples, and server-enforced resource
-limits. Demo credentials and workspaces are cleaned up by the API. The local and
-Render activation steps, model settings, and session limits are in the
-[README](../../README.md#public-demo). Apply the migration with the demo user columns
-before restarting an API that runs this version.
+`/demo` provisions a private five-hour read-only workspace with guest entry, page
+guides, two starter agents, six sample files, protected examples, and two sanitized
+recorded Playground runs. The default walkthrough needs no model credentials, stores
+no provider key, makes no provider or sandbox calls, and denies every write,
+generation/repair request and external action in an operation allowlist. Display-only
+model rows carry status `recorded`. The legacy live demo exists only when
+`DEMO_MODELS` is explicitly configured. Workspaces are cleaned up by the API. The
+local and Render activation steps are in the [README](../../README.md#public-demo).
+Apply the migration with the demo user columns before restarting an API that runs
+this version.
 
 ## Custom MCP
 

@@ -207,51 +207,52 @@ are encrypted at rest, and OAuth grants belong to the user who signed in.
 Open `/demo` or choose **Enter Demo Mode** from the login page. Entry needs no
 account. Each guest gets a private workspace with a guide on first visiting each
 page. Workspace access expires after five hours. Background cleanup removes the
-workspace and saved credentials and queues stored files for deletion.
+workspace and queues stored files for deletion.
+
+The default public walkthrough is **recorded and read-only**. It needs no model
+credentials, never calls a provider, and stores no provider API key. The backend
+seeds display-only model metadata, two sanitized completed Playground sessions and
+executions, and the six sample files. Guests can inspect agents, resource settings,
+recorded runs and sample files (including downloads); every write, live chat,
+OpenUI repair and external action is rejected by the server.
 
 | Area | Guest access |
 |---|---|
-| Agents | Inspect **Research Brief** and its subagent **Document Analyst**. When an extra model is configured, **Quick Answers** handles everyday questions. Only system prompts are editable. |
-| Playground | Keep the 10 newest sessions per agent. Each guest gets 20 model requests, including OpenUI repairs, and 12 attachments. |
-| Prompts and structured outputs | Two protected examples in each library, with a limit of 10 entries per library. |
-| Skills and tools | Protected examples plus up to 10 additions in each library. |
-| Files | Two PDFs, two Word documents, and two Excel workbooks. Library uploads, cloud imports, and saving chat files to the library require signing in. |
-| Models | Two or three read-only starter connections and four connections total. Guest-added connections use a supported hosted provider's default URL. |
-| Connectors and data sources | Up to 10 connector instances and 10 saved database records. Guests can test public MCP servers and add their own credentials. Host-local MCP connectors and live database schema checks require signing in. |
+| Agents | Inspect **Research Brief** and its subagent **Document Analyst** and their settings. No edits. |
+| Playground | Open the recorded examples **Compare April and May sales** and **Summarize the operations notes**, including their supporting files, delegation/tool steps and execution links. Live chat, Quick Answers, attachments and repair require signing in. |
+| Prompts and structured outputs | Read the two protected examples in each library. Creating or editing requires signing in. |
+| Skills and tools | Inspect the protected examples. Creating, editing or validating requires signing in. |
+| Files | Download the two PDFs, two Word documents and two Excel workbooks. Uploads, folder changes, cloud imports and saving chat files require signing in. |
+| Models | Two display-only starter connections with recorded model metadata and no API key. Adding, testing, syncing or deleting requires signing in. |
+| Connectors and data sources | Browse the catalog and saved records. Testing, adding connectors, MCP OAuth, and database schema checks or queries require signing in. |
 | API keys | A disabled example with viewable access and budget settings. Key creation and changes require signing in. |
 
 **Local setup.** Point `DATABASE_URL` at a local PostgreSQL database. From `backend/`,
 run `./venv/bin/alembic upgrade head` before starting the API. Set
 `DEMO_ENABLED=true` and `SANDBOX_BACKEND=docker` in the ignored root `.env`.
-Build the sandbox images for document tools and restart the backend after editing its
-environment. For an isolated preview, use a separate local database and override
-`BACKEND_URL` when launching the frontend.
+Restart the backend after editing its environment. For an isolated preview, use a
+separate local database and override `BACKEND_URL` when launching the frontend.
+Leave `DEMO_MODELS` and `DEMO_EXTRA_MODEL` unset for the recorded walkthrough.
 
-**Render setup.** On the API service, set `DEMO_ENABLED=true`, configure
-`DEMO_MODELS`, and use `SANDBOX_BACKEND=instabox` with the
+**Render setup.** On the API service, set `DEMO_ENABLED=true` and use
+`SANDBOX_BACKEND=instabox` with the
 [InstaBox daemon configured](backend/deploy/README-sandbox-daemon.md).
 Use a deployment that runs the Alembic migration before starting the API.
 
-**Model credentials.** In both setups, set `DEMO_MODELS` to a JSON array with exactly
-two objects. Each needs `name`, `provider`, `model_id`, and `api_key`. Optional fields
-include `base_url`, `context_window`, `max_output_tokens`, `input_modalities`,
-`input_price_per_million`, and `output_price_per_million`. New demo workspaces read
-OpenRouter model metadata from the cached catalog. Explicit values in the API
-environment take precedence. The Models page shows each model's limits, and the
-starter agents request at most 4,096 output tokens per reply. Use tested models
-that support tool calls and dedicated, budgeted provider credentials. Keep the
-JSON in the API environment.
-
-Set `DEMO_EXTRA_MODEL` to one optional model object with the same fields to add a
-third read-only connection and the **Quick Answers** agent. Quick Answers defaults
-to Markdown, uses no tools or structured output, and requests at most 1,024 output
-tokens per reply. For a custom gateway, include `base_url` and the gateway's own key.
-The first two entries in `DEMO_MODELS` supply Research Brief and Document Analyst.
+**Legacy live demo (not for public access).** Setting `DEMO_MODELS` to two model
+objects re-enables the older live demo path for internal testing only. It requires
+dedicated, budgeted provider credentials and a separate spending ceiling; do not set
+it on a public deployment. Each entry needs `name`, `provider`, `model_id`, and
+`api_key`; optional fields include `base_url`, `context_window`, `max_output_tokens`,
+`input_modalities`, `input_price_per_million`, and `output_price_per_million`.
+`DEMO_EXTRA_MODEL` adds one optional third connection and the **Quick Answers**
+agent. In live mode the starter agents request at most 4,096 output tokens and
+Quick Answers at most 1,024.
 
 If logs show `users.demo_expires_at does not exist`, check the database target and
 apply the demo migration to that database. If entry returns HTTP 503, check the
-demo flag, both model entries, and the explicit sandbox backend. The API also
-returns 503 when it cannot prepare the sample files.
+demo flag and the explicit sandbox backend. The API also returns 503 when it cannot
+prepare the sample files.
 
 ## API Endpoints
 
