@@ -4,7 +4,7 @@ See the [Kiro Pro+ one-shot work summary](KIRO-ONESHOT.md).
 
 Mokinjay is an **AI agent platform as a service**. Users build customized AI agents from a per-workspace resource library (system prompts, LLM profiles, structured outputs, tools, skills, connectors, files and data sources), then expose each agent as an API endpoint. External applications such as chatbots, CRMs and dashboards call that endpoint with an API key and get AI features without building an AI stack.
 
-**The agent is the product.** The resource library feeds agent construction, and API exposure is the delivery mechanism. The Playground exists to test agents. The visual workflow canvas is deprecated. Creating and running workflows is disabled.
+**The agent is the product.** The resource library feeds agent construction, and API exposure is the delivery mechanism. The Playground exists to test agents.
 
 **Flow: build an agent → expose it with an API key → an external app calls it.**
 
@@ -30,19 +30,18 @@ Mokinjay is an **AI agent platform as a service**. Users build customized AI age
 - **Public API**: workspace-scoped `mk_...` keys with per-key agent access, rate limits and credit limits.
 - **Activity dashboard and logs**: requests, tokens, spend, latency, cache hits and every run, filterable by key, agent, source and model.
 - **Workspaces and RBAC**: owner, admin, editor and viewer roles. Admin login also works with a Telegram OTP.
-- **Workflow canvas (legacy)**: the original drag-and-drop pipeline editor.
 
 ## Tech Stack
 
 | Layer | Technology |
 |-------|------------|
-| **Frontend** | React 19, TypeScript, Vite, Zustand, TanStack Query, React Router 7, Tailwind CSS 3, CodeMirror 6, React Flow (legacy canvas), Vitest |
+| **Frontend** | React 19, TypeScript, Vite, Zustand, TanStack Query, React Router 7, Tailwind CSS 3, CodeMirror 6, Vitest |
 | **Backend** | Python 3.12+, FastAPI, SQLAlchemy 2 (async, asyncpg), Pydantic v2, Alembic |
 | **LLM layer** | LangChain 1.x and LangGraph, `langchain-openai/anthropic/google-genai`, `langchain-mcp-adapters`, `langchain-exa`, `langchain-tavily` |
 | **Database** | PostgreSQL only (Neon for this repository; any local PostgreSQL for tests and scratch work) |
 | **Sandbox** | Docker container per run (no network, read-only root, non-root), subprocess fallback, or a remote sandbox daemon |
 | **Storage** | Local filesystem or any S3-compatible bucket (Backblaze B2, Neon Object Storage) |
-| **Queue / cache** | Redis (public API rate limiter); Celery only for the legacy canvas path |
+| **Queue / cache** | Redis (public API rate limiter) |
 | **Auth** | JWT access and refresh tokens backed by a server-side `sessions` table |
 
 ## Project Structure
@@ -51,7 +50,7 @@ Mokinjay is an **AI agent platform as a service**. Users build customized AI age
 mokinjay project/
 ├── backend/
 │   ├── app/
-│   │   ├── main.py          # FastAPI app, routers, /health, public /v1 sub-app, WebSocket
+│   │   ├── main.py          # FastAPI app, routers, /health, public /v1 sub-app
 │   │   ├── config.py        # Settings, loaded from the repo-root .env
 │   │   ├── db_url.py        # Normalises libpq/Neon URLs for asyncpg
 │   │   ├── models/          # SQLAlchemy models
@@ -60,20 +59,18 @@ mokinjay project/
 │   │   ├── services/        # Agent runtime and resilience, composition, sandbox, data sources,
 │   │   │                    # storage, connectors, skills, structured outputs, API keys, activity
 │   │   ├── tools/           # Built-in @tool registry
-│   │   ├── middleware/      # Auth and RBAC dependencies
-│   │   ├── engine/          # Legacy workflow DAG executor
-│   │   └── workers/         # Celery tasks (legacy path)
+│   │   └── middleware/      # Auth and RBAC dependencies
 │   ├── alembic/versions/    # Linear migration chain
 │   ├── unit_tests/          # pytest suite
 │   ├── deploy/              # Sandbox daemon and Render env examples
 │   └── seed.py              # Admin user + Default workspace (idempotent)
 ├── frontend/src/
-│   ├── pages/               # Dashboard (activity), Logs, Agents, Playground, API Keys, resource pages, Workflows
-│   ├── components/          # playground/, agents/, activity/, files/, tools/, ui/, flow/ (legacy), ...
+│   ├── pages/               # Dashboard (activity), Logs, Agents, Playground, API Keys, resource pages
+│   ├── components/          # playground/, agents/, activity/, files/, tools/, prompts/, ui/, ...
 │   ├── api/                 # Axios wrappers per resource
 │   ├── store/  lib/  hooks/  types/
 ├── docker/                  # Dockerfile.backend, Dockerfile.frontend, Dockerfile.sandbox
-├── neon.ts, hello.ts        # Neon config (Postgres, object storage bucket, starter function)
+├── neon.ts                  # Neon config (Postgres, object storage bucket)
 ├── render.yaml              # Render blueprint for a future deployment (not deployed)
 ├── run_mokinjay.sh          # One-command local start
 └── .env.example             # Environment template
@@ -124,7 +121,7 @@ npm run dev
 
 Open [the login page](http://localhost:5173/login) and sign in as `admin@example.com` with the password printed by the seed command. Check [database health](http://localhost:8001/health/db) if the login fails. To run an agent, add a model provider with your API key under **Models**, then choose one model in **Agents**. Redis enables rate limiting for public API keys.
 
-For local Docker-backed Python tools, build the sandbox image from the repository root with `docker build -f docker/Dockerfile.sandbox -t mokinjay-sandbox:1 .`. To use the convenience launcher on Linux after setting up and seeding the database, stop the two servers and run `bash run_mokinjay.sh`. The launcher starts Redis and the legacy Celery worker as well.
+For local Docker-backed Python tools, build the sandbox image from the repository root with `docker build -f docker/Dockerfile.sandbox -t mokinjay-sandbox:1 .`. To use the convenience launcher on Linux after setting up and seeding the database, stop the two servers and run `bash run_mokinjay.sh`. The launcher also starts Redis.
 
 ### Tests
 
@@ -262,7 +259,7 @@ Workspace routes use session JWTs. Authentication endpoints also handle guest en
 |--------|----------|-------------|
 | `POST` | `/api/auth/login`, `/api/auth/refresh` | Log in, refresh tokens |
 | `POST` | `/api/auth/demo` | Open a five-hour guest workspace when enabled |
-| `POST` | `/api/auth/logout`, `/api/auth/logout-all` | Revoke this session or all sessions (HTTP and WebSocket) |
+| `POST` | `/api/auth/logout`, `/api/auth/logout-all` | Revoke this session or all sessions |
 | `GET` | `/api/auth/me` | Current user |
 | `POST` | `/api/auth/admin/otp/send`, `/validate` | Telegram admin OTP |
 | `GET/POST` | `/api/workspaces` | List/create workspaces |
@@ -313,15 +310,11 @@ Workspace routes use session JWTs. Authentication endpoints also handle guest en
 | `GET` | `/v1/agent` | Describe an agent the key may call |
 | `GET` | `/v1/health` | Health check |
 
-### Legacy canvas and other
+### Other
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET/POST`, `GET/PUT/DELETE` | `W/workflows`, `W/workflows/{id}` | Workflows |
-| `POST` | `W/workflows/{id}/execute`, `/publish` | Run or publish a workflow |
-| `GET`, `POST` | `W/executions`, `W/executions/{id}`, `/cancel` | Workflow executions |
 | `GET` | `/health`, `/health/db` | Health checks |
 | `GET` | `/v1/models` (main app) | Silent stub that stops local AI tools from probing the port |
-| `WS` | `/ws/executions/{id}` | Execution updates (no publishers wired) |
 
 ## Architecture
 

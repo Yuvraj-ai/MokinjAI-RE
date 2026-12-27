@@ -349,10 +349,10 @@ export default function ApiKeysDetailPage() {
                   </td>
                   <td className="px-6 py-2.5 text-[12.5px] text-ink-muted">—</td>
                   <td className="px-6 py-2.5 text-[12.5px] text-ink-muted">
-                    ${log.cost_usd ? parseFloat(log.cost_usd).toFixed(6) : '0.000000'}
+                    ${log.cost_usd ? log.cost_usd.toFixed(6) : '0.000000'}
                   </td>
                   <td className="px-6 py-2.5 text-[12.5px] text-ink-muted">
-                    {log.execution_time_ms != null ? `${(log.execution_time_ms / 1000).toFixed(1)}s` : '—'}
+                    {log.latency_ms != null ? `${(log.latency_ms / 1000).toFixed(1)}s` : '—'}
                   </td>
                 </tr>
               ))}

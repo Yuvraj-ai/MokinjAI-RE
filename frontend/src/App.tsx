@@ -1,7 +1,5 @@
 import { Routes, Route, Navigate } from 'react-router-dom'
 import LoginPage from './pages/LoginPage'
-import DashboardPage from './pages/DashboardPage'
-import WorkflowEditorPage from './pages/WorkflowEditorPage'
 import ActivityPage from './pages/ActivityPage'
 import ActivityLogsPage from './pages/ActivityLogsPage'
 import PromptsPage from './pages/PromptsPage'
@@ -33,8 +31,6 @@ export default function App() {
         <Route path="/playground" element={<PlaygroundPage />} />
         <Route path="/keys" element={<ApiKeysPage />} />
         <Route path="/keys/:keyId" element={<ApiKeysDetailPage />} />
-        <Route path="/workflows" element={<DashboardPage />} />
-        <Route path="/workflows/:workflowId/edit" element={<WorkflowEditorPage />} />
         {/* Execution History became Activity Logs; keep old links working. */}
         <Route path="/executions" element={<Navigate to="/logs" replace />} />
         <Route path="/prompts" element={<PromptsPage />} />

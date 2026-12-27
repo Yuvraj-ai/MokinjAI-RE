@@ -130,11 +130,6 @@ cd "$BACKEND_DIR"
 PIDS+=($!)
 echo "  Backend    -> http://localhost:8001"
 
-# Celery worker
-"$BACKEND_DIR/venv/bin/celery" -A app.workers.celery_app worker --loglevel=warning &
-PIDS+=($!)
-echo "  Celery     -> connected to Redis"
-
 # Frontend
 cd "$FRONTEND_DIR"
 npx vite --port 5173 &

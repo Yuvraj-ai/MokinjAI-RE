@@ -1,6 +1,5 @@
 from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceMember
-from app.models.workflow import Workflow, WorkflowVersion
 from app.models.execution import Execution
 from app.models.knowledge import FileFolder, Document
 from app.models.cloud_connection import CloudConnection
@@ -32,8 +31,6 @@ __all__ = [
     "User",
     "Workspace",
     "WorkspaceMember",
-    "Workflow",
-    "WorkflowVersion",
     "Execution",
     "FileFolder",
     "Document",

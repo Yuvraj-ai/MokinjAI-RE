@@ -912,45 +912,6 @@ class TestChatEndpoint:
         )
         assert oversized.status_code == 422
 
-    @pytest.mark.asyncio
-    async def test_executions_list_hides_chat_runs(
-        self, client, auth_headers, test_workspace, db_session
-    ):
-        from app.models.workflow import Workflow
-
-        workflow = Workflow(
-            workspace_id=test_workspace.id,
-            name="W",
-            created_by=test_workspace.owner_id,
-            flow_definition={"nodes": [], "edges": []},
-        )
-        db_session.add(workflow)
-        await db_session.flush()
-        db_session.add_all(
-            [
-                Execution(
-                    workspace_id=test_workspace.id,
-                    workflow_id=workflow.id,
-                    status="completed",
-                    trigger_type="manual",
-                ),
-                Execution(
-                    workspace_id=test_workspace.id,
-                    agent_id=None,
-                    status="completed",
-                    trigger_type="chat",
-                ),
-            ]
-        )
-        await db_session.commit()
-
-        response = await client.get(
-            f"/api/workspaces/{test_workspace.id}/executions", headers=auth_headers
-        )
-        assert response.status_code == 200
-        items = response.json() if isinstance(response.json(), list) else response.json().get("executions", [])
-        assert all(item.get("workflow_id") is not None for item in items)
-        assert len(items) == 1
 
 
 class TestOutputFormatTurn:

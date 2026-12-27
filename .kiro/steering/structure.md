@@ -89,7 +89,7 @@ docker/              Dockerfile.backend, Dockerfile.frontend, Dockerfile.sandbox
 scripts/             generate_fernet_key.py, generate_jwt_secret.py
 run_mokinjay.sh      one-command local start (Redis, backend, Celery worker, frontend)
 render.yaml          deployment blueprint for the Render API and static frontend
-neon.ts, hello.ts    Neon infrastructure config (Postgres, `assets` bucket, starter `hello` function); root package.json holds its tooling
+neon.ts              Neon infrastructure config (Postgres, `assets` bucket); root package.json holds its tooling
 .kiro/                steering/ (these files), specs/ (Kiro-format requirements, design and tasks for shipped features), hooks/ (schema-parity check on model or migration save)
 docs/                LOCAL-ONLY, gitignored (plans, specs, ADRs, manuals). Never push.
 memory.md            local-only agent memory file (gitignored)

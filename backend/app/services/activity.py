@@ -1,7 +1,7 @@
 """Aggregations behind the Activity dashboard and the Activity Logs page.
 
 Everything is computed from `executions`: one row per run, whether it came from
-the public API, the Playground or the legacy workflow canvas. Token detail lives
+the public API or the Playground. Token detail lives
 in `token_usage` (JSONB). The model that served a run is the snapshot stored on
 the row; rows from before snapshots existed fall back to the agent's current
 LLM profile.
@@ -28,7 +28,7 @@ from app.models.execution import Execution
 from app.models.llm_profile import LlmProfile
 from app.utils.errors import BadRequestException
 
-SOURCES = ("api", "playground", "workflow")
+SOURCES = ("api", "playground")
 BUCKETS = ("hour", "day", "week", "month")
 RANKS = ("requests", "tokens", "cost")
 DEFAULT_RANGE = timedelta(days=30)
@@ -92,10 +92,9 @@ SOURCE_EXPR = case(
     (Execution.trigger_type == "api", "api"),
     (Execution.trigger_type == "chat", "playground"),
     (Execution.trigger_type == "openui_repair", "playground"),
-    else_="workflow",
+    else_="api",
 )
 # A repair call's tokens and cost count in Activity, but it is not a request.
-# NULL trigger types (legacy workflow runs) are requests.
 IS_REQUEST = Execution.trigger_type.is_distinct_from("openui_repair")
 REQUEST_COUNT = func.count().filter(IS_REQUEST)
 PROVIDER_EXPR = func.coalesce(Execution.provider, LlmProfile.provider)

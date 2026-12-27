@@ -3,11 +3,11 @@ import { Check, Copy, Maximize2, Minimize2, Redo2, Search, Undo2, WrapText, X } 
 import type { EditorView } from '@codemirror/view'
 import { openSearchPanel } from '@codemirror/search'
 import { redo, undo } from '@codemirror/commands'
-import { createPrompt, updatePrompt, type PromptTemplate } from '../../../api/prompts'
-import { toast } from '../../../lib/toast'
-import Button from '../../ui/Button'
-import PromptTextEditor, { type CursorPosition } from '../../prompts/PromptTextEditor'
-import { detectVariables, estimateTokens, textStats } from '../../../lib/promptText'
+import { createPrompt, updatePrompt, type PromptTemplate } from '../../api/prompts'
+import { toast } from '../../lib/toast'
+import Button from '../ui/Button'
+import PromptTextEditor, { type CursorPosition } from './PromptTextEditor'
+import { detectVariables, estimateTokens, textStats } from '../../lib/promptText'
 
 interface PromptEditorProps {
   workspaceId: string

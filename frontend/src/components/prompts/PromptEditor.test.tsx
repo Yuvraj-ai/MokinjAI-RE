@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import PromptEditor from './PromptEditor'
-import { clearToasts, getToasts } from '../../../lib/toast'
+import { clearToasts, getToasts } from '../../lib/toast'
 
 // jsdom has no matchMedia; the theme store reads it on import, so stub it first.
 vi.hoisted(() => {
@@ -12,13 +12,13 @@ vi.hoisted(() => {
 const create = vi.fn()
 
 // CodeMirror needs layout APIs jsdom lacks; a textarea stands in for the editor.
-vi.mock('../../prompts/PromptTextEditor', () => ({
+vi.mock('./PromptTextEditor', () => ({
   default: ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
     <textarea aria-label="Prompt content" value={value} onChange={(e) => onChange(e.target.value)} />
   ),
 }))
 
-vi.mock('../../../api/prompts', () => ({
+vi.mock('../../api/prompts', () => ({
   createPrompt: (...args: unknown[]) => create(...args),
   updatePrompt: vi.fn(),
 }))

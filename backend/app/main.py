@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 import asyncio
 import uuid
 from datetime import datetime, timezone
-from fastapi import FastAPI, WebSocket, Request
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -13,8 +13,6 @@ from app.middleware.public_auth import PublicAuthError, public_error_response
 from app.routers import (
     auth,
     workspaces,
-    workflows,
-    executions,
     files,
     prompts,
     llm_profiles,
@@ -35,7 +33,6 @@ from app.routers import (
 )
 from app.routers.public import router as public_router
 from app.utils.errors import AppException
-from app.websocket.execution_ws import execution_websocket
 from app.services.otp_store import otp_store
 from app.services.sessions import prune_expired_sessions
 from app.services.demo_workspace import reap_expired_demos
@@ -128,8 +125,6 @@ async def log_requests(request: Request, call_next):
 
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(workspaces.router, prefix="/api/workspaces", tags=["workspaces"])
-app.include_router(workflows.router, prefix="/api/workspaces/{workspace_id}/workflows", tags=["workflows"])
-app.include_router(executions.router, prefix="/api/workspaces/{workspace_id}", tags=["executions"])
 app.include_router(files.router, prefix="/api/workspaces/{workspace_id}/files", tags=["files"])
 app.include_router(
     chat_files.router, prefix="/api/workspaces/{workspace_id}/chat-files", tags=["chat-files"]
@@ -294,8 +289,3 @@ app.mount("/v1", public_app)
 async def list_models_stub():
     return {"object": "list", "data": []}
 
-
-@app.websocket("/ws/executions/{execution_id}")
-async def ws_execution(websocket: WebSocket, execution_id: str):
-    logger.info(f"WebSocket connection opened for execution {execution_id}")
-    await execution_websocket(websocket, execution_id)

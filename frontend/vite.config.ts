@@ -4,7 +4,6 @@ import react from '@vitejs/plugin-react'
 import path from 'path'
 
 const backendUrl = process.env.BACKEND_URL || 'http://localhost:8001'
-const wsBackendUrl = backendUrl.replace(/^http/, 'ws')
 
 export default defineConfig({
   plugins: [react()],
@@ -23,10 +22,6 @@ export default defineConfig({
       '/api': {
         target: backendUrl,
         changeOrigin: true,
-      },
-      '/ws': {
-        target: wsBackendUrl,
-        ws: true,
       },
     },
   },

@@ -1,13 +1,13 @@
-import Modal from '../../ui/Modal'
-import { toast } from '../../../lib/toast'
-import { showDemoLock, useDemo } from '../../demo/DemoAccess'
+import Modal from '../ui/Modal'
+import { toast } from '../../lib/toast'
+import { showDemoLock, useDemo } from '../demo/DemoAccess'
 import { useState, useEffect, useCallback } from 'react'
 import { Plus, FileText } from 'lucide-react'
-import { listPrompts, type PromptTemplate } from '../../../api/prompts'
+import { listPrompts, type PromptTemplate } from '../../api/prompts'
 import PromptCard from './PromptCard'
 import PromptEditor from './PromptEditor'
-import Button from '../../ui/Button'
-import { Spinner, EmptyState } from '../../ui/Feedback'
+import Button from '../ui/Button'
+import { Spinner, EmptyState } from '../ui/Feedback'
 
 interface PromptLibraryProps {
   workspaceId: string

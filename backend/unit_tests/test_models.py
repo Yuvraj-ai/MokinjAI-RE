@@ -1,7 +1,6 @@
 import pytest
 from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceMember
-from app.models.workflow import Workflow, WorkflowVersion
 from app.models.execution import Execution
 from app.utils.security import hash_password
 
@@ -69,45 +68,10 @@ class TestWorkspaceModel:
         assert member.role == "editor"
 
 
-class TestWorkflowModel:
-    @pytest.mark.asyncio
-    async def test_create_workflow(self, db_session, test_workspace, test_user):
-        workflow = Workflow(
-            workspace_id=test_workspace.id,
-            name="Test WF",
-            flow_definition={"nodes": [], "edges": []},
-            status="draft",
-            version=1,
-            created_by=test_user.id,
-        )
-        db_session.add(workflow)
-        await db_session.commit()
-        await db_session.refresh(workflow)
-        assert workflow.id is not None
-        assert workflow.name == "Test WF"
-        assert workflow.version == 1
-        assert workflow.status == "draft"
-
-    @pytest.mark.asyncio
-    async def test_workflow_version_model(self, db_session, test_workflow, test_user):
-        version = WorkflowVersion(
-            workflow_id=test_workflow.id,
-            version=1,
-            flow_definition=test_workflow.flow_definition,
-            created_by=test_user.id,
-        )
-        db_session.add(version)
-        await db_session.commit()
-        await db_session.refresh(version)
-        assert version.id is not None
-        assert version.version == 1
-
-
 class TestExecutionModel:
     @pytest.mark.asyncio
-    async def test_create_execution(self, db_session, test_workspace, test_workflow):
+    async def test_create_execution(self, db_session, test_workspace):
         execution = Execution(
-            workflow_id=test_workflow.id,
             workspace_id=test_workspace.id,
             status="pending",
             trigger_type="manual",
@@ -121,10 +85,9 @@ class TestExecutionModel:
         assert execution.input_data == {"message": "hello"}
 
     @pytest.mark.asyncio
-    async def test_execution_with_trace(self, db_session, test_workspace, test_workflow):
+    async def test_execution_with_trace(self, db_session, test_workspace):
         trace = {"nodes": [{"node_id": "n1", "status": "completed"}]}
         execution = Execution(
-            workflow_id=test_workflow.id,
             workspace_id=test_workspace.id,
             status="completed",
             execution_trace=trace,

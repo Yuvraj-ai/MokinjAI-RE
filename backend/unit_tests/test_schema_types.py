@@ -19,8 +19,6 @@ JSONB_COLUMNS = [
     ("executions", "output_data"),
     ("executions", "execution_trace"),
     ("executions", "token_usage"),
-    ("workflows", "flow_definition"),
-    ("workflow_versions", "flow_definition"),
     ("documents", "metadata"),
     ("structured_outputs", "fields"),
     ("connector_instances", "config"),

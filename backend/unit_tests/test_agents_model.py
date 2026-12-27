@@ -137,7 +137,6 @@ class TestExecutionAgentLink:
         await db_session.refresh(execution)
 
         assert execution.agent_id == agent.id
-        assert execution.workflow_id is None
 
     @pytest.mark.asyncio
     async def test_deleting_an_agent_keeps_its_executions(self, db_session, test_workspace):

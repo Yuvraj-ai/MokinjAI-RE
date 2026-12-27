@@ -1,8 +1,8 @@
-import { showDemoLock, useDemo } from '../../demo/DemoAccess'
+import { showDemoLock, useDemo } from '../demo/DemoAccess'
 import { useState } from 'react'
 import { Pencil, Trash2 } from 'lucide-react'
-import { toast } from '../../../lib/toast'
-import { deletePrompt, type PromptTemplate } from '../../../api/prompts'
+import { toast } from '../../lib/toast'
+import { deletePrompt, type PromptTemplate } from '../../api/prompts'
 
 interface PromptCardProps {
   prompt: PromptTemplate

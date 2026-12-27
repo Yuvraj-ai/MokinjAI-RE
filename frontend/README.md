@@ -15,7 +15,7 @@ npm run openui:prompt  # regenerate backend/app/services/openui_prompt.txt after
 
 ## Backend connection
 
-The dev server proxies `/api` and `/ws` to `BACKEND_URL` (default `http://localhost:8001`). To point at another backend, for example a scratch one on 8011:
+The dev server proxies `/api` to `BACKEND_URL` (default `http://localhost:8001`). To point at another backend, for example a scratch one on 8011:
 
 ```bash
 BACKEND_URL=http://localhost:8011 npm run dev -- --port 5175
@@ -36,12 +36,11 @@ A production build reads `VITE_API_URL`. Google Drive import needs `VITE_GOOGLE_
 | Path | Contents |
 |---|---|
 | `src/App.tsx` | Route tree. Signed-in users land on `/dashboard`. Guests enter through `/demo` and land on `/agents`. |
-| `src/pages/` | One page per route: Activity dashboard, Activity Logs, Agents, Playground, API Keys, the resource pages, legacy Workflows. |
+| `src/pages/` | One page per route: Activity dashboard, Activity Logs, Agents, Playground, API Keys, the resource pages. |
 | `src/components/playground/` | Chat thread, expandable activity summary after answer confirmation, queued runs, Markdown and OpenUI renderers. |
 | `src/components/demo/` | First-visit guides, demo-session state, and read-only setting feedback. |
 | `src/components/connectors/` | Custom MCP form and personal OAuth callback. |
 | `src/components/ui/` | Shared primitives (Spinner, Badge, ...). |
 | `src/api/` | Axios wrappers per resource. |
-| `src/store/` | Zustand stores (auth, theme, legacy workflow and execution). |
+| `src/store/` | Zustand stores (auth, theme). |
 | `src/lib/` | Filter state held in the URL, formatting, output-format rules, Google Picker. |
-| `src/components/flow/` | Legacy workflow canvas (React Flow). |

@@ -1,16 +1,13 @@
-import { useDemo } from '../demo/DemoAccess'
 import { useState, useRef, useCallback } from 'react'
 import { NavLink } from 'react-router-dom'
-import { LayoutDashboard, ScrollText, GitBranch, FileText, Bot, Braces, FolderOpen, Database, BookOpen, Wrench, Plug, Cpu, MessagesSquare, KeyRound } from 'lucide-react'
+import { LayoutDashboard, ScrollText, FileText, Bot, Braces, FolderOpen, Database, BookOpen, Wrench, Plug, Cpu, MessagesSquare, KeyRound } from 'lucide-react'
 import { cn } from '../../lib/utils'
-import Badge from '../ui/Badge'
 
-const navItems: { to: string; label: string; icon: typeof GitBranch; deprecated?: boolean }[] = [
+const navItems: { to: string; label: string; icon: typeof LayoutDashboard }[] = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/logs', label: 'Activity Logs', icon: ScrollText },
   { to: '/agents', label: 'Agents', icon: Bot },
   { to: '/playground', label: 'Playground', icon: MessagesSquare },
-  { to: '/workflows', label: 'Workflows', icon: GitBranch, deprecated: true },
   { to: '/prompts', label: 'System Prompts', icon: FileText },
   { to: '/structured-outputs', label: 'Structured Output', icon: Braces },
   { to: '/files', label: 'Files', icon: FolderOpen },
@@ -24,8 +21,8 @@ const navItems: { to: string; label: string; icon: typeof GitBranch; deprecated?
 
 const navSections = [
   { label: 'Monitor', items: navItems.slice(0, 2) },
-  { label: 'Build', items: navItems.slice(2, 7) },
-  { label: 'Data & tools', items: navItems.slice(7) },
+  { label: 'Build', items: navItems.slice(2, 6) },
+  { label: 'Data & tools', items: navItems.slice(6) },
 ]
 
 interface SidebarProps {
@@ -33,7 +30,6 @@ interface SidebarProps {
 }
 
 export default function Sidebar({ open }: SidebarProps) {
-  const demo = useDemo()
   const [hoverExpanded, setHoverExpanded] = useState(false)
   const collapseTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -87,7 +83,7 @@ export default function Sidebar({ open }: SidebarProps) {
                   </p>
                 )}
                 <div className="space-y-0.5">
-                  {section.items.filter((item) => !demo || !item.deprecated).map((item) => (
+                  {section.items.map((item) => (
                     <NavLink
                       key={item.to}
                       to={item.to}
@@ -100,14 +96,11 @@ export default function Sidebar({ open }: SidebarProps) {
                             : 'text-ink-muted hover:bg-surface-muted hover:text-ink',
                         )
                       }
-                      title={!isExpanded ? (item.deprecated ? `${item.label} (deprecated)` : item.label) : undefined}
+                      title={!isExpanded ? item.label : undefined}
                       data-od-id={`nav-${item.to.replace('/', '').toLowerCase()}`}
                     >
                       <item.icon className="w-4 h-4 shrink-0" aria-hidden />
                       {isExpanded && <span>{item.label}</span>}
-                      {isExpanded && item.deprecated && (
-                        <Badge tone="warning" size="sm" className="ml-auto">Deprecated</Badge>
-                      )}
                     </NavLink>
                   ))}
                 </div>

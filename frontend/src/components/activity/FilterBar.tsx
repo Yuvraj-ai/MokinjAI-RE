@@ -26,7 +26,6 @@ const DIMENSION_LABEL: Record<Dimension, string> = {
 const SOURCE_LABEL: Record<ActivitySource, string> = {
   api: 'API',
   playground: 'Playground',
-  workflow: 'Workflow',
 }
 
 const STATUS_OPTIONS = ['completed', 'failed', 'cancelled']

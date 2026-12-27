@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { listWorkspaces } from '../api/workspaces'
-import PromptLibrary from '../components/flow/sidebar/PromptLibrary'
+import PromptLibrary from '../components/prompts/PromptLibrary'
 import { Spinner } from '../components/ui/Feedback'
 
 export default function PromptsPage() {

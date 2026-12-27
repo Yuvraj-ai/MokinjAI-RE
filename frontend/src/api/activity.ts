@@ -2,7 +2,7 @@ import apiClient from './client'
 
 /** Mirrors `app/services/activity.py`. */
 
-export type ActivitySource = 'api' | 'playground' | 'workflow'
+export type ActivitySource = 'api' | 'playground'
 export type RankBy = 'requests' | 'tokens' | 'cost'
 
 export interface ActivityQuery {

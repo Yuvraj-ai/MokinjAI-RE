@@ -154,7 +154,7 @@ async def revoke_all_sessions(db: AsyncSession, user_id: str) -> int:
 async def prune_expired_sessions(db: AsyncSession, retention_days: int = 30) -> int:
     """Delete sessions that expired longer ago than the retention window.
 
-    Scheduling is deliberately left to deployment: there is no Celery beat
+    Scheduling is deliberately left to deployment: there is no background scheduler
     schedule configured, and inventing one here would be infrastructure this
     change does not need.
     """

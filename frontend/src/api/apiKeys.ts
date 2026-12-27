@@ -1,4 +1,5 @@
 import apiClient from './client'
+import { getActivityLogs } from './activity'
 
 /**
  * API keys (the 2026-11-05 design): workspace-scoped keys with OpenRouter-
@@ -54,8 +55,8 @@ export interface KeyLogRow {
   agent_id: string | null
   status: string
   trigger_type: string | null
-  cost_usd: string | null
-  execution_time_ms: number | null
+  cost_usd: number | null
+  latency_ms: number | null
   created_at: string
 }
 
@@ -149,9 +150,15 @@ export async function getApiKeyLogs(
   workspaceId: string,
   keyId: string
 ): Promise<KeyLogRow[]> {
-  // Per-key runs are executions; the executions router filters server-side.
-  const response = await apiClient.get<{ executions: (KeyLogRow & Record<string, unknown>)[] }>(
-    `/api/workspaces/${workspaceId}/executions?api_key_id=${keyId}&limit=100`
+  const page = await getActivityLogs(
+    workspaceId,
+    {
+      from: new Date(0).toISOString(),
+      to: new Date().toISOString(),
+      tz: 'UTC',
+      api_key_id: keyId,
+    },
+    { page: 1, limit: 100 }
   )
-  return response.data.executions as KeyLogRow[]
+  return page.rows
 }

@@ -13,7 +13,6 @@ from app.database import Base, get_db
 from app.main import app
 from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceMember
-from app.models.workflow import Workflow
 from app.models.execution import Execution
 from app.utils.security import hash_password, create_access_token
 
@@ -56,9 +55,12 @@ async def engine():
     engine = create_async_engine(TEST_DATABASE_URL, pool_pre_ping=True)
     async with engine.begin() as conn:
         # Tables dropped from the models are invisible to drop_all and can hold FKs that
-        # block it. The suite owns this database, so clear the two retired names first.
+        # block it. The suite owns this database, so clear the retired names first.
         await conn.execute(
-            text("DROP TABLE IF EXISTS agent_knowledge_bases, knowledge_bases CASCADE")
+            text(
+                "DROP TABLE IF EXISTS agent_knowledge_bases, knowledge_bases, "
+                "workflow_versions, workflows CASCADE"
+            )
         )
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
@@ -224,28 +226,6 @@ async def test_workspace(db_session, test_user):
     return workspace
 
 
-@pytest_asyncio.fixture(scope="function")
-async def test_workflow(db_session, test_workspace, test_user):
-    workflow = Workflow(
-        workspace_id=test_workspace.id,
-        name="Test Workflow",
-        flow_definition={
-            "nodes": [
-                {"id": "node_1", "type": "input", "position": {"x": 0, "y": 0}, "data": {}},
-                {"id": "node_2", "type": "output", "position": {"x": 200, "y": 0}, "data": {"format": "text"}},
-            ],
-            "edges": [
-                {"id": "edge_1", "source": "node_1", "target": "node_2", "sourceHandle": None, "targetHandle": None},
-            ],
-        },
-        status="draft",
-        version=1,
-        created_by=test_user.id,
-    )
-    db_session.add(workflow)
-    await db_session.commit()
-    await db_session.refresh(workflow)
-    return workflow
 
 
 # --------------------------------------------------------------------------- #

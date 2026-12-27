@@ -34,7 +34,7 @@ const STATUS_TONE: Record<string, BadgeTone> = {
   pending: 'warning',
 }
 
-const SOURCE_LABEL: Record<string, string> = { api: 'API', playground: 'Playground', workflow: 'Workflow' }
+const SOURCE_LABEL: Record<string, string> = { api: 'API', playground: 'Playground' }
 
 /** A repair of a Playground reply is its own row, labelled Repair. */
 function sourceLabel(row: Pick<LogRow, 'source' | 'trigger_type'>): string {
@@ -347,7 +347,7 @@ export default function ActivityLogsPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-ink">Activity Logs</h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Every agent run, newest first: API calls, Playground chats and workflow runs.
+            Every agent run, newest first: API calls and Playground chats.
           </p>
         </div>
 

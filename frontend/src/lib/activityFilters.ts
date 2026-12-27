@@ -124,7 +124,7 @@ export interface ActivityFilterState {
   status: string | null
 }
 
-const SOURCES: ActivitySource[] = ['api', 'playground', 'workflow']
+const SOURCES: ActivitySource[] = ['api', 'playground']
 
 export function parseFilters(params: URLSearchParams): ActivityFilterState {
   const source = params.get('source')
